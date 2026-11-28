@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **diagnose**: `audit-writable` now validates the resolved audit target file itself, not just its parent directory — an unwritable or non-regular-file audit target now fails instead of passing
+- **diagnose**: `hook-registration`/`binary`/`version-sync` now prefer the executing Warden tree over an unrelated installed plugin cache when run from a dev checkout, and report `unknown` (not a silent dev-mode fallback) when the plugin registry has a stale entry
+- **diagnose**: `native-permissions` now reports every unparseable settings file (not just the last) and still surfaces deny/ask shadowing entries discovered in the other, successfully-parsed files
+- **diagnose**: `hook-registration` now requires `type: command` and rejects near-miss binary targets like `dist/index.cjs.bak`
+- **diagnose**: `version-sync` now requires the package/plugin version stamps and classifies missing files or a non-string `version` field as `unknown` instead of silently omitting them
+
 ## [0.14.1] - 2026-10-12
 
 ### Changed
