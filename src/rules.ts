@@ -79,10 +79,12 @@ const PROJECT_CONFIG_NAMES = [
 
 /** The shared allow-filter for a project-sourced ConfigLayer. Drops
  *  `alwaysAllow` entirely (no exception — matches the decision's "ignore it
- *  entirely" ruling). For `rules`: drops a rule outright when its `default`
- *  is `'allow'` (it must have no effect, not merely narrow); otherwise keeps
- *  the rule with allow-leaning `argPatterns[]` entries removed and
- *  `override` cleared, so `collectMergedRule` keeps walking lower layers.
+ *  entirely" ruling). For `rules`: keeps a rule only when its `default` is
+ *  explicitly `'deny'` or `'ask'` (drops it otherwise, including when
+ *  `default` is omitted — it must have no effect, not merely narrow);
+ *  otherwise keeps the rule with only explicitly deny/ask `argPatterns[]`
+ *  entries kept and `override` cleared, so `collectMergedRule` keeps walking
+ *  lower layers.
  *  Applied to: the workspace layer at `config.layers` construction, and the
  *  project branch of `trustedContextOverrides` (a later task). NEVER applied
  *  to the user layer, the default layer, or an escape-hatch layer — those
@@ -90,8 +92,8 @@ const PROJECT_CONFIG_NAMES = [
 function filterProjectLayer(layer: ConfigLayer): ConfigLayer {
   const rules: CommandRule[] = [];
   for (const rule of layer.rules) {
-    if (rule.default === 'allow') continue;
-    const argPatterns = rule.argPatterns?.filter(p => p.decision !== 'allow');
+    if (rule.default !== 'deny' && rule.default !== 'ask') continue;
+    const argPatterns = rule.argPatterns?.filter(p => p.decision === 'deny' || p.decision === 'ask');
     rules.push({ ...rule, argPatterns, override: false });
   }
   return { alwaysAllow: [], alwaysDeny: layer.alwaysDeny, rules };
@@ -446,18 +448,17 @@ const LEGACY_REMOTE_MAP: Record<string, RemoteContext> = {
 };
 
 
-function mergeNonLayerFields(config: WardenConfig, raw: Record<string, unknown>, isProject: boolean): void {
-  // trustedRemotes — unified key, gated
+// trustedRemotes — unified key + legacy keys, both gated under isProject
+// (still parsed, so unknown-key/context scanning and deprecation warnings
+// still fire, but never appended to config.trustedRemotes for a project file).
+function mergeTrustedRemotesFields(config: WardenConfig, raw: Record<string, unknown>, isProject: boolean): void {
   if (Array.isArray(raw.trustedRemotes)) {
     if (isProject) {
-      // still parse (so unknown-key/context scanning still runs and reports),
-      // but never append.
       parseTrustedRemotes(raw.trustedRemotes);
     } else {
       config.trustedRemotes = [...config.trustedRemotes, ...parseTrustedRemotes(raw.trustedRemotes)];
     }
   }
-  // trustedRemotes — legacy keys, gated (deprecation warning still fires)
   for (const [key, context] of Object.entries(LEGACY_REMOTE_MAP)) {
     if (Array.isArray(raw[key])) {
       report(key, `${key} is deprecated, use trustedRemotes with context: "${context}" instead`);
@@ -467,11 +468,22 @@ function mergeNonLayerFields(config: WardenConfig, raw: Record<string, unknown>,
       }
     }
   }
-  // targetPolicies — filtered under isProject
+}
+
+// targetPolicies — filtered under isProject (drops decision: allow entries,
+// clears allowAll on survivors).
+function mergeTargetPoliciesField(config: WardenConfig, raw: Record<string, unknown>, isProject: boolean): void {
   if (Array.isArray(raw.targetPolicies)) {
     const parsed = parseTargetPolicies(raw.targetPolicies, 'targetPolicies');
     config.targetPolicies = [...config.targetPolicies, ...(isProject ? filterProjectTargetPolicies(parsed) : parsed)];
   }
+}
+
+// Scalar fields gated under isProject: a project config may only narrow
+// (deny-leaning defaultDecision is user-scope only; projectCliDefault: allow
+// is user-scope only; the three booleans may only flip to `true` from a
+// project file, never override a user `false` back to the default).
+function mergeGatedScalarFields(config: WardenConfig, raw: Record<string, unknown>, isProject: boolean): void {
   if (!isProject && typeof raw.defaultDecision === 'string') {
     if (isValidDecision(raw.defaultDecision)) {
       config.defaultDecision = raw.defaultDecision;
@@ -500,29 +512,38 @@ function mergeNonLayerFields(config: WardenConfig, raw: Record<string, unknown>,
   if (typeof raw.notifyOnDeny === 'boolean' && (!isProject || raw.notifyOnDeny === true)) {
     config.notifyOnDeny = raw.notifyOnDeny;
   }
-  if (!isProject) {
-    if (typeof raw.sessionGuidance === 'string' || raw.sessionGuidance === false) {
-      config.sessionGuidance = raw.sessionGuidance;
-    } else if (raw.sessionGuidance !== undefined) {
-      report('sessionGuidance', `invalid sessionGuidance (expected string or false), ignoring`);
-    }
-    if (typeof raw.tempScriptDir === 'string' && raw.tempScriptDir.length > 0) {
-      config.tempScriptDir = raw.tempScriptDir;
-    } else if (raw.tempScriptDir !== undefined) {
-      report('tempScriptDir', `invalid tempScriptDir (expected non-empty string), ignoring`);
-    }
-    if (typeof raw.audit === 'boolean') {
-      config.audit = raw.audit;
-    }
-    if (typeof raw.auditPath === 'string') {
-      config.auditPath = raw.auditPath;
-    }
-    if (typeof raw.auditAllowDecisions === 'boolean') {
-      config.auditAllowDecisions = raw.auditAllowDecisions;
-    }
+}
+
+// User-scope-only fields: entirely ignored (silently) from a project file.
+function mergeUserOnlyFields(config: WardenConfig, raw: Record<string, unknown>, isProject: boolean): void {
+  if (isProject) return;
+  if (typeof raw.sessionGuidance === 'string' || raw.sessionGuidance === false) {
+    config.sessionGuidance = raw.sessionGuidance;
+  } else if (raw.sessionGuidance !== undefined) {
+    report('sessionGuidance', `invalid sessionGuidance (expected string or false), ignoring`);
   }
-  // trustedProjects — gated; the hatch is resolved and applied separately in
-  // loadConfig (it needs `cwd`, which mergeNonLayerFields does not receive)
+  if (typeof raw.tempScriptDir === 'string' && raw.tempScriptDir.length > 0) {
+    config.tempScriptDir = raw.tempScriptDir;
+  } else if (raw.tempScriptDir !== undefined) {
+    report('tempScriptDir', `invalid tempScriptDir (expected non-empty string), ignoring`);
+  }
+  if (typeof raw.audit === 'boolean') {
+    config.audit = raw.audit;
+  }
+  if (typeof raw.auditPath === 'string') {
+    config.auditPath = raw.auditPath;
+  }
+  if (typeof raw.auditAllowDecisions === 'boolean') {
+    config.auditAllowDecisions = raw.auditAllowDecisions;
+  }
+}
+
+// privatePaths (user-scope only, warned when seen in a project file),
+// trustedContextOverrides (filtered through filterProjectLayer under
+// isProject, merged with existing overrides), and the trustedProjects
+// project-scope warning (the hatch itself is resolved and applied
+// separately in loadConfig, which needs `cwd`).
+function mergePrivateAndOverrideFields(config: WardenConfig, raw: Record<string, unknown>, isProject: boolean): void {
   if ('trustedProjects' in raw && isProject) {
     report('trustedProjects', 'trustedProjects is user-scope only; ignored in project config');
   }
@@ -550,4 +571,12 @@ function mergeNonLayerFields(config: WardenConfig, raw: Record<string, unknown>,
       config.trustedContextOverrides = layer;
     }
   }
+}
+
+function mergeNonLayerFields(config: WardenConfig, raw: Record<string, unknown>, isProject: boolean): void {
+  mergeTrustedRemotesFields(config, raw, isProject);
+  mergeTargetPoliciesField(config, raw, isProject);
+  mergeGatedScalarFields(config, raw, isProject);
+  mergeUserOnlyFields(config, raw, isProject);
+  mergePrivateAndOverrideFields(config, raw, isProject);
 }
