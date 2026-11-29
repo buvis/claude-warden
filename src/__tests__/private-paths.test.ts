@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, beforeAll, afterAll, vi } from 'vitest';
 
 // os.homedir must NOT be the expansion source: parsePrivatePaths takes env.HOME.
 vi.mock('os', async (importOriginal) => {
@@ -6,10 +6,22 @@ vi.mock('os', async (importOriginal) => {
   return { ...actual, homedir: () => '/tmp/warden-pp-os-home-should-not-be-used' };
 });
 
-import { mkdtempSync, mkdirSync, symlinkSync, realpathSync, rmSync } from 'fs';
+import { mkdtempSync, mkdirSync, symlinkSync, realpathSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { parsePrivatePaths } from '../private-paths';
+import { makeCommand } from '../args';
+import { parseCommand } from '../parser';
+import {
+  parsePrivatePaths,
+  classifyPath,
+  toolPrivateHit,
+  commandPrivateHit,
+  privateDecision,
+  RECURSIVE_COMMANDS,
+  MCP_WALK_MAX_DEPTH,
+  type PrivatePathsConfig,
+} from '../private-paths';
+import type { ParsedCommand, ParseResult } from '../types';
 
 const envA = { HOME: '/home/alpha' } as NodeJS.ProcessEnv;
 const envB = { HOME: '/srv/beta' } as NodeJS.ProcessEnv;
@@ -214,5 +226,401 @@ describe('privatePaths: parsePrivatePaths commands', () => {
     const { config } = parsePrivatePaths({ roots: [], commands: {} }, envA);
     expect(config.commands).toEqual([]);
     expect(config.roots).toEqual([]);
+  });
+});
+
+// Shared on-disk layout for the matching tests (all paths realpath'd):
+//   base/home/{private (root A), private2 (sibling), public, link-in -> private, link-pub -> public}
+//   base/home2 (a second HOME), base/vault (root B, outside home)
+//   base/root-link -> base/real-root (root C, configured through the symlink)
+interface Fixture {
+  base: string;
+  home: string;
+  home2: string;
+  privA: string;
+  privB: string;
+  sibling: string;
+  pub: string;
+  realRoot: string;
+  rootLink: string;
+  linkIn: string;
+  linkPub: string;
+  env: NodeJS.ProcessEnv;
+  env2: NodeJS.ProcessEnv;
+  config: PrivatePathsConfig;
+}
+
+function buildFixture(): Fixture {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'warden-pp-match-')));
+  const home = join(base, 'home');
+  const home2 = join(base, 'home2');
+  const privA = join(home, 'private');
+  const sibling = join(home, 'private2');
+  const pub = join(home, 'public');
+  const privB = join(base, 'vault');
+  const realRoot = join(base, 'real-root');
+  const rootLink = join(base, 'root-link');
+  const linkIn = join(home, 'link-in');
+  const linkPub = join(home, 'link-pub');
+  for (const d of [privA, sibling, pub, home2, privB, realRoot]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(privA, 'secret.txt'), 's');
+  writeFileSync(join(sibling, 'x.txt'), 'x');
+  writeFileSync(join(pub, 'notes.txt'), 'n');
+  writeFileSync(join(privB, 'key.txt'), 'k');
+  symlinkSync(realRoot, rootLink);
+  symlinkSync(privA, linkIn);
+  symlinkSync(pub, linkPub);
+  const env = { HOME: home } as NodeJS.ProcessEnv;
+  const env2 = { HOME: home2 } as NodeJS.ProcessEnv;
+  const { config } = parsePrivatePaths({ roots: [privA, privB, rootLink] }, env);
+  return {
+    base, home, home2, privA, privB, sibling, pub, realRoot, rootLink, linkIn, linkPub,
+    env, env2, config,
+  };
+}
+
+let fx: Fixture;
+
+const cls = (p: string, cwd = fx.pub, env = fx.env) => classifyPath(p, cwd, fx.config, env);
+
+const tool = (
+  name: string,
+  input: Record<string, unknown>,
+  cwd = fx.pub,
+  env = fx.env,
+  config = fx.config,
+) => toolPrivateHit(name, input, cwd, config, env);
+
+const bash = (cmd: string, cwd = fx.pub, env = fx.env, config = fx.config) =>
+  commandPrivateHit(parseCommand(cmd), cwd, config, env);
+
+function result(
+  commands: ParsedCommand[],
+  subshellCommands: string[] = [],
+  parseError = false,
+): ParseResult {
+  return {
+    commands,
+    hasSubshell: subshellCommands.length > 0,
+    subshellCommands,
+    parseError,
+    chainAssignments: new Map(),
+  };
+}
+
+const hitParsed = (parsed: ParseResult, cwd = fx.pub) =>
+  commandPrivateHit(parsed, cwd, fx.config, fx.env);
+
+function gitConfig(): PrivatePathsConfig {
+  return parsePrivatePaths(
+    {
+      roots: [fx.privA, fx.privB],
+      commands: [
+        { command: 'git', allowSubcommands: ['status', 'log'], valueFlags: ['-C', '--git-dir'] },
+        { command: 'op' },
+      ],
+    },
+    fx.env,
+  ).config;
+}
+
+describe('privatePaths: matching', () => {
+  beforeAll(() => {
+    fx = buildFixture();
+  });
+  afterAll(() => {
+    if (fx) rmSync(fx.base, { recursive: true, force: true });
+  });
+
+  describe('classifyPath and file tools', () => {
+    it('flags a read inside a private root', () => {
+      expect(cls(join(fx.privA, 'secret.txt'))).toBe('inside');
+      expect(cls(join(fx.privB, 'key.txt'))).toBe('inside');
+      expect(cls(fx.privA)).toBe('inside');
+      expect(cls(join(fx.pub, 'notes.txt'))).toBe('outside');
+      expect(cls(fx.home)).toBe('above');
+      expect(cls(fx.base)).toBe('above');
+      for (const name of ['Read', 'Edit', 'Write', 'MultiEdit']) {
+        expect(tool(name, { file_path: join(fx.privA, 'secret.txt') }), name).toBe(true);
+        expect(tool(name, { file_path: join(fx.privB, 'key.txt') }), name).toBe(true);
+        expect(tool(name, { file_path: join(fx.pub, 'notes.txt') }), name).toBe(false);
+        // File tools hit only 'inside': an ancestor of a root is not a read of it.
+        expect(tool(name, { file_path: fx.home }), name).toBe(false);
+      }
+      expect(tool('NotebookEdit', { notebook_path: join(fx.privB, 'n.ipynb') })).toBe(true);
+      expect(tool('NotebookEdit', { notebook_path: join(fx.pub, 'n.ipynb') })).toBe(false);
+      for (const name of ['Bash', 'Reader', 'read', 'WebFetch']) {
+        expect(tool(name, { file_path: join(fx.privA, 'secret.txt') }), name).toBe(false);
+      }
+      // No roots configured: the no-op fast path.
+      const empty = parsePrivatePaths(undefined, fx.env).config;
+      expect(tool('Read', { file_path: join(fx.privA, 'secret.txt') }, fx.pub, fx.env, empty)).toBe(false);
+      expect(tool('Grep', { pattern: 'x' }, fx.home, fx.env, empty)).toBe(false);
+      expect(classifyPath(join(fx.privA, 'secret.txt'), fx.pub, empty, fx.env)).toBe('outside');
+    });
+
+    it('flags a relative path resolved against cwd', () => {
+      expect(cls('secret.txt', fx.privA)).toBe('inside');
+      expect(cls('secret.txt', fx.pub)).toBe('outside');
+      expect(cls('../private/secret.txt', fx.pub)).toBe('inside');
+      expect(cls('../private2/x.txt', fx.pub)).toBe('outside');
+      expect(cls('..', fx.pub)).toBe('above');
+      expect(cls('.', fx.privB)).toBe('inside');
+      expect(tool('Read', { file_path: 'secret.txt' }, fx.privA)).toBe(true);
+      expect(tool('Read', { file_path: 'secret.txt' }, fx.pub)).toBe(false);
+      expect(bash('cat secret.txt', fx.privA)).toBe(true);
+      expect(bash('cat secret.txt', fx.pub)).toBe(false);
+      // A command's own effectiveCwd overrides the session cwd.
+      const inPriv = { ...makeCommand('cat', ['secret.txt']), effectiveCwd: fx.privA };
+      const inPub = { ...makeCommand('cat', ['secret.txt']), effectiveCwd: fx.pub };
+      expect(hitParsed(result([inPriv]), fx.pub)).toBe(true);
+      expect(hitParsed(result([inPub]), fx.privA)).toBe(false);
+    });
+
+    it('flags tilde and HOME forms', () => {
+      expect(cls('~/private/secret.txt', fx.pub, fx.env)).toBe('inside');
+      expect(cls('~/private/secret.txt', fx.pub, fx.env2)).toBe('outside');
+      expect(cls('~', fx.pub, fx.env)).toBe('above');
+      expect(cls('~', fx.pub, fx.env2)).toBe('outside');
+      expect(cls('~/public', fx.pub, fx.env)).toBe('outside');
+      // ~user cannot be resolved: fail closed as inside, wherever HOME points.
+      expect(cls('~other/x', fx.pub, fx.env)).toBe('inside');
+      expect(cls('~other', fx.pub, fx.env2)).toBe('inside');
+      expect(tool('Read', { file_path: '~/private/secret.txt' }, fx.pub, fx.env)).toBe(true);
+      expect(tool('Read', { file_path: '~/private/secret.txt' }, fx.pub, fx.env2)).toBe(false);
+      expect(bash('cat ~/private/secret.txt', fx.pub, fx.env)).toBe(true);
+      expect(bash('cat ~/private/secret.txt', fx.pub, fx.env2)).toBe(false);
+      for (const form of ['$HOME/private/secret.txt', '${HOME}/private/secret.txt']) {
+        expect(tool('mcp__fs__read', { path: form }, fx.pub, fx.env), form).toBe(true);
+        expect(tool('mcp__fs__read', { path: form }, fx.pub, fx.env2), form).toBe(false);
+      }
+    });
+
+    it('flags a symlink into a private root', () => {
+      expect(cls(join(fx.linkIn, 'secret.txt'))).toBe('inside');
+      expect(cls(fx.linkIn)).toBe('inside');
+      expect(cls(join(fx.linkPub, 'notes.txt'))).toBe('outside');
+      // A root configured through a symlink matches both its link and its real form.
+      expect(cls(join(fx.rootLink, 'x.txt'))).toBe('inside');
+      expect(cls(join(fx.realRoot, 'x.txt'))).toBe('inside');
+      expect(cls(join(fx.base, 'real-root-2', 'x.txt'))).toBe('outside');
+      expect(cls(join(fx.base, 'root-link-2', 'x.txt'))).toBe('outside');
+      expect(tool('Read', { file_path: join(fx.linkIn, 'secret.txt') })).toBe(true);
+      expect(tool('Read', { file_path: join(fx.linkPub, 'notes.txt') })).toBe(false);
+      expect(bash('cat link-in/secret.txt', fx.home)).toBe(true);
+      expect(bash('cat link-pub/notes.txt', fx.home)).toBe(false);
+    });
+
+    it('flags a missing leaf under a private root', () => {
+      expect(cls(join(fx.privA, 'no', 'such', 'file'))).toBe('inside');
+      expect(cls(join(fx.linkIn, 'gone', 'leaf'))).toBe('inside');
+      expect(cls(join(fx.realRoot, 'new.txt'))).toBe('inside');
+      expect(cls(join(fx.pub, 'gone', 'leaf'))).toBe('outside');
+      expect(cls(join(fx.linkPub, 'gone', 'leaf'))).toBe('outside');
+      expect(tool('Write', { file_path: join(fx.privB, 'new', 'deep.txt') })).toBe(true);
+      expect(tool('Write', { file_path: join(fx.pub, 'new', 'deep.txt') })).toBe(false);
+      expect(bash(`touch ${join(fx.linkIn, 'gone.txt')}`)).toBe(true);
+      expect(bash(`touch ${join(fx.linkPub, 'gone.txt')}`)).toBe(false);
+    });
+
+    it('ignores a sibling with a shared prefix', () => {
+      expect(cls(join(fx.sibling, 'x.txt'))).toBe('outside');
+      expect(cls(fx.sibling)).toBe('outside');
+      expect(cls(`${fx.privA}x`)).toBe('outside');
+      expect(cls(`${fx.privB}-old/key.txt`)).toBe('outside');
+      // A string prefix of a root is not its ancestor, so not 'above' either.
+      expect(cls(join(fx.home, 'priv'))).toBe('outside');
+      expect(cls(join(fx.base, 'vau'))).toBe('outside');
+      expect(cls(fx.privA)).toBe('inside');
+      expect(tool('Read', { file_path: join(fx.sibling, 'x.txt') })).toBe(false);
+      expect(tool('Grep', { pattern: 'x', path: fx.sibling })).toBe(false);
+      expect(bash(`cat ${join(fx.sibling, 'x.txt')}`)).toBe(false);
+      expect(bash(`cat ${join(fx.sibling, 'x.txt')} ${join(fx.privA, 'secret.txt')}`)).toBe(true);
+    });
+  });
+
+  describe('toolPrivateHit search and MCP tools', () => {
+    it('flags Grep without path from an ancestor cwd', () => {
+      for (const name of ['Grep', 'Glob']) {
+        expect(tool(name, { pattern: 'x' }, fx.home), name).toBe(true);
+        expect(tool(name, { pattern: 'x' }, fx.base), name).toBe(true);
+        expect(tool(name, { pattern: 'x' }, fx.privB), name).toBe(true);
+        expect(tool(name, { pattern: 'x' }, fx.pub), name).toBe(false);
+        expect(tool(name, { pattern: 'x' }, fx.home2), name).toBe(false);
+        expect(tool(name, { pattern: 'x', path: fx.home }, fx.pub), name).toBe(true);
+      }
+    });
+
+    it('ignores Grep scoped to an unrelated directory', () => {
+      for (const name of ['Grep', 'Glob']) {
+        expect(tool(name, { pattern: 'x', path: fx.pub }, fx.home), name).toBe(false);
+        expect(tool(name, { pattern: 'x', path: 'public' }, fx.home), name).toBe(false);
+        expect(tool(name, { pattern: 'x', path: fx.sibling }, fx.home), name).toBe(false);
+        expect(tool(name, { pattern: 'x', path: 'private' }, fx.home), name).toBe(true);
+        expect(tool(name, { pattern: 'x', path: fx.privB }, fx.pub), name).toBe(true);
+      }
+    });
+
+    it('flags a Glob absolute pattern into a root', () => {
+      const g = (pattern: string, env = fx.env) =>
+        tool('Glob', { pattern, path: fx.pub }, fx.pub, env);
+      expect(g(`${fx.privA}/**/*.md`)).toBe(true);
+      expect(g(`${fx.privB}/key?.txt`)).toBe(true);
+      expect(g(`${fx.privB}/[ab].txt`)).toBe(true);
+      expect(g(`${fx.privB}/{a,b}.txt`)).toBe(true);
+      expect(g(`${fx.home}/**/secret.txt`)).toBe(true);
+      expect(g('~/private/*.txt', fx.env)).toBe(true);
+      expect(g('~/private/*.txt', fx.env2)).toBe(false);
+      expect(g(`${fx.pub}/**/*.md`)).toBe(false);
+      expect(g(`${fx.sibling}/*`)).toBe(false);
+      expect(g('**/*.md')).toBe(false);
+      expect(g('private/**')).toBe(false);
+      // Grep's pattern is a regex, not a path: only Glob reads it.
+      expect(tool('Grep', { pattern: `${fx.privA}/**`, path: fx.pub }, fx.pub)).toBe(false);
+    });
+
+    it('flags a nested MCP path argument', () => {
+      expect(MCP_WALK_MAX_DEPTH).toBe(6);
+      const m = (input: Record<string, unknown>, name = 'mcp__fs__read', cwd = fx.pub) =>
+        tool(name, input, cwd);
+      const secret = join(fx.privA, 'secret.txt');
+      expect(m({ path: secret })).toBe(true);
+      expect(m({ opts: { targets: ['plain', { file: join(fx.privB, 'key.txt') }] } })).toBe(true);
+      expect(m({ opts: { targets: ['plain', { file: join(fx.pub, 'notes.txt') }] } })).toBe(false);
+      expect(m({ list: [join(fx.pub, 'notes.txt'), join(fx.privB, 'key.txt')] })).toBe(true);
+      expect(m({ list: [], n: 5, flag: true, none: null })).toBe(false);
+      expect(m({})).toBe(false);
+      expect(m({ uri: `file://${secret}` })).toBe(true);
+      expect(m({ uri: `file://${join(fx.pub, 'notes.txt')}` })).toBe(false);
+      // Only strings that start with a path form are classified.
+      expect(m({ note: `see ${secret}` })).toBe(false);
+      expect(m({ query: 'secret.txt' }, 'mcp__fs__read', fx.privA)).toBe(false);
+      // An unresolvable ~user fails closed.
+      expect(m({ path: '~other/x' })).toBe(true);
+      for (const name of ['mcp_fs_read', 'mcpx__fs', 'WebFetch']) {
+        expect(m({ path: secret }, name), name).toBe(false);
+      }
+    });
+  });
+
+  describe('commandPrivateHit', () => {
+    it('flags cat and an input redirect', () => {
+      const secret = join(fx.privA, 'secret.txt');
+      const notes = join(fx.pub, 'notes.txt');
+      expect(bash(`cat ${secret}`)).toBe(true);
+      expect(bash(`cat ${notes}`)).toBe(false);
+      expect(bash(`cat ${notes} ${join(fx.privB, 'key.txt')}`)).toBe(true);
+      expect(bash(`wc -l < ${secret}`)).toBe(true);
+      expect(bash(`wc -l < ${notes}`)).toBe(false);
+      expect(bash(`echo hi > ${join(fx.privB, 'out.txt')}`)).toBe(true);
+      expect(bash(`echo hi > ${join(fx.pub, 'out.txt')}`)).toBe(false);
+      expect(bash(`grep --file=${secret} x`)).toBe(true);
+      expect(bash(`grep --file=${notes} x`)).toBe(false);
+      expect(bash(`echo ok && cat ${secret}`)).toBe(true);
+      // 'above' alone does not hit a non-recursive command.
+      expect(bash(`cat ${fx.home}`)).toBe(false);
+      // Subshell bodies are re-parsed and checked too.
+      const echo = makeCommand('echo', ['x']);
+      expect(hitParsed(result([echo], [`cat ${secret}`]))).toBe(true);
+      expect(hitParsed(result([echo], [`cat ${notes}`]))).toBe(false);
+      expect(hitParsed(result([echo], [`cat ${notes}`, `wc < ${secret}`]))).toBe(true);
+      // The command's own path counts.
+      const privBin = { ...makeCommand('tool', []), originalPath: join(fx.privA, 'bin', 'tool') };
+      const pubBin = { ...makeCommand('tool', []), originalPath: join(fx.pub, 'bin', 'tool') };
+      expect(hitParsed(result([privBin]))).toBe(true);
+      expect(hitParsed(result([pubBin]))).toBe(false);
+      expect(hitParsed(result([]))).toBe(false);
+    });
+
+    it('flags rg from an ancestor cwd without an operand', () => {
+      expect([...RECURSIVE_COMMANDS].sort()).toEqual(['fd', 'find', 'rg', 'tree']);
+      const hits = [
+        'rg foo', 'fd foo', 'tree', 'find . -name x', '/opt/bin/rg foo',
+        'grep -r foo', 'grep -R foo', 'grep -rn foo', 'grep -nR foo', 'grep --recursive foo',
+        'grep --dereference-recursive foo', 'ls -R', 'ls -lR', 'ls --recursive',
+      ];
+      for (const cmd of hits) expect(bash(cmd, fx.home), cmd).toBe(true);
+      const misses = [
+        'grep foo', 'grep -n foo', 'grep --exclude=rr foo', 'ls', 'ls -la', 'ls -r',
+        'rgx foo', 'cat .',
+      ];
+      for (const cmd of misses) expect(bash(cmd, fx.home), cmd).toBe(false);
+      expect(bash('rg foo', fx.privA)).toBe(true);
+      expect(bash('rg foo', fx.pub)).toBe(false);
+      expect(bash('rg foo', fx.home2)).toBe(false);
+      expect(bash(`rg foo ${fx.home}`, fx.pub)).toBe(true);
+      expect(bash(`ls -R ${fx.base}`, fx.pub)).toBe(true);
+      expect(bash(`ls ${fx.base}`, fx.pub)).toBe(false);
+    });
+
+    it('ignores rg with an operand outside the roots', () => {
+      const misses = [
+        `rg foo ${fx.pub}`, 'rg foo public', `rg foo ${fx.sibling}`, `fd foo ${fx.pub}`,
+        `find ${fx.pub} -name x`, `tree ${fx.pub}`, `grep -r foo ${fx.pub}`, `ls -R ${fx.pub}`,
+      ];
+      for (const cmd of misses) expect(bash(cmd, fx.home), cmd).toBe(false);
+      expect(bash('find . -name x', fx.pub)).toBe(false);
+      const hits = [
+        `rg foo ${fx.pub} ${fx.privB}`, `rg foo ${fx.pub} ${fx.base}`,
+        'rg foo no-such-dir', 'rg foo private',
+      ];
+      for (const cmd of hits) expect(bash(cmd, fx.home), cmd).toBe(true);
+    });
+
+    it('flags a private command except an allowed subcommand', () => {
+      const cfg = gitConfig();
+      const run = (cmd: string) => bash(cmd, fx.pub, fx.env, cfg);
+      const allowed = [
+        'git status', 'git log --oneline', `git -C ${fx.pub} status`,
+        `git --git-dir=${fx.pub}/.git log`, 'git --no-pager status', 'gitx push', 'ls',
+      ];
+      for (const cmd of allowed) expect(run(cmd), cmd).toBe(false);
+      const flagged = [
+        'git push', 'git -C status push', '/usr/bin/git push', 'git --version',
+        'op read item', 'git status && git push',
+      ];
+      for (const cmd of flagged) expect(run(cmd), cmd).toBe(true);
+      // Without a commands rule, git is an ordinary command.
+      expect(bash('git push', fx.pub, fx.env, fx.config)).toBe(false);
+    });
+
+    it('flags an allowed subcommand with a private operand', () => {
+      const cfg = gitConfig();
+      const run = (cmd: string) => bash(cmd, fx.pub, fx.env, cfg);
+      expect(run('git status')).toBe(false);
+      expect(run(`git status ${join(fx.privA, 'x')}`)).toBe(true);
+      expect(run(`git status ${join(fx.pub, 'x')}`)).toBe(false);
+      expect(run(`git log -- ${join(fx.privB, 'key.txt')}`)).toBe(true);
+      expect(run(`git -C ${fx.privA} status`)).toBe(true);
+      expect(run(`git log --output=${join(fx.privA, 'log.txt')}`)).toBe(true);
+      expect(run(`git status > ${join(fx.privB, 'out.txt')}`)).toBe(true);
+      expect(run(`git status > ${join(fx.pub, 'out.txt')}`)).toBe(false);
+    });
+
+    it('flags an unparseable command as a hit', () => {
+      expect(hitParsed(result([], [], true))).toBe(true);
+      expect(hitParsed(result([], [], false))).toBe(false);
+      // A parse error fails closed even when the recovered commands look harmless.
+      const echo = makeCommand('echo', ['hi']);
+      expect(hitParsed(result([echo], [], true))).toBe(true);
+      expect(hitParsed(result([echo], [], false))).toBe(false);
+    });
+  });
+
+  describe('privateDecision', () => {
+    it('decides deny for codex and unattended', () => {
+      expect(privateDecision('codex', {})).toBe('deny');
+      expect(privateDecision('claude', {})).toBe('ask');
+      expect(privateDecision('copilot', {})).toBe('ask');
+      for (const v of ['1', 'true']) {
+        expect(privateDecision('claude', { WARDEN_UNATTENDED: v }), v).toBe('deny');
+        expect(privateDecision('copilot', { WARDEN_UNATTENDED: v }), v).toBe('deny');
+      }
+      for (const v of ['0', 'false', '', '10', 'truex']) {
+        expect(privateDecision('claude', { WARDEN_UNATTENDED: v }), v).toBe('ask');
+      }
+      expect(privateDecision('codex', { WARDEN_UNATTENDED: '0' })).toBe('deny');
+      expect(privateDecision('claude', { CLAUDE_UNATTENDED: '1' })).toBe('ask');
+    });
   });
 });
