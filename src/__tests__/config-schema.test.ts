@@ -293,10 +293,16 @@ describe('all-raw-fields round-trip', () => {
   afterEach(() => setQuiet(true));
 
   it('every raw WardenConfig field round-trips with zero unknown-key warnings', () => {
+    // Several of these fields (defaultDecision, askOnSubshell, notifyOnAsk,
+    // notifyOnDeny, trustedRemotes, targetPolicies, trustedContextOverrides)
+    // are user-scope-only under PRD 00047's trust model, so this round-trip
+    // must write the USER config file, not a project one.
     const fs = require('fs');
     const tmpDir = '/tmp/warden-cfgschema-roundtrip';
-    fs.mkdirSync(`${tmpDir}/.claude`, { recursive: true });
-    fs.writeFileSync(`${tmpDir}/.claude/warden.yaml`, `
+    const userClaudeDir = '/tmp/warden-cfgschema-home/.claude';
+    fs.mkdirSync(tmpDir, { recursive: true });
+    fs.mkdirSync(userClaudeDir, { recursive: true });
+    fs.writeFileSync(`${userClaudeDir}/warden.yaml`, `
 defaultDecision: deny
 askOnSubshell: false
 notifyOnAsk: false
@@ -346,6 +352,7 @@ trustedContextOverrides:
       expect(config.trustedContextOverrides!.alwaysAllow).toContain('rt-allow-cmd');
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
+      fs.rmSync(userClaudeDir, { recursive: true, force: true });
     }
   });
 });

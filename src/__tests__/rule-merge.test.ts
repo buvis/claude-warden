@@ -215,15 +215,19 @@ describe('rule merging across layers', () => {
 });
 
 describe('legacy trusted* config conversion', () => {
+  // trustedRemotes (unified key + legacy keys) is user-scope-only under
+  // PRD 00047's trust model (isProject-gated), so these write the USER
+  // config file, not a project one.
   it('trustedSSHHosts auto-converts to trustedRemotes with context: ssh', () => {
     setQuiet(false);
     const stderrSpy = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
 
     const fs = require('fs');
     const tmpDir = '/tmp/warden-test-legacy-remotes';
+    const userConfigPath = join(homedir(), '.claude', 'warden.yaml');
     fs.mkdirSync(tmpDir, { recursive: true });
-    fs.mkdirSync(`${tmpDir}/.claude`, { recursive: true });
-    fs.writeFileSync(`${tmpDir}/.claude/warden.yaml`, `
+    fs.mkdirSync(join(homedir(), '.claude'), { recursive: true });
+    fs.writeFileSync(userConfigPath, `
 trustedSSHHosts:
   - devserver
   - name: prod-bastion
@@ -242,6 +246,7 @@ trustedSSHHosts:
     stderrSpy.mockRestore();
     setQuiet(true);
     fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(join(homedir(), '.claude'), { recursive: true, force: true });
   });
 
   it('trustedRemotes works directly without deprecation warning', () => {
@@ -250,9 +255,10 @@ trustedSSHHosts:
 
     const fs = require('fs');
     const tmpDir = '/tmp/warden-test-unified-remotes';
+    const userConfigPath = join(homedir(), '.claude', 'warden.yaml');
     fs.mkdirSync(tmpDir, { recursive: true });
-    fs.mkdirSync(`${tmpDir}/.claude`, { recursive: true });
-    fs.writeFileSync(`${tmpDir}/.claude/warden.yaml`, `
+    fs.mkdirSync(join(homedir(), '.claude'), { recursive: true });
+    fs.writeFileSync(userConfigPath, `
 trustedRemotes:
   - context: docker
     name: my-app
@@ -270,6 +276,7 @@ trustedRemotes:
     stderrSpy.mockRestore();
     setQuiet(true);
     fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(join(homedir(), '.claude'), { recursive: true, force: true });
   });
 });
 
@@ -506,12 +513,18 @@ trustedRemotes:
   });
 
   it('legacy trustedSSHHosts emits a deprecation warning but NOT an unknown-key warning, and converts to trustedRemotes', () => {
+    // trustedRemotes/trustedSSHHosts append is user-scope-only under PRD
+    // 00047's trust model, so the conversion half of this test needs the
+    // USER config file; the key-recognition warnings are checked from a
+    // project file (writeWorkspaceConfig), since unknown-key scanning and
+    // the deprecation warning both still fire regardless of scope.
     const fs = require('fs');
     const tmpDir = writeWorkspaceConfig('legacy-deprecation', `
 trustedSSHHosts:
   - name: devserver
     allowAll: true
 `);
+    const userConfigPath = join(homedir(), '.claude', 'warden.yaml');
     try {
       const config = loadConfig(tmpDir);
       const unknownWarnings = (config.warnings ?? []).filter(
@@ -524,12 +537,23 @@ trustedSSHHosts:
       );
       expect(deprecationWarnings.length).toBeGreaterThan(0);
 
-      // Legacy entry must still be converted to a trustedRemotes ssh entry
-      const sshEntries = config.trustedRemotes.filter(r => r.context === 'ssh');
+      // The project-scope entry is gated: it must NOT be converted.
+      expect(config.trustedRemotes.filter(r => r.context === 'ssh')).toHaveLength(0);
+
+      // The same key from the USER file IS converted.
+      fs.mkdirSync(join(homedir(), '.claude'), { recursive: true });
+      fs.writeFileSync(userConfigPath, `
+trustedSSHHosts:
+  - name: devserver
+    allowAll: true
+`);
+      const userConfig = loadConfig(tmpDir);
+      const sshEntries = userConfig.trustedRemotes.filter(r => r.context === 'ssh');
       expect(sshEntries).toHaveLength(1);
       expect(sshEntries[0].name).toBe('devserver');
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
+      fs.rmSync(join(homedir(), '.claude'), { recursive: true, force: true });
     }
   });
 
