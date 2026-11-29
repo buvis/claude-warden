@@ -960,9 +960,25 @@ describe('records input redirect targets', () => {
     expect(parseCommand('wc -l < /etc/hosts').commands[0].readRedirects).toEqual(['/etc/hosts']);
   });
 
+  it('lists a < target whose name is only known at run time', () => {
+    const name = `gen-${process.pid}-${Date.now().toString(36)}.txt`;
+    expect(parseCommand(`sort < ${name}`).commands[0].readRedirects).toEqual([name]);
+  });
+
+  it('lists a < target that carries an explicit file descriptor', () => {
+    expect(parseCommand('cat 3< fd.txt').commands[0].readRedirects).toEqual(['fd.txt']);
+    expect(parseCommand('cat 0< fd.txt').commands[0].readRedirects).toEqual(['fd.txt']);
+  });
+
+  it('keeps a quoted < target with a space whole', () => {
+    expect(parseCommand('sort < "my file.txt"').commands[0].readRedirects).toEqual(['my file.txt']);
+  });
+
   it('lists every < target in source order', () => {
     const result = parseCommand('cat < first.txt < second.txt');
     expect(result.commands[0].readRedirects).toEqual(['first.txt', 'second.txt']);
+    expect(parseCommand('cat < z.txt < a.txt').commands[0].readRedirects).toEqual(['z.txt', 'a.txt']);
+    expect(parseCommand('cat < a < a').commands[0].readRedirects).toEqual(['a', 'a']);
   });
 
   it('lists a <> target in both readRedirects and writeRedirects', () => {
@@ -994,6 +1010,16 @@ describe('records input redirect targets', () => {
     expect(parseCommand('cat <&3').commands[0].readRedirects).toBeUndefined();
   });
 
+  it('lists a < target file named like a digit or dash', () => {
+    expect(parseCommand('cat < 3').commands[0].readRedirects).toEqual(['3']);
+    expect(parseCommand('cat < -').commands[0].readRedirects).toEqual(['-']);
+  });
+
+  it('records a < target attached to a compound command', () => {
+    const result = parseCommand('while read l; do echo $l; done < loop.txt');
+    expect(result.commands.some(c => c.readRedirects?.includes('loop.txt'))).toBe(true);
+  });
+
   it('assigns each pipeline stage only its own read targets', () => {
     const result = parseCommand('sort < a.txt | uniq | grep x < b.txt');
     expect(result.commands.map(c => c.command)).toEqual(['sort', 'uniq', 'grep']);
@@ -1007,5 +1033,12 @@ describe('records input redirect targets', () => {
     const sort = result.commands.find(c => c.command === 'sort');
     expect(sort).toBeDefined();
     expect(sort!.readRedirects).toEqual(['inner.txt']);
+  });
+
+  it('records the read target of a shell running a script file', () => {
+    const result = parseCommand('bash script.sh < in.txt');
+    expect(result.commands).toHaveLength(1);
+    expect(result.commands[0].command).toBe('script.sh');
+    expect(result.commands[0].readRedirects).toEqual(['in.txt']);
   });
 });
