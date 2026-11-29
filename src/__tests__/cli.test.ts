@@ -23,6 +23,24 @@ function cli(...args: string[]): { stdout: string; stderr: string; exitCode: num
   }
 }
 
+function cliWithEnv(env: Record<string, string>, ...args: string[]): { stdout: string; stderr: string; exitCode: number } {
+  try {
+    const stdout = execFileSync(process.execPath, [CLI_BIN, ...args], {
+      encoding: 'utf-8',
+      timeout: 5000,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env, ...env },
+    });
+    return { stdout, stderr: '', exitCode: 0 };
+  } catch (err: any) {
+    return {
+      stdout: err.stdout ?? '',
+      stderr: err.stderr ?? '',
+      exitCode: err.status ?? 1,
+    };
+  }
+}
+
 describe('CLI: warden eval', () => {
   it('allows safe commands (exit 0)', () => {
     const { stdout, exitCode } = cli('eval', 'ls -la');
@@ -94,31 +112,34 @@ function makeAuditEntry(ts: string, cmd: string, command: string, args: string[]
 
 describe('CLI: warden suggest', () => {
   let tmpDir: string;
+  let fakeHome: string;
 
   beforeEach(() => {
     tmpDir = mkdtempSync(join(tmpdir(), 'warden-suggest-'));
-    mkdirSync(join(tmpDir, '.claude'), { recursive: true });
+    fakeHome = mkdtempSync(join(tmpdir(), 'warden-suggest-home-'));
+    mkdirSync(join(fakeHome, '.claude'), { recursive: true });
     const auditPath = join(tmpDir, 'audit.jsonl');
     writeFileSync(
-      join(tmpDir, '.claude', 'warden.yaml'),
+      join(fakeHome, '.claude', 'warden.yaml'),
       `auditPath: ${auditPath}\n`,
     );
   });
 
   afterEach(() => {
     rmSync(tmpDir, { recursive: true, force: true });
+    rmSync(fakeHome, { recursive: true, force: true });
   });
 
   it('exits 0 on an empty audit log', () => {
     writeFileSync(join(tmpDir, 'audit.jsonl'), '');
-    const { exitCode, stdout } = cli('suggest', '--cwd', tmpDir);
+    const { exitCode, stdout } = cliWithEnv({ HOME: fakeHome }, 'suggest', '--cwd', tmpDir);
     expect(exitCode).toBe(0);
     expect(stdout.trim()).toBe('No recurring ask/deny entries found.');
   });
 
   it('exits 0 when the audit log file is absent', () => {
     // auditPath is configured but the file does not exist
-    const { exitCode, stdout } = cli('suggest', '--cwd', tmpDir);
+    const { exitCode, stdout } = cliWithEnv({ HOME: fakeHome }, 'suggest', '--cwd', tmpDir);
     expect(exitCode).toBe(0);
     expect(stdout.trim()).toBe('No recurring ask/deny entries found.');
   });
@@ -130,7 +151,7 @@ describe('CLI: warden suggest', () => {
       makeAuditEntry('2026-06-01T12:00:00Z', 'mkdocs build', 'mkdocs', ['build'], 'ask'),
     ];
     writeFileSync(join(tmpDir, 'audit.jsonl'), lines.join('\n') + '\n');
-    const { exitCode, stdout } = cli('suggest', '--cwd', tmpDir);
+    const { exitCode, stdout } = cliWithEnv({ HOME: fakeHome }, 'suggest', '--cwd', tmpDir);
     expect(exitCode).toBe(0);
     expect(stdout).toContain('Top repeated ask/deny entries:');
     expect(stdout).toContain('mkdocs');
@@ -145,7 +166,7 @@ describe('CLI: warden suggest', () => {
       makeAuditEntry('2026-06-01T11:00:00Z', 'mkdocs build', 'mkdocs', ['build'], 'ask'),
     ];
     writeFileSync(join(tmpDir, 'audit.jsonl'), lines.join('\n') + '\n');
-    const { exitCode, stdout } = cli('suggest', '--json', '--cwd', tmpDir);
+    const { exitCode, stdout } = cliWithEnv({ HOME: fakeHome }, 'suggest', '--json', '--cwd', tmpDir);
     expect(exitCode).toBe(0);
     const result = JSON.parse(stdout);
     // stable required shape
@@ -172,7 +193,7 @@ describe('CLI: warden suggest', () => {
       makeAuditEntry('2026-06-01T12:00:00Z', 'pre-commit run', 'pre-commit', ['run'], 'ask'),
     ];
     writeFileSync(join(tmpDir, 'audit.jsonl'), lines.join('\n') + '\n');
-    const { exitCode, stdout } = cli('suggest', '--json', '--top', '2', '--cwd', tmpDir);
+    const { exitCode, stdout } = cliWithEnv({ HOME: fakeHome }, 'suggest', '--json', '--top', '2', '--cwd', tmpDir);
     expect(exitCode).toBe(0);
     const result = JSON.parse(stdout);
     expect(result.top.length).toBeLessThanOrEqual(2);
@@ -190,7 +211,7 @@ describe('CLI: warden suggest', () => {
       makeAuditEntry(tsAgo(1 * HOUR), 'mkdocs build', 'mkdocs', ['build'], 'ask'), // recent
     ];
     writeFileSync(join(tmpDir, 'audit.jsonl'), lines.join('\n') + '\n');
-    const { exitCode, stdout } = cli('suggest', '--json', '--since', '7d', '--cwd', tmpDir);
+    const { exitCode, stdout } = cliWithEnv({ HOME: fakeHome }, 'suggest', '--json', '--since', '7d', '--cwd', tmpDir);
     expect(exitCode).toBe(0);
     const result = JSON.parse(stdout);
     // only the 2 recent entries should be counted (the ~1y-old one is excluded)
@@ -201,37 +222,37 @@ describe('CLI: warden suggest', () => {
   });
 
   it('exits 1 with a stderr error on an invalid --since value', () => {
-    const { exitCode, stderr } = cli('suggest', '--since', '7day', '--cwd', tmpDir);
+    const { exitCode, stderr } = cliWithEnv({ HOME: fakeHome }, 'suggest', '--since', '7day', '--cwd', tmpDir);
     expect(exitCode).toBe(1);
     expect(stderr).toContain('Error: invalid --since value');
   });
 
   it('exits 1 with a stderr error on a non-numeric --top value', () => {
-    const { exitCode, stderr } = cli('suggest', '--top', 'abc', '--cwd', tmpDir);
+    const { exitCode, stderr } = cliWithEnv({ HOME: fakeHome }, 'suggest', '--top', 'abc', '--cwd', tmpDir);
     expect(exitCode).toBe(1);
     expect(stderr).toContain('Error: invalid --top value');
   });
 
   it('exits 1 with a stderr error on --top 0 (non-positive)', () => {
-    const { exitCode, stderr } = cli('suggest', '--top', '0', '--cwd', tmpDir);
+    const { exitCode, stderr } = cliWithEnv({ HOME: fakeHome }, 'suggest', '--top', '0', '--cwd', tmpDir);
     expect(exitCode).toBe(1);
     expect(stderr).toContain('Error: invalid --top value');
   });
 
   it('exits 1 with a stderr error when --top is the last arg with no value', () => {
-    const { exitCode, stderr } = cli('suggest', '--top');
+    const { exitCode, stderr } = cliWithEnv({ HOME: fakeHome }, 'suggest', '--top');
     expect(exitCode).toBe(1);
     expect(stderr).toBe('Error: --top requires a value\n');
   });
 
   it('exits 1 with a stderr error when --since is the last arg with no value', () => {
-    const { exitCode, stderr } = cli('suggest', '--since');
+    const { exitCode, stderr } = cliWithEnv({ HOME: fakeHome }, 'suggest', '--since');
     expect(exitCode).toBe(1);
     expect(stderr).toBe('Error: --since requires a value\n');
   });
 
   it('exits 1 with a stderr error when --cwd is the last arg with no value', () => {
-    const { exitCode, stderr } = cli('suggest', '--cwd');
+    const { exitCode, stderr } = cliWithEnv({ HOME: fakeHome }, 'suggest', '--cwd');
     expect(exitCode).toBe(1);
     expect(stderr).toBe('Error: --cwd requires a value\n');
   });
@@ -242,8 +263,8 @@ describe('CLI: warden suggest', () => {
       makeAuditEntry('2026-06-01T11:00:00Z', 'mkdocs build', 'mkdocs', ['build'], 'ask'),
     ];
     writeFileSync(join(tmpDir, 'audit.jsonl'), lines.join('\n') + '\n');
-    const first = cli('suggest', '--json', '--cwd', tmpDir);
-    const second = cli('suggest', '--json', '--cwd', tmpDir);
+    const first = cliWithEnv({ HOME: fakeHome }, 'suggest', '--json', '--cwd', tmpDir);
+    const second = cliWithEnv({ HOME: fakeHome }, 'suggest', '--json', '--cwd', tmpDir);
     expect(first.exitCode).toBe(0);
     expect(second.exitCode).toBe(0);
     expect(first.stdout).toBe(second.stdout);

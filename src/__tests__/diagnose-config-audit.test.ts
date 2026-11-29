@@ -1,9 +1,19 @@
-import { describe, it, expect, afterEach, beforeEach } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
+
+vi.mock('os', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('os')>();
+  const fs = require('fs');
+  const home = fs.mkdtempSync(actual.tmpdir() + '/warden-diagnose-home-');
+  return { ...actual, homedir: () => home };
+});
+
 import { checkConfigHealth, checkAuditWritable, checkPipelineProbe, checkVersionSync } from '../diagnose';
 import { writeFileSync, mkdirSync, mkdtempSync, rmSync, chmodSync } from 'fs';
 import { join } from 'path';
-import { tmpdir } from 'os';
+import { tmpdir, homedir } from 'os';
 import type { DiagnoseEnv } from '../diagnose';
+
+const TEST_HOME = homedir();
 
 function makeEnv(root: string): DiagnoseEnv {
   return { home: root, cwd: root, repoRoot: root };
@@ -115,14 +125,11 @@ describe('checkConfigHealth', () => {
     expect(result.status).not.toBe('warn');
   });
 
-  // NOTE: the USER-config HOME seam (a parse error / warning in <HOME>/.claude/warden.yaml)
-  // is not unit-testable in-process. rules.ts computes USER_CONFIG_PATHS as a module-level const
-  // (`join(homedir(), '.claude', 'warden.yaml')`) evaluated once at import, so reassigning
-  // process.env.HOME at runtime does not change which user config loadConfig reads — and the
-  // design forbids modifying rules.ts. The project-config parse-error / unknown-key tests above
-  // cover config-health's warning-partitioning logic in-process; the user-config/HOME seam is
-  // validated across the subprocess boundary by the diagnose CLI integration tests (cli.test.ts),
-  // which set HOME before spawning the built CLI.
+  // NOTE: the USER-config HOME seam (a parse error / warning in <TEST_HOME>/.claude/warden.yaml)
+  // is reachable through the hoisted `os` mock above, not through process.env.HOME — rules.ts
+  // computes USER_CONFIG_PATHS from `homedir()`, which the mock redirects to a per-file temp
+  // dir. The checkAuditWritable fixtures below exercise that seam directly, and
+  // rules-user-home.test.ts exercises it against loadConfig independently of checkConfigHealth.
 
   it('warn detail names the file and message', () => {
     const root = tmpRoot();
@@ -139,34 +146,22 @@ describe('checkConfigHealth', () => {
 // checkAuditWritable
 // ---------------------------------------------------------------------------
 
-let savedHome: string | undefined;
-
 describe('checkAuditWritable', () => {
-  beforeEach(() => {
-    savedHome = process.env.HOME;
-  });
-
   afterEach(() => {
-    if (savedHome !== undefined) {
-      process.env.HOME = savedHome;
-    } else {
-      delete process.env.HOME;
-    }
+    rmSync(join(TEST_HOME, '.claude'), { recursive: true, force: true });
   });
 
   it('returns id audit-writable', () => {
     const root = tmpRoot();
-    process.env.HOME = root;
     const result = checkAuditWritable(makeEnv(root));
     expect(result.id).toBe('audit-writable');
   });
 
   it('passes when the configured audit directory exists and is writable', () => {
     const root = tmpRoot();
-    process.env.HOME = root;
     const auditDir = join(root, 'audit');
     mkdirSync(auditDir, { recursive: true });
-    writeFile(root, join('.claude', 'warden.yaml'), `auditPath: ${join(auditDir, 'warden-audit.jsonl')}\n`);
+    writeFile(TEST_HOME, join('.claude', 'warden.yaml'), `auditPath: ${join(auditDir, 'warden-audit.jsonl')}\n`);
     const result = checkAuditWritable(makeEnv(root));
     expect(result.status).toBe('pass');
     expect(result.status).not.toBe('warn');
@@ -175,10 +170,9 @@ describe('checkAuditWritable', () => {
 
   it('fails when the configured audit directory exists but is not writable', () => {
     const root = tmpRoot();
-    process.env.HOME = root;
     const auditDir = join(root, 'audit-ro');
     mkdirSync(auditDir, { recursive: true });
-    writeFile(root, join('.claude', 'warden.yaml'), `auditPath: ${join(auditDir, 'warden-audit.jsonl')}\n`);
+    writeFile(TEST_HOME, join('.claude', 'warden.yaml'), `auditPath: ${join(auditDir, 'warden-audit.jsonl')}\n`);
     chmodSync(auditDir, 0o555);
     let result;
     try {
@@ -193,9 +187,8 @@ describe('checkAuditWritable', () => {
 
   it('fails when the configured audit directory does not exist', () => {
     const root = tmpRoot();
-    process.env.HOME = root;
     const missingDir = join(root, 'nonexistent', 'subdir');
-    writeFile(root, join('.claude', 'warden.yaml'), `auditPath: ${join(missingDir, 'warden-audit.jsonl')}\n`);
+    writeFile(TEST_HOME, join('.claude', 'warden.yaml'), `auditPath: ${join(missingDir, 'warden-audit.jsonl')}\n`);
     const result = checkAuditWritable(makeEnv(root));
     expect(result.status).toBe('fail');
     expect(result.status).not.toBe('pass');
@@ -205,21 +198,19 @@ describe('checkAuditWritable', () => {
 
   it('a naive impl returning pass for a missing dir fails this test', () => {
     const root = tmpRoot();
-    process.env.HOME = root;
     const missingDir = join(root, 'definitely-absent');
-    writeFile(root, join('.claude', 'warden.yaml'), `auditPath: ${join(missingDir, 'warden-audit.jsonl')}\n`);
+    writeFile(TEST_HOME, join('.claude', 'warden.yaml'), `auditPath: ${join(missingDir, 'warden-audit.jsonl')}\n`);
     const result = checkAuditWritable(makeEnv(root));
     expect(result.status).not.toBe('pass');
   });
 
   it('passes when the audit file exists, is a regular file, and is writable', () => {
     const root = tmpRoot();
-    process.env.HOME = root;
     const auditDir = join(root, 'audit-exists');
     mkdirSync(auditDir, { recursive: true });
     const auditFile = join(auditDir, 'warden-audit.jsonl');
     writeFileSync(auditFile, '');
-    writeFile(root, join('.claude', 'warden.yaml'), `auditPath: ${auditFile}\n`);
+    writeFile(TEST_HOME, join('.claude', 'warden.yaml'), `auditPath: ${auditFile}\n`);
     const result = checkAuditWritable(makeEnv(root));
     expect(result.status).toBe('pass');
     expect(result.status).not.toBe('fail');
@@ -228,13 +219,12 @@ describe('checkAuditWritable', () => {
 
   it.skipIf(process.getuid?.() === 0)('fails when the audit file exists but is not writable', () => {
     const root = tmpRoot();
-    process.env.HOME = root;
     const auditDir = join(root, 'audit-ro-file');
     mkdirSync(auditDir, { recursive: true });
     const auditFile = join(auditDir, 'warden-audit.jsonl');
     writeFileSync(auditFile, '');
     chmodSync(auditFile, 0o444);
-    writeFile(root, join('.claude', 'warden.yaml'), `auditPath: ${auditFile}\n`);
+    writeFile(TEST_HOME, join('.claude', 'warden.yaml'), `auditPath: ${auditFile}\n`);
     let result;
     try {
       result = checkAuditWritable(makeEnv(root));
@@ -248,11 +238,10 @@ describe('checkAuditWritable', () => {
 
   it('fails when the audit path points at a directory, not a file', () => {
     const root = tmpRoot();
-    process.env.HOME = root;
     const auditDir = join(root, 'audit-is-dir');
     mkdirSync(auditDir, { recursive: true });
     // auditPath itself is a directory (not a file)
-    writeFile(root, join('.claude', 'warden.yaml'), `auditPath: ${auditDir}\n`);
+    writeFile(TEST_HOME, join('.claude', 'warden.yaml'), `auditPath: ${auditDir}\n`);
     const result = checkAuditWritable(makeEnv(root));
     expect(result.status).toBe('fail');
     expect(result.status).not.toBe('pass');
@@ -261,12 +250,11 @@ describe('checkAuditWritable', () => {
 
   it('passes when the audit file is absent and the parent directory is writable', () => {
     const root = tmpRoot();
-    process.env.HOME = root;
     const auditDir = join(root, 'audit-writable-parent');
     mkdirSync(auditDir, { recursive: true });
     // auditFile does not exist — only the parent dir does
     const auditFile = join(auditDir, 'warden-audit.jsonl');
-    writeFile(root, join('.claude', 'warden.yaml'), `auditPath: ${auditFile}\n`);
+    writeFile(TEST_HOME, join('.claude', 'warden.yaml'), `auditPath: ${auditFile}\n`);
     const result = checkAuditWritable(makeEnv(root));
     expect(result.status).toBe('pass');
     expect(result.status).not.toBe('fail');
@@ -275,14 +263,13 @@ describe('checkAuditWritable', () => {
 
   it('fails when the audit directory path is a regular file, not a directory', () => {
     const root = tmpRoot();
-    process.env.HOME = root;
     // Create a regular FILE where the "audit dir" should be
     const auditParent = join(root, 'audit-parent');
     mkdirSync(auditParent, { recursive: true });
     const auditDirAsFile = join(auditParent, 'audit-dir-is-file');
     writeFileSync(auditDirAsFile, 'not a directory');
     // Point auditPath so that dirname(auditPath) == auditDirAsFile (a regular file)
-    writeFile(root, join('.claude', 'warden.yaml'), `auditPath: ${join(auditDirAsFile, 'warden-audit.jsonl')}\n`);
+    writeFile(TEST_HOME, join('.claude', 'warden.yaml'), `auditPath: ${join(auditDirAsFile, 'warden-audit.jsonl')}\n`);
     const result = checkAuditWritable(makeEnv(root));
     expect(result.status).toBe('fail');
     expect(result.status).not.toBe('pass');
@@ -296,10 +283,9 @@ describe('checkAuditWritable', () => {
     // even though the directory itself reports writable — the target would then
     // look absent, producing a false pass.
     const root = tmpRoot();
-    process.env.HOME = root;
     const auditDir = join(root, 'audit-no-exec');
     mkdirSync(auditDir, { recursive: true });
-    writeFile(root, join('.claude', 'warden.yaml'), `auditPath: ${join(auditDir, 'warden-audit.jsonl')}\n`);
+    writeFile(TEST_HOME, join('.claude', 'warden.yaml'), `auditPath: ${join(auditDir, 'warden-audit.jsonl')}\n`);
     chmodSync(auditDir, 0o666); // rw- rw- rw-: writable, NOT searchable
     let result;
     try {
@@ -314,17 +300,17 @@ describe('checkAuditWritable', () => {
 
   it('resolves a relative auditPath against env.cwd, not process.cwd()', () => {
     const home = tmpRoot();
-    process.env.HOME = tmpRoot(); // isolate from any real ~/.claude/warden.yaml
     const cwd = tmpRoot();
     const auditDir = join(cwd, 'relative-audit');
     mkdirSync(auditDir, { recursive: true });
-    // auditPath is relative; it must resolve against env.cwd (not process.cwd()).
-    // loadConfig reads warden.yaml from env.cwd, so the config lives there too.
-    writeFile(cwd, join('.claude', 'warden.yaml'), 'auditPath: relative-audit/warden-audit.jsonl\n');
+    // auditPath is relative; it must resolve against env.cwd (not process.cwd()),
+    // even though the config it came from is the user-scope file at TEST_HOME.
+    writeFile(TEST_HOME, join('.claude', 'warden.yaml'), 'auditPath: relative-audit/warden-audit.jsonl\n');
     const env: DiagnoseEnv = { home, cwd, repoRoot: home };
     const result = checkAuditWritable(env);
     expect(result.status).toBe('pass');
     expect(result.detail).toContain(cwd);
+    expect(result.detail).toContain(join(cwd, 'relative-audit', 'warden-audit.jsonl'));
   });
 });
 
