@@ -168,6 +168,7 @@ describe('WARDEN_CONFIG_FIELD_ORIGIN classifies every WardenConfig field', () =>
       auditAllowDecisions: 'raw',
       sessionGuidance: 'raw',
       tempScriptDir: 'raw',
+      privatePaths: 'raw',
     });
   });
 });
@@ -186,7 +187,7 @@ describe('KNOWN_TOP_LEVEL_KEYS is the union of layer + raw + legacy keys', () =>
       'alwaysAllow', 'alwaysDeny', 'rules', 'trustedRemotes', 'targetPolicies',
       'trustedContextOverrides', 'defaultDecision', 'askOnSubshell', 'notifyOnAsk',
       'notifyOnDeny', 'audit', 'auditPath', 'auditAllowDecisions', 'sessionGuidance',
-      'tempScriptDir', 'trustedSSHHosts', 'trustedDockerContainers',
+      'tempScriptDir', 'privatePaths', 'trustedSSHHosts', 'trustedDockerContainers',
       'trustedKubectlContexts', 'trustedSprites', 'trustedFlyApps',
     ]);
   });
@@ -251,5 +252,109 @@ trustedContextOverrides:
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('privatePaths loading is user-scope only', () => {
+  const fs = require('fs');
+  const USER_SCOPE_MSG = 'privatePaths is user-scope only; ignored in project config';
+  const userClaudeDir = '/tmp/warden-cfgschema-home/.claude';
+  const userConfigPath = `${userClaudeDir}/warden.yaml`;
+  const projDir = '/tmp/warden-cfgschema-privatepaths-proj';
+
+  function writeUser(yaml: string) {
+    fs.mkdirSync(userClaudeDir, { recursive: true });
+    fs.writeFileSync(userConfigPath, yaml);
+  }
+  function writeProject(yaml: string) {
+    fs.mkdirSync(`${projDir}/.claude`, { recursive: true });
+    fs.writeFileSync(`${projDir}/.claude/warden.yaml`, yaml);
+  }
+  function userScopeWarnings(warnings: ConfigWarning[] | undefined) {
+    return (warnings ?? []).filter(w => w.message === USER_SCOPE_MSG);
+  }
+
+  beforeEach(() => setQuiet(true));
+  afterEach(() => {
+    setQuiet(true);
+    fs.rmSync(userClaudeDir, { recursive: true, force: true });
+    fs.rmSync(projDir, { recursive: true, force: true });
+  });
+
+  it('ignores privatePaths in project config with a warning', () => {
+    writeUser(`
+privatePaths:
+  roots:
+    - /tmp/warden-pp-user-vault
+    - /tmp/warden-pp-user-keys
+`);
+    writeProject(`
+privatePaths:
+  roots:
+    - /tmp/warden-pp-proj-secret
+  commands:
+    - command: projtool
+`);
+    const config = loadConfig(projDir);
+
+    const hits = userScopeWarnings(config.warnings);
+    expect(hits).toHaveLength(1);
+    expect(hits[0].file).toContain(projDir);
+    // Project roots/commands never merge; user roots survive in order.
+    expect(config.privatePaths!.roots).toEqual([
+      '/tmp/warden-pp-user-vault',
+      '/tmp/warden-pp-user-keys',
+    ]);
+    expect(config.privatePaths!.commands).toEqual([]);
+  });
+
+  it('ignores privatePaths in project config with a warning even when no user config exists', () => {
+    writeProject(`
+privatePaths:
+  roots:
+    - /tmp/warden-pp-proj-only
+`);
+    const config = loadConfig(projDir);
+
+    expect(userScopeWarnings(config.warnings)).toHaveLength(1);
+    expect(config.privatePaths?.roots ?? []).toEqual([]);
+  });
+
+  it('loads privatePaths from user config without the user-scope warning', () => {
+    writeUser(`
+privatePaths:
+  roots:
+    - /tmp/warden-pp-alpha
+    - /tmp/warden-pp-beta
+  commands:
+    - command: vaultctl
+      allowSubcommands: [status, list]
+      valueFlags: [--profile]
+`);
+    writeProject(`
+defaultDecision: ask
+`);
+    const config = loadConfig(projDir);
+
+    expect(userScopeWarnings(config.warnings)).toEqual([]);
+    const unknown = (config.warnings ?? []).filter(w => w.message === 'unknown key "privatePaths"');
+    expect(unknown).toEqual([]);
+    expect(config.privatePaths!.roots).toEqual(['/tmp/warden-pp-alpha', '/tmp/warden-pp-beta']);
+    expect(config.privatePaths!.rootsReal).toHaveLength(2);
+    expect(config.privatePaths!.commands).toEqual([
+      { command: 'vaultctl', allowSubcommands: ['status', 'list'], valueFlags: ['--profile'] },
+    ]);
+  });
+
+  it('privatePaths near-miss key in project config does not raise the user-scope warning', () => {
+    writeProject(`
+privatePathsExtra:
+  roots:
+    - /tmp/warden-pp-nearmiss
+`);
+    const config = loadConfig(projDir);
+
+    expect(userScopeWarnings(config.warnings)).toEqual([]);
+    expect(config.privatePaths?.roots ?? []).toEqual([]);
   });
 });
