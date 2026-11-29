@@ -238,49 +238,18 @@ const KUBECTL_FLAGS_WITH_VALUE = new Set([
 ]);
 
 function parseKubectlExecArgs(args: string[]): { context: string | null; pod: string | null; remoteArgs: string[] } {
-  let context: string | null = null;
-  let pod: string | null = null;
-  const remoteArgs: string[] = [];
-  let i = 0;
-
-  while (i < args.length) {
-    const arg = args[i];
-
-    if (arg === '--') {
-      i++;
-      while (i < args.length) {
-        remoteArgs.push(args[i]);
-        i++;
-      }
-      break;
-    }
-
-    // Handle --flag=value syntax
-    if (arg.startsWith('--') && arg.includes('=')) {
-      if (arg.startsWith('--context=')) {
-        context = arg.split('=')[1];
-      }
-      i++;
-      continue;
-    }
-
-    if (KUBECTL_FLAGS_WITH_VALUE.has(arg)) {
-      if (arg === '--context') context = args[i + 1] || null;
-      i += 2;
-      continue;
-    }
-    if (arg.startsWith('-')) {
-      i++;
-      continue;
-    }
-    // First positional arg is the pod
-    if (!pod) {
-      pod = arg;
-    }
-    i++;
-  }
-
-  return { context, pod, remoteArgs };
+  const result = walkToTarget(args, {
+    withValue: KUBECTL_FLAGS_WITH_VALUE,
+    inlineEquals: 'generic',
+    stopAtFirstPositional: false,
+    respectDoubleDash: true,
+    captureFlags: new Set(['--context']),
+  });
+  return {
+    context: result.captured.get('--context') ?? null,
+    pod: result.firstPositional,
+    remoteArgs: result.remaining,
+  };
 }
 
 function evaluateKubectlExec(cmd: ParsedCommand, config: WardenConfig, targets: TrustedRemote[], depth: number = 0): CommandEvalDetail | null {
