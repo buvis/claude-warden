@@ -1,0 +1,235 @@
+import { describe, it, expect } from 'vitest';
+import { evaluate } from '../evaluator';
+import { parseCommand } from '../parser';
+import { DEFAULT_CONFIG } from '../defaults';
+import type { WardenConfig } from '../types';
+
+function eval_(cmd: string) {
+  return evaluate(parseCommand(cmd), DEFAULT_CONFIG);
+}
+
+function evalWith(cmd: string, overrides: Partial<WardenConfig>) {
+  const config: WardenConfig = { ...structuredClone(DEFAULT_CONFIG), ...overrides };
+  return evaluate(parseCommand(cmd), config);
+}
+
+describe('transparent command-runner bypass (PRD 00023)', () => {
+  describe('hard-block restored: alwaysDeny inner commands deny', () => {
+    it('denies sudo wrapped by timeout', () => {
+      expect(eval_('timeout 5 sudo rm -rf /').decision).toBe('deny');
+    });
+
+    it('denies dd wrapped by env', () => {
+      expect(eval_('env dd if=/dev/zero of=/dev/sda').decision).toBe('deny');
+    });
+
+    it('denies sudo wrapped by command', () => {
+      expect(eval_('command sudo su').decision).toBe('deny');
+    });
+
+    it('denies mkfs wrapped by nohup', () => {
+      expect(eval_('nohup mkfs.ext4 /dev/sda').decision).toBe('deny');
+    });
+
+    it('denies dd wrapped by nice', () => {
+      expect(eval_('nice -n 10 dd if=/dev/zero of=/dev/sda').decision).toBe('deny');
+    });
+
+    it('denies shutdown wrapped by watch', () => {
+      expect(eval_("watch 'shutdown now'").decision).toBe('deny');
+    });
+
+    it('denies sudo wrapped by time', () => {
+      expect(eval_('time sudo rm -rf /').decision).toBe('deny');
+    });
+  });
+
+  describe('benign transparency: judged by inner command, not a blanket allow', () => {
+    it('allows ls wrapped by timeout, reason names the inner command', () => {
+      const result = eval_('timeout 5 ls');
+      expect(result.decision).toBe('allow');
+      expect(result.reason).toContain('ls');
+    });
+
+    it('allows cat wrapped by env, reason names the inner command', () => {
+      const result = eval_('env FOO=bar cat x');
+      expect(result.decision).toBe('allow');
+      expect(result.reason).toContain('cat');
+    });
+
+    it('allows grep wrapped by time, reason names the inner command', () => {
+      const result = eval_('time grep x file');
+      expect(result.decision).toBe('allow');
+      expect(result.reason).toContain('grep');
+    });
+
+    it('allows echo wrapped by nice, reason names the inner command', () => {
+      const result = eval_('nice -n 10 echo hi');
+      expect(result.decision).toBe('allow');
+      expect(result.reason).toContain('echo');
+    });
+
+    it('allows echo wrapped by nohup, reason names the inner command', () => {
+      const result = eval_('nohup echo hi');
+      expect(result.decision).toBe('allow');
+      expect(result.reason).toContain('echo');
+    });
+
+    it('allows ls wrapped by watch, reason names the inner command', () => {
+      const result = eval_('watch -n 2 ls');
+      expect(result.decision).toBe('allow');
+      expect(result.reason).toContain('ls');
+    });
+  });
+
+  describe('flag grammar', () => {
+    it('denies sudo wrapped by env -i', () => {
+      expect(eval_('env -i sudo rm -rf /').decision).toBe('deny');
+    });
+
+    it('denies dd wrapped by env -u NAME', () => {
+      expect(eval_('env -u NAME dd if=/dev/zero of=/dev/sda').decision).toBe('deny');
+    });
+
+    it('denies dd wrapped by env with mixed flag and assignment', () => {
+      expect(eval_('env -u PATH FOO=bar dd if=/dev/zero of=/dev/sda').decision).toBe('deny');
+    });
+
+    it('denies dd wrapped by timeout -s SIGKILL', () => {
+      expect(eval_('timeout -s SIGKILL 5 dd if=/dev/zero of=/dev/sda').decision).toBe('deny');
+    });
+
+    it('denies dd wrapped by timeout --signal=KILL', () => {
+      expect(eval_('timeout --signal=KILL 5 dd if=/dev/zero of=/dev/sda').decision).toBe('deny');
+    });
+
+    it('denies dd wrapped by nice -10 (legacy bare form)', () => {
+      expect(eval_('nice -10 dd if=/dev/zero of=/dev/sda').decision).toBe('deny');
+    });
+
+    it('denies sudo wrapped by command -p', () => {
+      expect(eval_('command -p sudo su').decision).toBe('deny');
+    });
+
+    it('denies rm -rf wrapped by watch -n 2', () => {
+      expect(eval_("watch -n 2 'rm -rf x'").decision).toBe('deny');
+    });
+  });
+
+  describe('unresolvable flag fails safe to ask, never allow', () => {
+    it('asks on an unknown env flag', () => {
+      const result = eval_('env --bogus-flag dd if=/dev/zero of=/dev/sda');
+      expect(result.decision).toBe('ask');
+      expect(result.reason).toContain('could not be resolved safely');
+    });
+
+    it('asks on an unknown timeout flag', () => {
+      const result = eval_('timeout --bogus-flag 5 sudo rm -rf /');
+      expect(result.decision).toBe('ask');
+    });
+  });
+
+  describe('alwaysAllow membership removed', () => {
+    it('no longer lists the seven transparent runners in alwaysAllow', () => {
+      const removed = ['command', 'env', 'time', 'timeout', 'nohup', 'nice', 'watch'];
+      const alwaysAllow = DEFAULT_CONFIG.layers[0].alwaysAllow ?? [];
+      for (const name of removed) {
+        expect(alwaysAllow).not.toContain(name);
+      }
+    });
+  });
+
+  describe('time keyword-vs-command pin', () => {
+    it('denies time sudo regardless of which internal path produced it', () => {
+      expect(eval_('time sudo rm -rf /').decision).toBe('deny');
+    });
+  });
+
+  describe('no-inner-command resolves to a fixed ask, regardless of defaultDecision', () => {
+    it('asks on bare env under defaultDecision allow', () => {
+      const result = evalWith('env', { defaultDecision: 'allow' });
+      expect(result.decision).toBe('ask');
+    });
+
+    it('asks on bare env under defaultDecision deny', () => {
+      const result = evalWith('env', { defaultDecision: 'deny' });
+      expect(result.decision).toBe('ask');
+    });
+
+    it('asks on bare timeout 5 (no command) under defaultDecision allow', () => {
+      const result = evalWith('timeout 5', { defaultDecision: 'allow' });
+      expect(result.decision).toBe('ask');
+    });
+
+    it('asks on bare timeout 5 (no command) under defaultDecision deny', () => {
+      const result = evalWith('timeout 5', { defaultDecision: 'deny' });
+      expect(result.decision).toBe('ask');
+    });
+  });
+
+  describe('env -S and watch -x fail safe, never execute-then-judge', () => {
+    it('asks on env -S split-string form', () => {
+      const result = eval_("env -S 'rm -rf /'");
+      expect(result.decision).toBe('ask');
+    });
+
+    it('asks on env --split-string= form', () => {
+      const result = eval_("env --split-string='rm -rf /'");
+      expect(result.decision).toBe('ask');
+    });
+
+    it('denies rm wrapped by watch -x', () => {
+      expect(eval_('watch -x rm -rf x').decision).toBe('deny');
+    });
+
+    it('denies rm wrapped by watch --exec', () => {
+      expect(eval_('watch --exec rm -rf x').decision).toBe('deny');
+    });
+  });
+
+  describe('timeout duration forms', () => {
+    it('denies sudo with leading-dot duration form', () => {
+      expect(eval_('timeout .5s sudo rm -rf /').decision).toBe('deny');
+    });
+
+    it('denies sudo with exponent duration form', () => {
+      expect(eval_('timeout 1e3 sudo rm -rf /').decision).toBe('deny');
+    });
+
+    it('denies the malformed-invocation first token when duration is omitted', () => {
+      expect(eval_('timeout mkfs.ext4 /dev/sda').decision).toBe('deny');
+    });
+  });
+
+  describe('shell -c unwrap parity', () => {
+    it('denies sudo wrapped by timeout then bash -c', () => {
+      expect(eval_('timeout 5 bash -c "sudo rm -rf /"').decision).toBe('deny');
+    });
+  });
+
+  describe('AUTO_ALLOW_LAYERS bypass closed', () => {
+    it('denies sudo reached via a chain-local variable resolving to timeout', () => {
+      const result = eval_('V=timeout; $V 5 sudo rm -rf /');
+      expect(result.decision).toBe('deny');
+      expect(result.matchedRule).not.toBe('chainResolved');
+    });
+
+    it('denies sudo reached via a relative-path timeout wrapper', () => {
+      const result = eval_('./timeout 5 sudo rm -rf /');
+      expect(result.decision).toBe('deny');
+      expect(result.matchedRule).not.toBe('localBinary');
+    });
+  });
+
+  describe('command -v/-V recognition (lookups, no decision pinned on the queried name)', () => {
+    it('does not trip the unresolved-flag path for command -v', () => {
+      const result = eval_('command -v ls');
+      expect(result.reason).not.toContain('could not be resolved safely');
+    });
+
+    it('does not trip the unresolved-flag path for command -V', () => {
+      const result = eval_('command -V ls');
+      expect(result.reason).not.toContain('could not be resolved safely');
+    });
+  });
+});
