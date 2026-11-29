@@ -233,6 +233,7 @@ describe('privatePaths: parsePrivatePaths commands', () => {
 //   base/home/{private (root A), private2 (sibling), public, link-in -> private, link-pub -> public}
 //   base/home2 (a second HOME), base/vault (root B, outside home)
 //   base/root-link -> base/real-root (root C, configured through the symlink)
+//   base/root-link2 -> base/elsewhere/real-root2 (root D: real target under a different parent)
 interface Fixture {
   base: string;
   home: string;
@@ -243,6 +244,9 @@ interface Fixture {
   pub: string;
   realRoot: string;
   rootLink: string;
+  elsewhere: string;
+  realRoot2: string;
+  rootLink2: string;
   linkIn: string;
   linkPub: string;
   env: NodeJS.ProcessEnv;
@@ -260,22 +264,28 @@ function buildFixture(): Fixture {
   const privB = join(base, 'vault');
   const realRoot = join(base, 'real-root');
   const rootLink = join(base, 'root-link');
+  const elsewhere = join(base, 'elsewhere');
+  const realRoot2 = join(elsewhere, 'real-root2');
+  const rootLink2 = join(base, 'root-link2');
   const linkIn = join(home, 'link-in');
   const linkPub = join(home, 'link-pub');
-  for (const d of [privA, sibling, pub, home2, privB, realRoot]) mkdirSync(d, { recursive: true });
+  for (const d of [privA, sibling, pub, home2, privB, realRoot, realRoot2]) {
+    mkdirSync(d, { recursive: true });
+  }
   writeFileSync(join(privA, 'secret.txt'), 's');
   writeFileSync(join(sibling, 'x.txt'), 'x');
   writeFileSync(join(pub, 'notes.txt'), 'n');
   writeFileSync(join(privB, 'key.txt'), 'k');
   symlinkSync(realRoot, rootLink);
+  symlinkSync(realRoot2, rootLink2);
   symlinkSync(privA, linkIn);
   symlinkSync(pub, linkPub);
   const env = { HOME: home } as NodeJS.ProcessEnv;
   const env2 = { HOME: home2 } as NodeJS.ProcessEnv;
-  const { config } = parsePrivatePaths({ roots: [privA, privB, rootLink] }, env);
+  const { config } = parsePrivatePaths({ roots: [privA, privB, rootLink, rootLink2] }, env);
   return {
-    base, home, home2, privA, privB, sibling, pub, realRoot, rootLink, linkIn, linkPub,
-    env, env2, config,
+    base, home, home2, privA, privB, sibling, pub, realRoot, rootLink,
+    elsewhere, realRoot2, rootLink2, linkIn, linkPub, env, env2, config,
   };
 }
 
@@ -391,9 +401,16 @@ describe('privatePaths: matching', () => {
       expect(bash('cat ~/private/secret.txt', fx.pub, fx.env)).toBe(true);
       expect(bash('cat ~/private/secret.txt', fx.pub, fx.env2)).toBe(false);
       for (const form of ['$HOME/private/secret.txt', '${HOME}/private/secret.txt']) {
+        expect(cls(form, fx.pub, fx.env), form).toBe('inside');
+        expect(cls(form, fx.pub, fx.env2), form).toBe('outside');
+        expect(tool('Read', { file_path: form }, fx.pub, fx.env), form).toBe(true);
+        expect(tool('Read', { file_path: form }, fx.pub, fx.env2), form).toBe(false);
         expect(tool('mcp__fs__read', { path: form }, fx.pub, fx.env), form).toBe(true);
         expect(tool('mcp__fs__read', { path: form }, fx.pub, fx.env2), form).toBe(false);
       }
+      // The parser keeps $HOME/... as a literal argument; the check expands it.
+      expect(bash('cat $HOME/private/secret.txt', fx.pub, fx.env)).toBe(true);
+      expect(bash('cat $HOME/private/secret.txt', fx.pub, fx.env2)).toBe(false);
     });
 
     it('flags a symlink into a private root', () => {
@@ -405,6 +422,9 @@ describe('privatePaths: matching', () => {
       expect(cls(join(fx.realRoot, 'x.txt'))).toBe('inside');
       expect(cls(join(fx.base, 'real-root-2', 'x.txt'))).toBe('outside');
       expect(cls(join(fx.base, 'root-link-2', 'x.txt'))).toBe('outside');
+      // The real target's parent differs from the link's parent: 'above' must use the real form.
+      expect(cls(join(fx.realRoot2, 'x.txt'))).toBe('inside');
+      expect(cls(fx.elsewhere)).toBe('above');
       expect(tool('Read', { file_path: join(fx.linkIn, 'secret.txt') })).toBe(true);
       expect(tool('Read', { file_path: join(fx.linkPub, 'notes.txt') })).toBe(false);
       expect(bash('cat link-in/secret.txt', fx.home)).toBe(true);
@@ -448,6 +468,8 @@ describe('privatePaths: matching', () => {
         expect(tool(name, { pattern: 'x' }, fx.pub), name).toBe(false);
         expect(tool(name, { pattern: 'x' }, fx.home2), name).toBe(false);
         expect(tool(name, { pattern: 'x', path: fx.home }, fx.pub), name).toBe(true);
+        // Ancestor of a root's real target only (not of its configured symlink).
+        expect(tool(name, { pattern: 'x' }, fx.elsewhere), name).toBe(true);
       }
     });
 
@@ -510,6 +532,9 @@ describe('privatePaths: matching', () => {
       expect(bash(`cat ${secret}`)).toBe(true);
       expect(bash(`cat ${notes}`)).toBe(false);
       expect(bash(`cat ${notes} ${join(fx.privB, 'key.txt')}`)).toBe(true);
+      // Every operand counts, not only the last one.
+      expect(bash(`cat ${secret} ${notes}`)).toBe(true);
+      expect(bash(`cat ${notes} ${secret} ${notes}`)).toBe(true);
       expect(bash(`wc -l < ${secret}`)).toBe(true);
       expect(bash(`wc -l < ${notes}`)).toBe(false);
       expect(bash(`echo hi > ${join(fx.privB, 'out.txt')}`)).toBe(true);
@@ -538,6 +563,8 @@ describe('privatePaths: matching', () => {
         'rg foo', 'fd foo', 'tree', 'find . -name x', '/opt/bin/rg foo',
         'grep -r foo', 'grep -R foo', 'grep -rn foo', 'grep -nR foo', 'grep --recursive foo',
         'grep --dereference-recursive foo', 'ls -R', 'ls -lR', 'ls --recursive',
+        // Any short-flag cluster with r/R (grep) or R (ls) counts, not a fixed spelling list.
+        'grep -ril foo', 'grep -Rn foo', 'ls -laR', 'ls -Ra',
       ];
       for (const cmd of hits) expect(bash(cmd, fx.home), cmd).toBe(true);
       const misses = [
