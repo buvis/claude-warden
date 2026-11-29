@@ -120,6 +120,27 @@ export interface ConfigWarning {
   message: string; // human-readable, WITHOUT the "[warden] Warning: " prefix and trailing newline
   /** Nearest known key when edit-distance <= 2; omitted otherwise. */
   suggestion?: string;
+  /** True when this warning's config file was the project (workspace) layer.
+   *  Project-sourced warnings count toward the SessionStart health note's
+   *  total but never supply its message/path text (src/index.ts). */
+  isProject: boolean;
+}
+
+/** One entry in a user config's `trustedProjects:` escape hatch. The listed
+ *  hatchable fields apply, unfiltered, ONLY to a session whose cwd
+ *  canonicalizes (via `realpathLenient`) to `path`. Every value lives in
+ *  this entry — never re-read from the project's own config file. */
+export interface TrustedProjectEntry {
+  path: string;
+  defaultDecision?: Decision;
+  alwaysAllow?: string[];
+  rules?: unknown[];
+  trustedRemotes?: unknown[];
+  targetPolicies?: unknown[];
+  trustedContextOverrides?: Record<string, unknown>;
+  askOnSubshell?: boolean;
+  notifyOnAsk?: boolean;
+  notifyOnDeny?: boolean;
 }
 
 export interface WardenConfig {

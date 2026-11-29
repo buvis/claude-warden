@@ -1,7 +1,7 @@
 import type {
   CommandRule, ArgPattern, MatchCondition, ConfigLayer,
   TrustedRemote, TrustedTarget, TargetPolicyBase, PathPolicy,
-  DatabasePolicy, EndpointPolicy, WardenConfig,
+  DatabasePolicy, EndpointPolicy, WardenConfig, TrustedProjectEntry,
 } from './types';
 
 // ── Levenshtein edit distance (iterative two-row) ──────────────────────────
@@ -151,4 +151,13 @@ export const KNOWN_TOP_LEVEL_KEYS: ReadonlySet<string> = new Set([
   ...KNOWN_LAYER_KEYS,
   ...RAW_KEYS,
   ...LEGACY_TOP_LEVEL_KEYS,
+  'trustedProjects',
 ]);
+
+const TRUSTED_PROJECT_ENTRY_SPEC: Record<keyof TrustedProjectEntry, true> = {
+  path: true, defaultDecision: true, alwaysAllow: true, rules: true,
+  trustedRemotes: true, targetPolicies: true, trustedContextOverrides: true,
+  askOnSubshell: true, notifyOnAsk: true, notifyOnDeny: true,
+};
+export const KNOWN_TRUSTED_PROJECT_ENTRY_KEYS: ReadonlySet<string> =
+  new Set(Object.keys(TRUSTED_PROJECT_ENTRY_SPEC));
