@@ -16,10 +16,15 @@ import type { ConfigWarning, HookInput, HookOutput, WardenConfig } from './types
 const EMPTY_PRIVATE_PATHS: PrivatePathsConfig = { roots: [], rootsReal: [], commands: [] };
 
 function buildConfigHealthNote(warnings: ConfigWarning[]): string {
+  const userWarnings = warnings.filter(w => !w.isProject);
+  if (userWarnings.length === 0) {
+    return `[warden] config: ${warnings.length} warning(s) (project config). `
+      + `Run \`warden validate\` for details.`;
+  }
   const counts = new Map<string, number>();
-  for (const w of warnings) counts.set(w.file, (counts.get(w.file) ?? 0) + 1);
+  for (const w of userWarnings) counts.set(w.file, (counts.get(w.file) ?? 0) + 1);
   const perFile = [...counts].map(([file, n]) => `${n} in ${file}`).join(', ');
-  const first = warnings[0];
+  const first = userWarnings[0];
   return `[warden] config: ${warnings.length} warning(s) (${perFile}). `
     + `First: ${first.message} [${first.path}]. Run \`warden validate\` for details.`;
 }
