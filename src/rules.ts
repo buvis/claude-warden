@@ -5,6 +5,7 @@ import { join } from 'path';
 import type {
   WardenConfig, ConfigLayer, ConfigWarning, TrustedTarget,
   TrustedRemote, RemoteContext, TargetPolicy, PathPolicy, DatabasePolicy, EndpointPolicy,
+  CommandRule,
 } from './types';
 import { DEFAULT_CONFIG } from './defaults';
 import {
@@ -74,6 +75,26 @@ const PROJECT_CONFIG_NAMES = [
   '.claude/warden.json',
 ];
 
+/** The shared allow-filter for a project-sourced ConfigLayer. Drops
+ *  `alwaysAllow` entirely (no exception — matches the decision's "ignore it
+ *  entirely" ruling). For `rules`: drops a rule outright when its `default`
+ *  is `'allow'` (it must have no effect, not merely narrow); otherwise keeps
+ *  the rule with allow-leaning `argPatterns[]` entries removed and
+ *  `override` cleared, so `collectMergedRule` keeps walking lower layers.
+ *  Applied to: the workspace layer at `config.layers` construction, and the
+ *  project branch of `trustedContextOverrides` (a later task). NEVER applied
+ *  to the user layer, the default layer, or an escape-hatch layer — those
+ *  pass `extractLayer`'s output straight through. */
+function filterProjectLayer(layer: ConfigLayer): ConfigLayer {
+  const rules: CommandRule[] = [];
+  for (const rule of layer.rules) {
+    if (rule.default === 'allow') continue;
+    const argPatterns = rule.argPatterns?.filter(p => p.decision !== 'allow');
+    rules.push({ ...rule, argPatterns, override: false });
+  }
+  return { alwaysAllow: [], alwaysDeny: layer.alwaysDeny, rules };
+}
+
 function findConfigFile(
   paths: string[],
   isProject: boolean,
@@ -99,7 +120,7 @@ export function loadConfig(cwd?: string): WardenConfig {
     const workspaceResult = findConfigFile(projectPaths, true);
 
     config.layers = [
-      ...(workspaceResult ? [workspaceResult.layer] : []),
+      ...(workspaceResult ? [filterProjectLayer(workspaceResult.layer)] : []),
       ...(userResult ? [userResult.layer] : []),
       defaultLayer,
     ];
