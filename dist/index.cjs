@@ -3833,6 +3833,14 @@ function writeRedirectTargets(redirects) {
   }
   return targets;
 }
+function readRedirectTargets(redirects) {
+  const targets = [];
+  for (const r of redirects) {
+    if (!READ_REDIRECT_OPERATORS.has(r.operator) || !r.target) continue;
+    targets.push(r.target.value);
+  }
+  return targets;
+}
 function extractHeredoc(cmd) {
   const heredocs = cmd.redirects.filter(
     (r) => r.operator === "<<" || r.operator === "<<-"
@@ -3983,6 +3991,8 @@ function convertCommand(cmd, chainAssignments) {
   if (heredoc) result.heredoc = heredoc;
   const writes = writeRedirectTargets(cmd.redirects);
   if (writes.length > 0) result.writeRedirects = writes;
+  const reads = readRedirectTargets(cmd.redirects);
+  if (reads.length > 0) result.readRedirects = reads;
   return result;
 }
 function updateEffectiveCwd(cdCmd, result) {
@@ -4052,6 +4062,13 @@ function walkNode(node, result) {
             const cmd = result.commands[i];
             cmd.writeRedirects = [...cmd.writeRedirects ?? [], ...writes];
           }
+        }
+      }
+      const reads = readRedirectTargets(stmt.redirects);
+      if (reads.length > 0) {
+        for (let i = before; i < result.commands.length; i++) {
+          const cmd = result.commands[i];
+          cmd.readRedirects = [...cmd.readRedirects ?? [], ...reads];
         }
       }
       break;
@@ -4136,6 +4153,7 @@ function walkNode(node, result) {
           };
           if (scriptPath.includes("/")) scriptCmd.originalPath = scriptPath;
           if (parsed.writeRedirects) scriptCmd.writeRedirects = parsed.writeRedirects;
+          if (parsed.readRedirects) scriptCmd.readRedirects = parsed.readRedirects;
           result.commands.push(scriptCmd);
         } else {
           result.commands.push(parsed);
@@ -4321,7 +4339,7 @@ function parseCommand(input) {
     incompleteNodeTypes: result.incompleteNodeTypes
   };
 }
-var import_path, import_os, NO_COMMAND_NODE_TYPES, VAR_REF_REGEX, WRITE_REDIRECT_OPERATORS, BARE_REDIRECT_RE;
+var import_path, import_os, NO_COMMAND_NODE_TYPES, VAR_REF_REGEX, WRITE_REDIRECT_OPERATORS, BARE_REDIRECT_RE, READ_REDIRECT_OPERATORS;
 var init_parser2 = __esm({
   "src/parser.ts"() {
     "use strict";
@@ -4333,6 +4351,7 @@ var init_parser2 = __esm({
     VAR_REF_REGEX = /^\$\{?(\w+)\}?$/;
     WRITE_REDIRECT_OPERATORS = /* @__PURE__ */ new Set([">", ">>", ">|", "&>", "&>>", "<>", ">&"]);
     BARE_REDIRECT_RE = /(?:\d+|&)?(?:>>|>\||&>>|&>|<>|>&|>)\s*("[^"]*"|'[^']*'|[^\s;&|<>]+)/g;
+    READ_REDIRECT_OPERATORS = /* @__PURE__ */ new Set(["<", "<>"]);
   }
 });
 
@@ -11626,7 +11645,7 @@ var require_dist = __commonJS({
 });
 
 // src/index.ts
-var import_fs6 = require("fs");
+var import_fs7 = require("fs");
 
 // src/core.ts
 init_parser2();
@@ -11691,14 +11710,14 @@ function pathGlobToRegex(pattern) {
 }
 
 // src/targets.ts
-var import_path4 = require("path");
-var import_os4 = require("os");
+var import_path6 = require("path");
+var import_os5 = require("os");
 
 // src/rules.ts
-var import_fs = require("fs");
+var import_fs3 = require("fs");
 var import_yaml = __toESM(require_dist(), 1);
-var import_os3 = require("os");
-var import_path3 = require("path");
+var import_os4 = require("os");
+var import_path5 = require("path");
 
 // src/defaults.ts
 var import_os2 = require("os");
@@ -12672,7 +12691,8 @@ var WARDEN_CONFIG_FIELD_ORIGIN = {
   auditPath: "raw",
   auditAllowDecisions: "raw",
   sessionGuidance: "raw",
-  tempScriptDir: "raw"
+  tempScriptDir: "raw",
+  privatePaths: "raw"
 };
 var RAW_KEYS = new Set(
   Object.entries(WARDEN_CONFIG_FIELD_ORIGIN).filter(([, origin]) => origin === "raw").map(([key]) => key)
@@ -12682,6 +12702,542 @@ var KNOWN_TOP_LEVEL_KEYS = /* @__PURE__ */ new Set([
   ...RAW_KEYS,
   ...LEGACY_TOP_LEVEL_KEYS
 ]);
+
+// src/private-paths.ts
+var import_fs2 = require("fs");
+var import_path4 = require("path");
+
+// src/args.ts
+function makeCommand(command, args) {
+  return {
+    command,
+    originalCommand: command,
+    args,
+    envPrefixes: [],
+    raw: [command, ...args].join(" ")
+  };
+}
+function skipLeadingFlags(args, spec) {
+  let i = 0;
+  while (i < args.length) {
+    const arg = args[i];
+    if (arg === "--") {
+      return { index: i + 1, unresolved: false };
+    }
+    if (!arg.startsWith("-") || arg === "-") {
+      break;
+    }
+    if (arg.startsWith("--") && arg.includes("=")) {
+      const flag = arg.slice(0, arg.indexOf("="));
+      if (spec.withValue.has(flag) || spec.noValue?.has(flag)) {
+        i++;
+        continue;
+      }
+      if (spec.strictUnknown) return { index: i, unresolved: true };
+      i++;
+      continue;
+    }
+    if (spec.withValue.has(arg)) {
+      if (i + 1 >= args.length) return { index: i, unresolved: true };
+      i += 2;
+      continue;
+    }
+    if (spec.noValue?.has(arg) || !spec.strictUnknown) {
+      i++;
+      continue;
+    }
+    return { index: i, unresolved: true };
+  }
+  return { index: i, unresolved: false };
+}
+
+// src/private-paths.ts
+init_parser2();
+
+// src/write-scope.ts
+var import_fs = require("fs");
+var import_os3 = require("os");
+var import_path3 = require("path");
+var MARKER = "CLAUDE_UNATTENDED";
+var KILL_SWITCH = "_AUTOPILOT_WRITE_SCOPE";
+var EXTRA_ROOTS_VAR = "_AUTOPILOT_WRITE_SCOPE_EXTRA";
+var TMP_ROOTS = ["/tmp"];
+var REPO_MARKER = ["docs", "dev", "project-management", "autopilot"];
+var EVERY_ARG_WRITES = /* @__PURE__ */ new Set(["tee", "mkdir", "touch", "rm", "rmdir", "mv", "ln"]);
+var DEST_ARG_WRITES = /* @__PURE__ */ new Set(["cp", "install"]);
+var VALUE_FLAGS = {
+  touch: /* @__PURE__ */ new Set(["-r", "--reference", "-d", "--date", "-t"]),
+  cp: /* @__PURE__ */ new Set(["-t", "--target-directory", "--sparse", "--reflink"]),
+  mv: /* @__PURE__ */ new Set(["-t", "--target-directory", "-S", "--suffix"]),
+  ln: /* @__PURE__ */ new Set(["-S", "--suffix", "-t", "--target-directory"]),
+  install: /* @__PURE__ */ new Set([
+    "-g",
+    "--group",
+    "-m",
+    "--mode",
+    "-o",
+    "--owner",
+    "-t",
+    "--target-directory",
+    "--strip-program",
+    "-Z",
+    "--context",
+    "--backup",
+    "-S",
+    "--suffix"
+  ])
+};
+var WRAPPERS = {
+  env: /* @__PURE__ */ new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]),
+  command: /* @__PURE__ */ new Set([]),
+  nohup: /* @__PURE__ */ new Set([]),
+  nice: /* @__PURE__ */ new Set(["-n", "--adjustment"]),
+  timeout: /* @__PURE__ */ new Set(["-s", "--signal", "-k", "--kill-after"]),
+  ionice: /* @__PURE__ */ new Set(["-c", "--class", "-n", "--classdata", "-p", "--pid"]),
+  stdbuf: /* @__PURE__ */ new Set(["-i", "--input", "-o", "--output", "-e", "--error"]),
+  setsid: /* @__PURE__ */ new Set([]),
+  time: /* @__PURE__ */ new Set(["-o", "--output", "-f", "--format"])
+};
+function writeScopeState(cwd, env = process.env) {
+  if (env[MARKER] !== "1") return { armed: false, disarmed: false };
+  if (env[KILL_SWITCH] === "off") return { armed: false, disarmed: true };
+  return { armed: true, roots: allowedRoots(cwd, env) };
+}
+var DISARM_LINE = `[warden] write-scope fence disarmed by ${KILL_SWITCH}=off`;
+function isInside(path, root) {
+  return path === root || path.startsWith(root.endsWith("/") ? root : root + "/");
+}
+function homeOf(env) {
+  return env.HOME || (0, import_os3.homedir)();
+}
+function expandHome(p, env) {
+  if (p === "~") return homeOf(env);
+  if (p.startsWith("~/")) return homeOf(env) + p.slice(1);
+  return p;
+}
+function realpathLenient(p, seen = /* @__PURE__ */ new Set()) {
+  const abs = (0, import_path3.resolve)(p);
+  const parent = (0, import_path3.dirname)(abs);
+  const base = (0, import_path3.basename)(abs);
+  const realParent = parent === abs ? abs : realpathLenient(parent, seen);
+  const full = (0, import_path3.join)(realParent, base);
+  let link;
+  try {
+    if (!(0, import_fs.lstatSync)(full).isSymbolicLink()) return full;
+    link = (0, import_fs.readlinkSync)(full);
+  } catch {
+    return full;
+  }
+  if (seen.has(full)) return full;
+  seen.add(full);
+  const target = (0, import_path3.isAbsolute)(link) ? link : (0, import_path3.join)(realParent, link);
+  return realpathLenient(target, seen);
+}
+function isDir(p) {
+  try {
+    return (0, import_fs.statSync)(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+function repoRoot(cwd, env) {
+  const home = homeOf(env);
+  let dir = cwd;
+  for (; ; ) {
+    if (isInside(home, dir)) break;
+    if (isDir((0, import_path3.join)(dir, ...REPO_MARKER))) return dir;
+    const parent = (0, import_path3.dirname)(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return cwd;
+}
+function allowedRoots(cwd, env = process.env) {
+  const repo = repoRoot((0, import_path3.resolve)(cwd), env);
+  const candidates = [repo, (0, import_path3.join)(repo, "docs", "dev", "tmp")];
+  if (env.TMPDIR) candidates.push(env.TMPDIR);
+  candidates.push(...TMP_ROOTS);
+  for (const extra of (env[EXTRA_ROOTS_VAR] ?? "").split(":")) {
+    if (extra) candidates.push(expandHome(extra, env));
+  }
+  const home = realpathLenient(homeOf(env));
+  const roots = [];
+  for (const candidate of candidates) {
+    const root = realpathLenient((0, import_path3.resolve)(candidate));
+    if (isInside(home, root) || roots.includes(root)) continue;
+    roots.push(root);
+  }
+  return roots;
+}
+function positionals(args) {
+  const out = [];
+  let literal = false;
+  for (const a of args) {
+    if (literal) {
+      out.push(a);
+      continue;
+    }
+    if (a === "--") {
+      literal = true;
+      continue;
+    }
+    if (a === "" || !a.startsWith("-")) out.push(a);
+  }
+  return out;
+}
+function operands(command, args) {
+  const valueFlags = VALUE_FLAGS[command];
+  if (!valueFlags) return positionals(args);
+  const kept = [];
+  let literal = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (literal) {
+      kept.push(a);
+      continue;
+    }
+    if (a === "--") {
+      literal = true;
+      continue;
+    }
+    if (valueFlags.has(a)) {
+      i++;
+      continue;
+    }
+    if (a === "" || !a.startsWith("-")) kept.push(a);
+  }
+  return kept;
+}
+function destination(command, args) {
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "-t" || args[i] === "--target-directory") {
+      return i + 1 < args.length ? [args[i + 1]] : positionals(args);
+    }
+    if (args[i].startsWith("--target-directory=")) return [args[i].slice("--target-directory=".length)];
+  }
+  const pos = operands(command, args);
+  if (command === "install" && args.includes("-d")) return pos;
+  if (pos.length === 0) return [];
+  return [pos[pos.length - 1]];
+}
+function sedFiles(args) {
+  const files = [];
+  let scriptSeen = false;
+  let literal = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (literal) {
+      files.push(a);
+      continue;
+    }
+    if (a === "--") {
+      literal = true;
+      continue;
+    }
+    if (a === "-e" || a === "-f" || a === "--expression" || a === "--file") {
+      i++;
+      scriptSeen = true;
+      continue;
+    }
+    if (a.startsWith("-e") || a.startsWith("-f") || a.startsWith("--expression=") || a.startsWith("--file=")) {
+      scriptSeen = true;
+      continue;
+    }
+    if (a === "-i") {
+      i++;
+      continue;
+    }
+    if (a.startsWith("-")) continue;
+    if (!scriptSeen) {
+      scriptSeen = true;
+      continue;
+    }
+    files.push(a);
+  }
+  return files;
+}
+function peelWrappers(command, args) {
+  let cmd = command;
+  let rest = args;
+  const guard = /* @__PURE__ */ new Set();
+  while (WRAPPERS[cmd] && rest.length > 0 && !guard.has(cmd)) {
+    guard.add(cmd);
+    const valueFlags = WRAPPERS[cmd];
+    let i = 0;
+    while (i < rest.length) {
+      const a = rest[i];
+      if (a === "--") {
+        i++;
+        break;
+      }
+      if (cmd === "env" && /^\w+=/.test(a)) {
+        i++;
+        continue;
+      }
+      if (cmd === "timeout" && /^\d/.test(a)) {
+        i++;
+        break;
+      }
+      if (valueFlags.has(a)) {
+        i += 2;
+        continue;
+      }
+      if (a.startsWith("-")) {
+        i++;
+        continue;
+      }
+      break;
+    }
+    if (i >= rest.length) return { command: cmd, args: rest };
+    const inner = rest[i];
+    cmd = inner.includes("/") ? inner.split("/").pop() : inner;
+    rest = rest.slice(i + 1);
+  }
+  return { command: cmd, args: rest };
+}
+function writeTargets(cmd) {
+  const targets = [...cmd.writeRedirects ?? []];
+  const { command, args } = peelWrappers(cmd.command, cmd.args);
+  if (EVERY_ARG_WRITES.has(command)) {
+    targets.push(...operands(command, args));
+  } else if (DEST_ARG_WRITES.has(command)) {
+    targets.push(...destination(command, args));
+  } else if (command === "sed" && args.some((a) => /^-[a-zA-Z]*i/.test(a) || a.startsWith("--in-place"))) {
+    targets.push(...sedFiles(args));
+  } else if (command === "dd") {
+    targets.push(...args.filter((a) => a.startsWith("of=")).map((a) => a.slice(3)));
+  }
+  return targets;
+}
+function expandVars(word, env, assignments) {
+  let unresolved = false;
+  const lookup = (name) => {
+    const assigned = assignments.get(name);
+    if (assigned) return assigned.isDynamic || assigned.value === null ? void 0 : assigned.value;
+    return env[name];
+  };
+  const expanded = word.replace(/\$(\w+)|\$\{(\w+)\}/g, (_m, a, b) => {
+    const value = lookup(a ?? b);
+    if (value === void 0) unresolved = true;
+    return value ?? "";
+  });
+  return unresolved || /[$`]/.test(expanded) ? null : expanded;
+}
+function quoted(paths) {
+  return paths.map((p) => `'${p}'`).join(", ");
+}
+function breachReason(resolved, roots) {
+  return `BLOCKED: autopilot write-scope fence: '${resolved}' is outside the allowed scope (${quoted(roots)}). Write inside the session's repo, its docs/dev/tmp, or a temp dir; add a root via ${EXTRA_ROOTS_VAR}, or set ${KILL_SWITCH}=off to disarm.`;
+}
+function unresolvableReason(target, command, roots) {
+  return `BLOCKED: autopilot write-scope fence: cannot resolve the write target '${target}' of \`${command}\` (shell expression, unset variable, ~user, or a directory change the fence could not follow); use a literal path inside the allowed scope (${quoted(roots)}), or set ${KILL_SWITCH}=off to disarm.`;
+}
+function resolveTarget(target, base, env, assignments) {
+  const expanded = expandVars(target, env, assignments);
+  if (expanded === null) return null;
+  const homed = expandHome(expanded, env);
+  if (homed.startsWith("~")) return null;
+  if ((0, import_path3.isAbsolute)(homed)) return realpathLenient(homed);
+  if (base === null) return null;
+  return realpathLenient((0, import_path3.join)(base, homed));
+}
+var NO_SCOPE_REASON = "enforce_write_scope: no usable write scope (every candidate root was $HOME or above); refusing all writes";
+function writeScopeBreach(commands, roots, cwd, env = process.env, assignments = /* @__PURE__ */ new Map()) {
+  let base = realpathLenient(cwd);
+  for (const cmd of commands) {
+    if (cmd.command === "cd" || cmd.command === "pushd") {
+      const arg = cmd.args.find((a) => a === "-" || a !== "" && !a.startsWith("-"));
+      if (cmd.command === "cd" && arg === void 0) {
+        base = realpathLenient(homeOf(env));
+      } else if (arg === void 0 || arg === "-") {
+        base = null;
+      } else {
+        base = resolveTarget(arg, base, env, assignments);
+      }
+      continue;
+    }
+    if (cmd.command === "popd") {
+      base = null;
+      continue;
+    }
+    for (const target of writeTargets(cmd)) {
+      if (roots.length === 0) return NO_SCOPE_REASON;
+      const resolved = resolveTarget(target, base, env, assignments);
+      if (resolved === null) return unresolvableReason(target, cmd.command, roots);
+      if (resolved.startsWith("/dev/")) continue;
+      if (!roots.some((root) => isInside(resolved, root))) return breachReason(resolved, roots);
+    }
+  }
+  return null;
+}
+function writeScopeDeny(command, cwd, env = process.env) {
+  const sessionCwd = typeof cwd === "string" && cwd ? cwd : process.cwd();
+  const state = writeScopeState(sessionCwd, env);
+  if (!state.armed) return null;
+  const { parseCommand: parseCommand2 } = (init_parser2(), __toCommonJS(parser_exports));
+  const parsed = parseCommand2(command);
+  if (parsed.parseError) return null;
+  return writeScopeBreach(parsed.commands, state.roots, sessionCwd, env, parsed.chainAssignments);
+}
+
+// src/private-paths.ts
+var HOME_PREFIX = /^(~|\$HOME|\$\{HOME\})\//;
+function expandHome2(root, home) {
+  if (!home) return root;
+  if (root === "~") return home;
+  return root.replace(HOME_PREFIX, `${home}/`);
+}
+function realpathLenient2(p) {
+  let head = p;
+  const tail = [];
+  for (; ; ) {
+    try {
+      return (0, import_path4.join)((0, import_fs2.realpathSync)(head), ...tail);
+    } catch {
+      const parent = (0, import_path4.dirname)(head);
+      if (parent === head) return p;
+      tail.unshift((0, import_path4.basename)(head));
+      head = parent;
+    }
+  }
+}
+function parsePrivatePaths(raw, env) {
+  const config = { roots: [], rootsReal: [], commands: [] };
+  const warnings = [];
+  if (!raw || typeof raw !== "object") return { config, warnings };
+  const obj = raw;
+  const roots = Array.isArray(obj.roots) ? obj.roots : [];
+  roots.forEach((entry, i) => {
+    if (typeof entry !== "string") {
+      warnings.push(`privatePaths.roots[${i}]: root is not a string, skipping`);
+      return;
+    }
+    const expanded = expandHome2(entry, env.HOME);
+    if (!(0, import_path4.isAbsolute)(expanded)) {
+      warnings.push(`privatePaths.roots[${i}]: root ${JSON.stringify(entry)} is not absolute, skipping`);
+      return;
+    }
+    const root = (0, import_path4.resolve)(expanded);
+    config.roots.push(root);
+    config.rootsReal.push(realpathLenient2(root));
+  });
+  const commands = Array.isArray(obj.commands) ? obj.commands : [];
+  for (const entry of commands) {
+    if (!entry || typeof entry !== "object") continue;
+    const rule = entry;
+    if (typeof rule.command !== "string" || rule.command === "") continue;
+    config.commands.push({
+      command: rule.command,
+      allowSubcommands: Array.isArray(rule.allowSubcommands) ? rule.allowSubcommands : [],
+      valueFlags: Array.isArray(rule.valueFlags) ? rule.valueFlags : []
+    });
+  }
+  return { config, warnings };
+}
+var RECURSIVE_COMMANDS = /* @__PURE__ */ new Set(["rg", "fd", "find", "tree"]);
+var MCP_WALK_MAX_DEPTH = 6;
+function isInside2(path, root) {
+  return path === root || path.startsWith(root.endsWith("/") ? root : root + "/");
+}
+function classifyPath(candidate, cwd, config, env) {
+  if (config.roots.length === 0) return "outside";
+  const expanded = expandHome2(candidate, env.HOME);
+  if (expanded.startsWith("~")) return "inside";
+  const abs = (0, import_path4.resolve)(cwd, expanded);
+  const forms = [abs, realpathLenient(abs)];
+  const roots = [...config.roots, ...config.rootsReal];
+  if (forms.some((p) => roots.some((r) => isInside2(p, r)))) return "inside";
+  if (forms.some((p) => roots.some((r) => isInside2(r, p)))) return "above";
+  return "outside";
+}
+var PATH_LIKE = /^(\/|~|\$HOME|\$\{HOME\}|file:\/\/)/;
+function mcpHit(value, depth, hit) {
+  if (depth > MCP_WALK_MAX_DEPTH) return false;
+  if (typeof value === "string") {
+    if (!PATH_LIKE.test(value)) return false;
+    return hit(value.startsWith("file://") ? value.slice("file://".length) : value);
+  }
+  if (value && typeof value === "object") {
+    return Object.values(value).some((v) => mcpHit(v, depth + 1, hit));
+  }
+  return false;
+}
+function toolPrivateHit(toolName, toolInput, cwd, config, env) {
+  if (config.roots.length === 0) return false;
+  const cls = (p) => typeof p === "string" ? classifyPath(p, cwd, config, env) : "outside";
+  const reaches = (p) => cls(p) !== "outside";
+  switch (toolName) {
+    case "Read":
+    case "Edit":
+    case "Write":
+    case "MultiEdit":
+      return cls(toolInput.file_path) === "inside";
+    case "NotebookEdit":
+      return cls(toolInput.notebook_path) === "inside";
+    case "Grep":
+    case "Glob": {
+      if (reaches(toolInput.path ?? cwd)) return true;
+      const pattern = toolInput.pattern;
+      if (toolName !== "Glob" || typeof pattern !== "string") return false;
+      if (!/^(\/|~|\$HOME|\$\{HOME\})/.test(pattern)) return false;
+      return reaches(pattern.split(/[*?[{]/)[0]);
+    }
+  }
+  if (!toolName.startsWith("mcp__")) return false;
+  return mcpHit(toolInput, 0, (p) => cls(p) === "inside");
+}
+function isRecursive(cmd) {
+  const name = (0, import_path4.basename)(cmd.command);
+  if (RECURSIVE_COMMANDS.has(name)) return true;
+  const cluster = (a, re) => /^-[^-]/.test(a) && !a.includes("=") && re.test(a);
+  if (name === "grep") {
+    return cmd.args.some((a) => a === "--recursive" || a === "--dereference-recursive" || cluster(a, /[rR]/));
+  }
+  if (name === "ls") return cmd.args.some((a) => a === "--recursive" || cluster(a, /R/));
+  return false;
+}
+function exists(p) {
+  try {
+    (0, import_fs2.statSync)(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function singleCommandHit(cmd, sessionCwd, config, env) {
+  const cwd = cmd.effectiveCwd ?? sessionCwd;
+  const cls = (p) => classifyPath(p, cwd, config, env);
+  if (cmd.originalPath?.includes("/") && cls(cmd.originalPath) === "inside") return true;
+  const flagValues = cmd.args.filter((a) => a.startsWith("-") && a.includes("=")).map((a) => a.slice(a.indexOf("=") + 1));
+  const operands2 = [
+    ...cmd.args,
+    ...flagValues,
+    ...cmd.writeRedirects ?? [],
+    ...cmd.readRedirects ?? []
+  ];
+  if (operands2.some((p) => cls(p) === "inside")) return true;
+  if (isRecursive(cmd)) {
+    if (cmd.args.some((a) => cls(a) === "above")) return true;
+    const hasPathArg = cmd.args.some((a) => exists((0, import_path4.resolve)(cwd, expandHome2(a, env.HOME))));
+    if (!hasPathArg && cls(cwd) !== "outside") return true;
+  }
+  const rule = config.commands.find((r) => r.command === (0, import_path4.basename)(cmd.command));
+  if (rule) {
+    const { index } = skipLeadingFlags(cmd.args, { withValue: new Set(rule.valueFlags ?? []) });
+    const sub = cmd.args[index];
+    if (sub === void 0 || !(rule.allowSubcommands ?? []).includes(sub)) return true;
+  }
+  return false;
+}
+function commandPrivateHit(parsed, cwd, config, env) {
+  if (config.roots.length === 0 && config.commands.length === 0) return false;
+  if (parsed.parseError) return true;
+  return parsed.commands.some((cmd) => singleCommandHit(cmd, cwd, config, env)) || parsed.subshellCommands.some((s) => commandPrivateHit(parseCommand(s), cwd, config, env));
+}
+function privateDecision(host, env) {
+  if (host === "codex") return "deny";
+  return env.WARDEN_UNATTENDED === "1" || env.WARDEN_UNATTENDED === "true" ? "deny" : "ask";
+}
 
 // src/rules.ts
 var VALID_DECISIONS = /* @__PURE__ */ new Set(["allow", "deny", "ask"]);
@@ -12710,8 +13266,8 @@ function scanKeys(obj, known, pathPrefix) {
   }
 }
 var USER_CONFIG_PATHS = [
-  (0, import_path3.join)((0, import_os3.homedir)(), ".claude", "warden.yaml"),
-  (0, import_path3.join)((0, import_os3.homedir)(), ".claude", "warden.json")
+  (0, import_path5.join)((0, import_os4.homedir)(), ".claude", "warden.yaml"),
+  (0, import_path5.join)((0, import_os4.homedir)(), ".claude", "warden.json")
 ];
 var PROJECT_CONFIG_NAMES = [
   ".claude/warden.yaml",
@@ -12732,7 +13288,7 @@ function loadConfig(cwd) {
     const config = structuredClone(DEFAULT_CONFIG);
     const defaultLayer = config.layers[0];
     const userResult = findConfigFile(USER_CONFIG_PATHS);
-    const projectPaths = cwd ? PROJECT_CONFIG_NAMES.map((n) => (0, import_path3.join)(cwd, n)) : [];
+    const projectPaths = cwd ? PROJECT_CONFIG_NAMES.map((n) => (0, import_path5.join)(cwd, n)) : [];
     const workspaceResult = findConfigFile(projectPaths);
     config.layers = [
       ...workspaceResult ? [workspaceResult.layer] : [],
@@ -12742,12 +13298,12 @@ function loadConfig(cwd) {
     if (userResult) {
       currentFile = userResult.path;
       scanKeys(userResult.raw, KNOWN_TOP_LEVEL_KEYS, "");
-      mergeNonLayerFields(config, userResult.raw);
+      mergeNonLayerFields(config, userResult.raw, false);
     }
     if (workspaceResult) {
       currentFile = workspaceResult.path;
       scanKeys(workspaceResult.raw, KNOWN_TOP_LEVEL_KEYS, "");
-      mergeNonLayerFields(config, workspaceResult.raw);
+      mergeNonLayerFields(config, workspaceResult.raw, true);
     }
     config.warnings = warnings;
     return config;
@@ -12756,9 +13312,9 @@ function loadConfig(cwd) {
   }
 }
 function tryLoadFile(filePath) {
-  if (!(0, import_fs.existsSync)(filePath)) return null;
+  if (!(0, import_fs3.existsSync)(filePath)) return null;
   try {
-    const raw = (0, import_fs.readFileSync)(filePath, "utf-8");
+    const raw = (0, import_fs3.readFileSync)(filePath, "utf-8");
     const parsed = filePath.endsWith(".yaml") || filePath.endsWith(".yml") ? (0, import_yaml.parse)(raw) : JSON.parse(raw);
     if (parsed && typeof parsed === "object") {
       return parsed;
@@ -12913,7 +13469,7 @@ var LEGACY_REMOTE_MAP = {
   trustedSprites: "sprite",
   trustedFlyApps: "fly"
 };
-function mergeNonLayerFields(config, raw) {
+function mergeNonLayerFields(config, raw, isProject) {
   if (Array.isArray(raw.trustedRemotes)) {
     config.trustedRemotes = [...config.trustedRemotes, ...parseTrustedRemotes(raw.trustedRemotes)];
   }
@@ -12962,6 +13518,15 @@ function mergeNonLayerFields(config, raw) {
   if (typeof raw.auditAllowDecisions === "boolean") {
     config.auditAllowDecisions = raw.auditAllowDecisions;
   }
+  if ("privatePaths" in raw) {
+    if (isProject) {
+      report("privatePaths", "privatePaths is user-scope only; ignored in project config");
+    } else {
+      const { config: privatePaths, warnings } = parsePrivatePaths(raw.privatePaths, process.env);
+      config.privatePaths = privatePaths;
+      for (const w of warnings) report("privatePaths", w);
+    }
+  }
   if (raw.trustedContextOverrides && typeof raw.trustedContextOverrides === "object") {
     const overrides = raw.trustedContextOverrides;
     const layer = extractLayer(overrides, "trustedContextOverrides");
@@ -12981,9 +13546,9 @@ function mergeNonLayerFields(config, raw) {
 var PATH_COMMANDS = ["rm", "chmod", "chown", "cp", "mv", "tee", "mkdir", "rmdir", "touch", "ln"];
 var DATABASE_COMMANDS = ["psql", "mysql", "mariadb", "redis-cli", "mongosh", "mongo", "pg_dump", "mysqldump", "mongodump"];
 var ENDPOINT_COMMANDS = ["curl", "wget", "http", "httpie"];
-function expandHome(p) {
-  if (p === "~") return (0, import_os4.homedir)();
-  if (p.startsWith("~/")) return (0, import_os4.homedir)() + p.slice(1);
+function expandHome3(p) {
+  if (p === "~") return (0, import_os5.homedir)();
+  if (p.startsWith("~/")) return (0, import_os5.homedir)() + p.slice(1);
   return p;
 }
 function expandCwd(p, cwd) {
@@ -13009,8 +13574,8 @@ function hasGlobChars(s) {
 }
 function evaluatePathPolicy(policy, cmd, cwd) {
   const recursive = policy.recursive ?? true;
-  const expandedPath = expandHome(expandCwd(policy.path, cwd));
-  const policyPath = (0, import_path4.normalize)((0, import_path4.resolve)(cwd, expandedPath));
+  const expandedPath = expandHome3(expandCwd(policy.path, cwd));
+  const policyPath = (0, import_path6.normalize)((0, import_path6.resolve)(cwd, expandedPath));
   const pathWithoutTemplate = policy.path.replace(/\{\{cwd\}\}/g, "");
   const useGlob = hasGlobChars(pathWithoutTemplate);
   let globRegex = null;
@@ -13025,7 +13590,7 @@ function evaluatePathPolicy(policy, cmd, cwd) {
   }
   for (const arg of cmd.args) {
     if (arg.startsWith("-")) continue;
-    const argPath = (0, import_path4.normalize)((0, import_path4.resolve)(cwd, expandHome(arg)));
+    const argPath = (0, import_path6.normalize)((0, import_path6.resolve)(cwd, expandHome3(arg)));
     if (globRegex) {
       if (globRegex.test(argPath)) return true;
     } else {
@@ -13205,52 +13770,6 @@ function evaluateTargetPolicies(cmd, cwd, config) {
 
 // src/remote-exec.ts
 init_parser2();
-
-// src/args.ts
-function makeCommand(command, args) {
-  return {
-    command,
-    originalCommand: command,
-    args,
-    envPrefixes: [],
-    raw: [command, ...args].join(" ")
-  };
-}
-function skipLeadingFlags(args, spec) {
-  let i = 0;
-  while (i < args.length) {
-    const arg = args[i];
-    if (arg === "--") {
-      return { index: i + 1, unresolved: false };
-    }
-    if (!arg.startsWith("-") || arg === "-") {
-      break;
-    }
-    if (arg.startsWith("--") && arg.includes("=")) {
-      const flag = arg.slice(0, arg.indexOf("="));
-      if (spec.withValue.has(flag) || spec.noValue?.has(flag)) {
-        i++;
-        continue;
-      }
-      if (spec.strictUnknown) return { index: i, unresolved: true };
-      i++;
-      continue;
-    }
-    if (spec.withValue.has(arg)) {
-      if (i + 1 >= args.length) return { index: i, unresolved: true };
-      i += 2;
-      continue;
-    }
-    if (spec.noValue?.has(arg) || !spec.strictUnknown) {
-      i++;
-      continue;
-    }
-    return { index: i, unresolved: true };
-  }
-  return { index: i, unresolved: false };
-}
-
-// src/remote-exec.ts
 init_shells();
 function findMatchingTarget(value, targets) {
   return targets.find((t) => globToRegex(t.name).test(value)) || null;
@@ -14007,8 +14526,8 @@ function trySubcommandRunner(cmd, config, depth, cwd) {
 }
 
 // src/script-scanner.ts
-var import_fs2 = require("fs");
-var import_path5 = require("path");
+var import_fs4 = require("fs");
+var import_path7 = require("path");
 var PYTHON_PATTERNS = [
   // Dangerous
   { regex: /\bos\.system\s*\(/, level: "dangerous", reason: "os.system() executes shell commands" },
@@ -14194,13 +14713,13 @@ function scanScriptCode(code, language) {
   return { verdict: "unknown", reason: "no recognized danger or safe-shape pattern" };
 }
 function readScriptFile(filePath, cwd) {
-  const fullPath = (0, import_path5.isAbsolute)(filePath) ? filePath : (0, import_path5.resolve)(cwd, filePath);
+  const fullPath = (0, import_path7.isAbsolute)(filePath) ? filePath : (0, import_path7.resolve)(cwd, filePath);
   try {
-    const stat = (0, import_fs2.statSync)(fullPath);
+    const stat = (0, import_fs4.statSync)(fullPath);
     if (stat.size > MAX_SCRIPT_SIZE) {
       return { error: "script too large to scan" };
     }
-    const content = (0, import_fs2.readFileSync)(fullPath, "utf-8");
+    const content = (0, import_fs4.readFileSync)(fullPath, "utf-8");
     return { content };
   } catch (err) {
     const code = err.code;
@@ -14447,332 +14966,6 @@ function tryScriptEval(cmd, config, cwd) {
       return evaluatePhpCommand(cmd, config, cwd);
   }
   return null;
-}
-
-// src/write-scope.ts
-var import_fs3 = require("fs");
-var import_os5 = require("os");
-var import_path6 = require("path");
-var MARKER = "CLAUDE_UNATTENDED";
-var KILL_SWITCH = "_AUTOPILOT_WRITE_SCOPE";
-var EXTRA_ROOTS_VAR = "_AUTOPILOT_WRITE_SCOPE_EXTRA";
-var TMP_ROOTS = ["/tmp"];
-var REPO_MARKER = ["docs", "dev", "project-management", "autopilot"];
-var EVERY_ARG_WRITES = /* @__PURE__ */ new Set(["tee", "mkdir", "touch", "rm", "rmdir", "mv", "ln"]);
-var DEST_ARG_WRITES = /* @__PURE__ */ new Set(["cp", "install"]);
-var VALUE_FLAGS = {
-  touch: /* @__PURE__ */ new Set(["-r", "--reference", "-d", "--date", "-t"]),
-  cp: /* @__PURE__ */ new Set(["-t", "--target-directory", "--sparse", "--reflink"]),
-  mv: /* @__PURE__ */ new Set(["-t", "--target-directory", "-S", "--suffix"]),
-  ln: /* @__PURE__ */ new Set(["-S", "--suffix", "-t", "--target-directory"]),
-  install: /* @__PURE__ */ new Set([
-    "-g",
-    "--group",
-    "-m",
-    "--mode",
-    "-o",
-    "--owner",
-    "-t",
-    "--target-directory",
-    "--strip-program",
-    "-Z",
-    "--context",
-    "--backup",
-    "-S",
-    "--suffix"
-  ])
-};
-var WRAPPERS = {
-  env: /* @__PURE__ */ new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]),
-  command: /* @__PURE__ */ new Set([]),
-  nohup: /* @__PURE__ */ new Set([]),
-  nice: /* @__PURE__ */ new Set(["-n", "--adjustment"]),
-  timeout: /* @__PURE__ */ new Set(["-s", "--signal", "-k", "--kill-after"]),
-  ionice: /* @__PURE__ */ new Set(["-c", "--class", "-n", "--classdata", "-p", "--pid"]),
-  stdbuf: /* @__PURE__ */ new Set(["-i", "--input", "-o", "--output", "-e", "--error"]),
-  setsid: /* @__PURE__ */ new Set([]),
-  time: /* @__PURE__ */ new Set(["-o", "--output", "-f", "--format"])
-};
-function writeScopeState(cwd, env = process.env) {
-  if (env[MARKER] !== "1") return { armed: false, disarmed: false };
-  if (env[KILL_SWITCH] === "off") return { armed: false, disarmed: true };
-  return { armed: true, roots: allowedRoots(cwd, env) };
-}
-var DISARM_LINE = `[warden] write-scope fence disarmed by ${KILL_SWITCH}=off`;
-function isInside(path, root) {
-  return path === root || path.startsWith(root.endsWith("/") ? root : root + "/");
-}
-function homeOf(env) {
-  return env.HOME || (0, import_os5.homedir)();
-}
-function expandHome2(p, env) {
-  if (p === "~") return homeOf(env);
-  if (p.startsWith("~/")) return homeOf(env) + p.slice(1);
-  return p;
-}
-function realpathLenient(p, seen = /* @__PURE__ */ new Set()) {
-  const abs = (0, import_path6.resolve)(p);
-  const parent = (0, import_path6.dirname)(abs);
-  const base = (0, import_path6.basename)(abs);
-  const realParent = parent === abs ? abs : realpathLenient(parent, seen);
-  const full = (0, import_path6.join)(realParent, base);
-  let link;
-  try {
-    if (!(0, import_fs3.lstatSync)(full).isSymbolicLink()) return full;
-    link = (0, import_fs3.readlinkSync)(full);
-  } catch {
-    return full;
-  }
-  if (seen.has(full)) return full;
-  seen.add(full);
-  const target = (0, import_path6.isAbsolute)(link) ? link : (0, import_path6.join)(realParent, link);
-  return realpathLenient(target, seen);
-}
-function isDir(p) {
-  try {
-    return (0, import_fs3.statSync)(p).isDirectory();
-  } catch {
-    return false;
-  }
-}
-function repoRoot(cwd, env) {
-  const home = homeOf(env);
-  let dir = cwd;
-  for (; ; ) {
-    if (isInside(home, dir)) break;
-    if (isDir((0, import_path6.join)(dir, ...REPO_MARKER))) return dir;
-    const parent = (0, import_path6.dirname)(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  return cwd;
-}
-function allowedRoots(cwd, env = process.env) {
-  const repo = repoRoot((0, import_path6.resolve)(cwd), env);
-  const candidates = [repo, (0, import_path6.join)(repo, "docs", "dev", "tmp")];
-  if (env.TMPDIR) candidates.push(env.TMPDIR);
-  candidates.push(...TMP_ROOTS);
-  for (const extra of (env[EXTRA_ROOTS_VAR] ?? "").split(":")) {
-    if (extra) candidates.push(expandHome2(extra, env));
-  }
-  const home = realpathLenient(homeOf(env));
-  const roots = [];
-  for (const candidate of candidates) {
-    const root = realpathLenient((0, import_path6.resolve)(candidate));
-    if (isInside(home, root) || roots.includes(root)) continue;
-    roots.push(root);
-  }
-  return roots;
-}
-function positionals(args) {
-  const out = [];
-  let literal = false;
-  for (const a of args) {
-    if (literal) {
-      out.push(a);
-      continue;
-    }
-    if (a === "--") {
-      literal = true;
-      continue;
-    }
-    if (a === "" || !a.startsWith("-")) out.push(a);
-  }
-  return out;
-}
-function operands(command, args) {
-  const valueFlags = VALUE_FLAGS[command];
-  if (!valueFlags) return positionals(args);
-  const kept = [];
-  let literal = false;
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (literal) {
-      kept.push(a);
-      continue;
-    }
-    if (a === "--") {
-      literal = true;
-      continue;
-    }
-    if (valueFlags.has(a)) {
-      i++;
-      continue;
-    }
-    if (a === "" || !a.startsWith("-")) kept.push(a);
-  }
-  return kept;
-}
-function destination(command, args) {
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === "-t" || args[i] === "--target-directory") {
-      return i + 1 < args.length ? [args[i + 1]] : positionals(args);
-    }
-    if (args[i].startsWith("--target-directory=")) return [args[i].slice("--target-directory=".length)];
-  }
-  const pos = operands(command, args);
-  if (command === "install" && args.includes("-d")) return pos;
-  if (pos.length === 0) return [];
-  return [pos[pos.length - 1]];
-}
-function sedFiles(args) {
-  const files = [];
-  let scriptSeen = false;
-  let literal = false;
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (literal) {
-      files.push(a);
-      continue;
-    }
-    if (a === "--") {
-      literal = true;
-      continue;
-    }
-    if (a === "-e" || a === "-f" || a === "--expression" || a === "--file") {
-      i++;
-      scriptSeen = true;
-      continue;
-    }
-    if (a.startsWith("-e") || a.startsWith("-f") || a.startsWith("--expression=") || a.startsWith("--file=")) {
-      scriptSeen = true;
-      continue;
-    }
-    if (a === "-i") {
-      i++;
-      continue;
-    }
-    if (a.startsWith("-")) continue;
-    if (!scriptSeen) {
-      scriptSeen = true;
-      continue;
-    }
-    files.push(a);
-  }
-  return files;
-}
-function peelWrappers(command, args) {
-  let cmd = command;
-  let rest = args;
-  const guard = /* @__PURE__ */ new Set();
-  while (WRAPPERS[cmd] && rest.length > 0 && !guard.has(cmd)) {
-    guard.add(cmd);
-    const valueFlags = WRAPPERS[cmd];
-    let i = 0;
-    while (i < rest.length) {
-      const a = rest[i];
-      if (a === "--") {
-        i++;
-        break;
-      }
-      if (cmd === "env" && /^\w+=/.test(a)) {
-        i++;
-        continue;
-      }
-      if (cmd === "timeout" && /^\d/.test(a)) {
-        i++;
-        break;
-      }
-      if (valueFlags.has(a)) {
-        i += 2;
-        continue;
-      }
-      if (a.startsWith("-")) {
-        i++;
-        continue;
-      }
-      break;
-    }
-    if (i >= rest.length) return { command: cmd, args: rest };
-    const inner = rest[i];
-    cmd = inner.includes("/") ? inner.split("/").pop() : inner;
-    rest = rest.slice(i + 1);
-  }
-  return { command: cmd, args: rest };
-}
-function writeTargets(cmd) {
-  const targets = [...cmd.writeRedirects ?? []];
-  const { command, args } = peelWrappers(cmd.command, cmd.args);
-  if (EVERY_ARG_WRITES.has(command)) {
-    targets.push(...operands(command, args));
-  } else if (DEST_ARG_WRITES.has(command)) {
-    targets.push(...destination(command, args));
-  } else if (command === "sed" && args.some((a) => /^-[a-zA-Z]*i/.test(a) || a.startsWith("--in-place"))) {
-    targets.push(...sedFiles(args));
-  } else if (command === "dd") {
-    targets.push(...args.filter((a) => a.startsWith("of=")).map((a) => a.slice(3)));
-  }
-  return targets;
-}
-function expandVars(word, env, assignments) {
-  let unresolved = false;
-  const lookup = (name) => {
-    const assigned = assignments.get(name);
-    if (assigned) return assigned.isDynamic || assigned.value === null ? void 0 : assigned.value;
-    return env[name];
-  };
-  const expanded = word.replace(/\$(\w+)|\$\{(\w+)\}/g, (_m, a, b) => {
-    const value = lookup(a ?? b);
-    if (value === void 0) unresolved = true;
-    return value ?? "";
-  });
-  return unresolved || /[$`]/.test(expanded) ? null : expanded;
-}
-function quoted(paths) {
-  return paths.map((p) => `'${p}'`).join(", ");
-}
-function breachReason(resolved, roots) {
-  return `BLOCKED: autopilot write-scope fence: '${resolved}' is outside the allowed scope (${quoted(roots)}). Write inside the session's repo, its docs/dev/tmp, or a temp dir; add a root via ${EXTRA_ROOTS_VAR}, or set ${KILL_SWITCH}=off to disarm.`;
-}
-function unresolvableReason(target, command, roots) {
-  return `BLOCKED: autopilot write-scope fence: cannot resolve the write target '${target}' of \`${command}\` (shell expression, unset variable, ~user, or a directory change the fence could not follow); use a literal path inside the allowed scope (${quoted(roots)}), or set ${KILL_SWITCH}=off to disarm.`;
-}
-function resolveTarget(target, base, env, assignments) {
-  const expanded = expandVars(target, env, assignments);
-  if (expanded === null) return null;
-  const homed = expandHome2(expanded, env);
-  if (homed.startsWith("~")) return null;
-  if ((0, import_path6.isAbsolute)(homed)) return realpathLenient(homed);
-  if (base === null) return null;
-  return realpathLenient((0, import_path6.join)(base, homed));
-}
-var NO_SCOPE_REASON = "enforce_write_scope: no usable write scope (every candidate root was $HOME or above); refusing all writes";
-function writeScopeBreach(commands, roots, cwd, env = process.env, assignments = /* @__PURE__ */ new Map()) {
-  let base = realpathLenient(cwd);
-  for (const cmd of commands) {
-    if (cmd.command === "cd" || cmd.command === "pushd") {
-      const arg = cmd.args.find((a) => a === "-" || a !== "" && !a.startsWith("-"));
-      if (cmd.command === "cd" && arg === void 0) {
-        base = realpathLenient(homeOf(env));
-      } else if (arg === void 0 || arg === "-") {
-        base = null;
-      } else {
-        base = resolveTarget(arg, base, env, assignments);
-      }
-      continue;
-    }
-    if (cmd.command === "popd") {
-      base = null;
-      continue;
-    }
-    for (const target of writeTargets(cmd)) {
-      if (roots.length === 0) return NO_SCOPE_REASON;
-      const resolved = resolveTarget(target, base, env, assignments);
-      if (resolved === null) return unresolvableReason(target, cmd.command, roots);
-      if (resolved.startsWith("/dev/")) continue;
-      if (!roots.some((root) => isInside(resolved, root))) return breachReason(resolved, roots);
-    }
-  }
-  return null;
-}
-function writeScopeDeny(command, cwd, env = process.env) {
-  const sessionCwd = typeof cwd === "string" && cwd ? cwd : process.cwd();
-  const state = writeScopeState(sessionCwd, env);
-  if (!state.armed) return null;
-  const { parseCommand: parseCommand2 } = (init_parser2(), __toCommonJS(parser_exports));
-  const parsed = parseCommand2(command);
-  if (parsed.parseError) return null;
-  return writeScopeBreach(parsed.commands, state.roots, sessionCwd, env, parsed.chainAssignments);
 }
 
 // src/evaluator.ts
@@ -15209,7 +15402,7 @@ function sendNotification(title, message, config) {
 }
 
 // src/audit.ts
-var import_fs4 = require("fs");
+var import_fs5 = require("fs");
 var MAX_LOG_SIZE = 5 * 1024 * 1024;
 var MAX_CMD_LENGTH = 500;
 function logDecision(config, input, result, elapsedMs, yoloActive) {
@@ -15228,36 +15421,53 @@ function logDecision(config, input, result, elapsedMs, yoloActive) {
   };
   try {
     rotateIfNeeded(config.auditPath);
-    (0, import_fs4.appendFileSync)(config.auditPath, JSON.stringify(entry) + "\n");
+    (0, import_fs5.appendFileSync)(config.auditPath, JSON.stringify(entry) + "\n");
+  } catch {
+  }
+}
+function logPrivateDecision(config, entry) {
+  if (!config.audit) return;
+  const line = {
+    ts: (/* @__PURE__ */ new Date()).toISOString(),
+    sid: entry.sid,
+    host: entry.host,
+    tool: entry.tool,
+    call: entry.call,
+    decision: entry.decision,
+    reason: "private-path"
+  };
+  try {
+    rotateIfNeeded(config.auditPath);
+    (0, import_fs5.appendFileSync)(config.auditPath, JSON.stringify(line) + "\n");
   } catch {
   }
 }
 function rotateIfNeeded(logPath) {
   try {
-    const stat = (0, import_fs4.statSync)(logPath);
+    const stat = (0, import_fs5.statSync)(logPath);
     if (stat.size >= MAX_LOG_SIZE) {
-      (0, import_fs4.renameSync)(logPath, logPath + ".1");
+      (0, import_fs5.renameSync)(logPath, logPath + ".1");
     }
   } catch {
   }
 }
 
 // src/yolo.ts
-var import_fs5 = require("fs");
+var import_fs6 = require("fs");
 var import_os7 = require("os");
-var import_path7 = require("path");
+var import_path8 = require("path");
 function yoloFilePath(sessionId) {
-  return (0, import_path7.join)((0, import_os7.tmpdir)(), `claude-warden-yolo-${sessionId}`);
+  return (0, import_path8.join)((0, import_os7.tmpdir)(), `claude-warden-yolo-${sessionId}`);
 }
 function getYoloState(sessionId) {
   const filePath = yoloFilePath(sessionId);
-  if (!(0, import_fs5.existsSync)(filePath)) return null;
+  if (!(0, import_fs6.existsSync)(filePath)) return null;
   try {
-    const raw = (0, import_fs5.readFileSync)(filePath, "utf-8");
+    const raw = (0, import_fs6.readFileSync)(filePath, "utf-8");
     const state = JSON.parse(raw);
     if (state.expiresAt && new Date(state.expiresAt) <= /* @__PURE__ */ new Date()) {
       try {
-        (0, import_fs5.unlinkSync)(filePath);
+        (0, import_fs6.unlinkSync)(filePath);
       } catch {
       }
       return null;
@@ -15274,7 +15484,7 @@ function activateYolo(sessionId, durationMinutes, bypassDeny = false) {
     expiresAt: durationMinutes ? new Date(now.getTime() + durationMinutes * 6e4).toISOString() : null,
     bypassDeny
   };
-  (0, import_fs5.writeFileSync)(yoloFilePath(sessionId), JSON.stringify(state), "utf-8");
+  (0, import_fs6.writeFileSync)(yoloFilePath(sessionId), JSON.stringify(state), "utf-8");
   return state;
 }
 var YOLO_PATTERN = /^echo\s+__WARDEN_YOLO_(ACTIVATE|DEACTIVATE|STATUS)__(?::(\w+))?$/;
@@ -15299,9 +15509,9 @@ function parseYoloCommand(command) {
 }
 function deactivateYolo(sessionId) {
   const filePath = yoloFilePath(sessionId);
-  if (!(0, import_fs5.existsSync)(filePath)) return false;
+  if (!(0, import_fs6.existsSync)(filePath)) return false;
   try {
-    (0, import_fs5.unlinkSync)(filePath);
+    (0, import_fs6.unlinkSync)(filePath);
     return true;
   } catch {
     return false;
@@ -15319,6 +15529,8 @@ async function readStdin(maxSize) {
 }
 
 // src/index.ts
+init_parser2();
+var EMPTY_PRIVATE_PATHS = { roots: [], rootsReal: [], commands: [] };
 function buildConfigHealthNote(warnings) {
   const counts = /* @__PURE__ */ new Map();
   for (const w of warnings) counts.set(w.file, (counts.get(w.file) ?? 0) + 1);
@@ -15368,13 +15580,13 @@ async function main() {
     const config2 = loadConfig(input.cwd);
     handleSessionStart(config2);
   }
-  if (input.tool_name !== "Bash") {
-    process.exit(0);
-  }
+  const config = loadConfig(input.cwd);
   const command = input.tool_input?.command;
-  if (typeof command === "string" && command) {
+  const host = "turn_id" in input ? "codex" : "claude";
+  let privateHit = false;
+  if (input.tool_name === "Bash" && typeof command === "string" && command) {
     const scope = writeScopeState(input.cwd);
-    if (!scope.armed && scope.disarmed) (0, import_fs6.writeSync)(2, `${DISARM_LINE}
+    if (!scope.armed && scope.disarmed) (0, import_fs7.writeSync)(2, `${DISARM_LINE}
 `);
     const breach = writeScopeDeny(command, input.cwd);
     if (breach) {
@@ -15386,10 +15598,63 @@ async function main() {
         }
       };
       process.stdout.write(JSON.stringify(output2));
-      (0, import_fs6.writeSync)(2, `${breach}
+      (0, import_fs7.writeSync)(2, `${breach}
 `);
       process.exit(2);
     }
+    const parsed = parseCommand(command);
+    privateHit = parsed.parseError ? true : commandPrivateHit(parsed, input.cwd, config.privatePaths ?? EMPTY_PRIVATE_PATHS, process.env);
+  } else if (input.tool_name !== "Bash" && input.tool_name) {
+    privateHit = config.privatePaths ? toolPrivateHit(
+      input.tool_name,
+      input.tool_input ?? {},
+      input.cwd,
+      config.privatePaths,
+      process.env
+    ) : false;
+  }
+  if (privateHit) {
+    const toolName = input.tool_name ?? "";
+    const decision = privateDecision(host, process.env);
+    logPrivateDecision(config, {
+      sid: input.session_id.slice(0, 12),
+      host,
+      tool: toolName,
+      call: input.tool_use_id ?? null,
+      decision
+    });
+    const reason2 = `[warden] private-path: ${toolName} touches a private root`;
+    if (decision === "deny") {
+      if (config.notifyOnDeny) {
+        sendNotification("Claude Warden", `Private path: ${input.tool_name}`, config);
+      }
+      const output3 = {
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason: reason2
+        }
+      };
+      process.stdout.write(JSON.stringify(output3));
+      (0, import_fs7.writeSync)(2, `${reason2}
+`);
+      process.exit(2);
+    }
+    if (config.notifyOnAsk) {
+      sendNotification("Claude Warden", `Private path: ${input.tool_name}`, config);
+    }
+    const output2 = {
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "ask",
+        permissionDecisionReason: reason2
+      }
+    };
+    process.stdout.write(JSON.stringify(output2));
+    process.exit(0);
+  }
+  if (input.tool_name !== "Bash") {
+    process.exit(0);
   }
   if (input.permission_mode === "bypassPermissions") {
     process.exit(0);
@@ -15429,7 +15694,6 @@ async function main() {
     process.stdout.write(JSON.stringify(output2));
     process.exit(0);
   }
-  const config = loadConfig(input.cwd);
   let result = wardenEvalWithConfig(command, config, input.cwd);
   const elapsed = Date.now() - startTime;
   const yoloState = getYoloState(input.session_id);
