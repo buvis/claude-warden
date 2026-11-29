@@ -194,9 +194,25 @@ function buildAllowlistSnippet(groups: AskGroup[]): string {
   const commentLines: string[] = [];
   const allowFragments: string[] = [];
 
+  // project-cli groups get a single aggregate hint instead of per-command
+  // rules or review-manually comments, and that hint comes first.
+  const projectCliGroups = groups.filter(g => g.matchedRuleSample === 'project-cli');
+  if (projectCliGroups.length > 0) {
+    const distinctCommands: string[] = [];
+    for (const g of projectCliGroups) {
+      if (!distinctCommands.includes(g.command)) distinctCommands.push(g.command);
+    }
+    commentLines.push(
+      `# ${projectCliGroups.length} command(s) classified project-cli (${distinctCommands.join(', ')}):`,
+      '# set projectCliDefault: allow in ~/.claude/warden.yaml or .claude/warden.yaml',
+      '# to stop asking for repo-built tools instead of adding per-name rules.',
+    );
+  }
+  const nonProjectCliGroups = groups.filter(g => g.matchedRuleSample !== 'project-cli');
+
   // Separate suggestable vs review-manually groups, preserving input order
   const suggestableByCommand = new Map<string, AskGroup[]>();
-  for (const g of groups) {
+  for (const g of nonProjectCliGroups) {
     if (!isSuggestable(g)) {
       const argPart = g.argShape ? ` ${g.argShape}` : '';
       commentLines.push(`# review manually: ${g.command}${argPart} (${g.sampleReason})`);
