@@ -211,11 +211,19 @@ function scanWordPart(part: WordPart | DoubleQuotedChild, result: WalkResult): v
       // arithmetic and does not run a bare token as a command, so `$(( a + b ))`
       // is benign: no-op, and do NOT flag incomplete (that would ask on every
       // benign `echo $(( 1 + 2 ))`).
-      // KNOWN v1 LIMITATION: a command substitution nested inside arithmetic
-      // (`$(( $(cmd) ))`) is NOT surfaced. unbash flattens it into the arithmetic
-      // token text with no nested CommandExpansion part to scan, so its inner
-      // command is currently dropped. Pre-existing gap, documented in the design
-      // doc Risks; closing it needs arithmetic-body extraction (v2).
+      // A command substitution nested inside arithmetic (`$(( $(cmd) ))` or
+      // `$(( `cmd` ))`) still runs `cmd` when bash evaluates the expression.
+      // unbash flattens it into the arithmetic token text with no nested
+      // CommandExpansion part to scan, so the text is inspected directly
+      // (same check as the ArithmeticCommand case below). A doubled `$((` is
+      // nested arithmetic, not a command substitution, so it stays benign.
+      if (/\$\((?!\()|`/.test(part.text)) {
+        result.incomplete = true;
+        result.incompleteNodeTypes ??= [];
+        if (!result.incompleteNodeTypes.includes('ArithmeticExpansion')) {
+          result.incompleteNodeTypes.push('ArithmeticExpansion');
+        }
+      }
       break;
   }
 }
