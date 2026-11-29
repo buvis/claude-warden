@@ -5,6 +5,7 @@
 ### Added
 
 - **private-paths**: ask before any tool reads a configured private root
+- **ci**: fail CI when the committed `dist/` bundles are stale relative to a fresh `pnpm run build`
 
 ### Fixed
 
