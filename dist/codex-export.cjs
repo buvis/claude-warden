@@ -12785,6 +12785,57 @@ function skipLeadingFlags(args, spec) {
   }
   return { index: i, unresolved: false };
 }
+function walkToTarget(args, spec) {
+  let found = !spec.stopTokens;
+  let prefixSeen = !spec.prefixToken;
+  let firstPositional = null;
+  let matchedStopToken = null;
+  const captured = /* @__PURE__ */ new Map();
+  let remaining = [];
+  const capturable = (flag) => spec.captureFlags?.has(flag) || matchedStopToken !== null && spec.captureFlagsAfter?.has(flag);
+  let i = 0;
+  while (i < args.length) {
+    const arg = args[i];
+    if (arg === "--" && spec.respectDoubleDash) {
+      remaining = args.slice(i + 1);
+      break;
+    }
+    if (arg.startsWith("-")) {
+      if (spec.inlineEquals === "generic" && arg.startsWith("--") && arg.includes("=")) {
+        const flag = arg.slice(0, arg.indexOf("="));
+        if (capturable(flag)) captured.set(flag, arg.slice(flag.length + 1));
+        i++;
+        continue;
+      }
+      if (spec.withValue.has(arg) || spec.captureFlags?.has(arg) || spec.captureFlagsAfter?.has(arg)) {
+        if (i + 1 < args.length && capturable(arg)) captured.set(arg, args[i + 1]);
+        i += 2;
+        continue;
+      }
+      i++;
+      continue;
+    }
+    if (!found) {
+      if (!prefixSeen && arg === spec.prefixToken) {
+        prefixSeen = true;
+      } else if (prefixSeen && spec.stopTokens?.has(arg)) {
+        found = true;
+        matchedStopToken = arg;
+      } else if (spec.bailOnUnmatchedPositional) {
+        return { found: false, firstPositional: null, matchedStopToken: null, captured: /* @__PURE__ */ new Map(), remaining: [] };
+      }
+      i++;
+      continue;
+    }
+    firstPositional ??= arg;
+    if (spec.stopAtFirstPositional) {
+      remaining = args.slice(spec.stopTokens ? i : i + 1);
+      break;
+    }
+    i++;
+  }
+  return { found, firstPositional, matchedStopToken, captured, remaining };
+}
 
 // src/private-paths.ts
 init_parser2();
@@ -13749,33 +13800,16 @@ var SSH_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set([
   "-w"
 ]);
 function parseSSHArgs(args) {
-  let host = null;
-  const remoteArgs = [];
-  let i = 0;
-  while (i < args.length) {
-    const arg = args[i];
-    if (SSH_FLAGS_WITH_VALUE.has(arg)) {
-      i += 2;
-      continue;
-    }
-    if (arg.startsWith("-")) {
-      i++;
-      continue;
-    }
-    if (!host) {
-      host = arg.includes("@") ? arg.split("@").pop() : arg;
-      i++;
-      while (i < args.length) {
-        remoteArgs.push(args[i]);
-        i++;
-      }
-      break;
-    }
-    i++;
-  }
+  const result = walkToTarget(args, {
+    withValue: SSH_FLAGS_WITH_VALUE,
+    inlineEquals: "none",
+    stopAtFirstPositional: true,
+    respectDoubleDash: false
+  });
+  const host = result.firstPositional ? result.firstPositional.includes("@") ? result.firstPositional.split("@").pop() : result.firstPositional : null;
   return {
     host,
-    remoteCommand: remoteArgs.length > 0 ? remoteArgs.map(shellQuote).join(" ") : null
+    remoteCommand: result.remaining.length > 0 ? result.remaining.map(shellQuote).join(" ") : null
   };
 }
 function extractHostFromRemotePath(args) {
@@ -13862,31 +13896,13 @@ var DOCKER_EXEC_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set([
   "--detach-keys"
 ]);
 function parseDockerExecArgs(args) {
-  let target = null;
-  const remoteArgs = [];
-  let i = 0;
-  while (i < args.length) {
-    const arg = args[i];
-    if (DOCKER_EXEC_FLAGS_WITH_VALUE.has(arg)) {
-      i += 2;
-      continue;
-    }
-    if (arg.startsWith("-")) {
-      i++;
-      continue;
-    }
-    if (!target) {
-      target = arg;
-      i++;
-      while (i < args.length) {
-        remoteArgs.push(args[i]);
-        i++;
-      }
-      break;
-    }
-    i++;
-  }
-  return { target, remoteArgs };
+  const result = walkToTarget(args, {
+    withValue: DOCKER_EXEC_FLAGS_WITH_VALUE,
+    inlineEquals: "none",
+    stopAtFirstPositional: true,
+    respectDoubleDash: false
+  });
+  return { target: result.firstPositional, remoteArgs: result.remaining };
 }
 function evaluateDockerExec(cmd, config, targets, depth = 0) {
   const { command, args } = cmd;
@@ -13931,42 +13947,18 @@ var KUBECTL_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set([
   "--output"
 ]);
 function parseKubectlExecArgs(args) {
-  let context = null;
-  let pod = null;
-  const remoteArgs = [];
-  let i = 0;
-  while (i < args.length) {
-    const arg = args[i];
-    if (arg === "--") {
-      i++;
-      while (i < args.length) {
-        remoteArgs.push(args[i]);
-        i++;
-      }
-      break;
-    }
-    if (arg.startsWith("--") && arg.includes("=")) {
-      if (arg.startsWith("--context=")) {
-        context = arg.split("=")[1];
-      }
-      i++;
-      continue;
-    }
-    if (KUBECTL_FLAGS_WITH_VALUE.has(arg)) {
-      if (arg === "--context") context = args[i + 1] || null;
-      i += 2;
-      continue;
-    }
-    if (arg.startsWith("-")) {
-      i++;
-      continue;
-    }
-    if (!pod) {
-      pod = arg;
-    }
-    i++;
-  }
-  return { context, pod, remoteArgs };
+  const result = walkToTarget(args, {
+    withValue: KUBECTL_FLAGS_WITH_VALUE,
+    inlineEquals: "generic",
+    stopAtFirstPositional: false,
+    respectDoubleDash: true,
+    captureFlags: /* @__PURE__ */ new Set(["--context"])
+  });
+  return {
+    context: result.captured.get("--context") ?? null,
+    pod: result.firstPositional,
+    remoteArgs: result.remaining
+  };
 }
 function evaluateKubectlExec(cmd, config, targets, depth = 0) {
   const { command, args } = cmd;
@@ -13991,49 +13983,19 @@ var SPRITE_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set([
   "--sprite"
 ]);
 function parseSpriteExecArgs(args) {
-  let spriteName = null;
-  const remoteArgs = [];
-  let foundExec = false;
-  let i = 0;
-  while (i < args.length) {
-    const arg = args[i];
-    if (arg.startsWith("--") && arg.includes("=")) {
-      if (arg.startsWith("--sprite=")) {
-        spriteName = arg.split("=")[1];
-      }
-      i++;
-      continue;
-    }
-    if (SPRITE_FLAGS_WITH_VALUE.has(arg)) {
-      if (arg === "-s" || arg === "--sprite") {
-        spriteName = args[i + 1] || null;
-      }
-      i += 2;
-      continue;
-    }
-    if (arg === "--debug") {
-      i++;
-      continue;
-    }
-    if (arg.startsWith("-")) {
-      i++;
-      continue;
-    }
-    if (!foundExec) {
-      if (arg === "exec" || arg === "x" || arg === "console" || arg === "c") {
-        foundExec = true;
-        i++;
-        continue;
-      }
-      return { spriteName: null, remoteArgs: [] };
-    }
-    while (i < args.length) {
-      remoteArgs.push(args[i]);
-      i++;
-    }
-    break;
-  }
-  return { spriteName, remoteArgs };
+  const result = walkToTarget(args, {
+    withValue: SPRITE_FLAGS_WITH_VALUE,
+    inlineEquals: "generic",
+    stopTokens: /* @__PURE__ */ new Set(["exec", "x", "console", "c"]),
+    bailOnUnmatchedPositional: true,
+    stopAtFirstPositional: true,
+    respectDoubleDash: false,
+    captureFlags: /* @__PURE__ */ new Set(["-s", "--sprite"])
+  });
+  return {
+    spriteName: result.found ? result.captured.get("-s") ?? result.captured.get("--sprite") ?? null : null,
+    remoteArgs: result.remaining
+  };
 }
 function evaluateSpriteExec(cmd, config, targets, depth = 0) {
   const { command, args } = cmd;
@@ -14064,56 +14026,32 @@ var FLY_SSH_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set([
   "--address"
 ]);
 function parseFlySSHArgs(args) {
-  let app = null;
-  const remoteArgs = [];
-  let flyCommand = null;
-  let isSSH = false;
-  let foundConsole = false;
-  let i = 0;
-  while (i < args.length) {
-    const arg = args[i];
+  const expanded = [];
+  for (const arg of args) {
     if (arg.startsWith("--app=")) {
-      app = arg.slice(6);
-      i++;
-      continue;
+      expanded.push("--app", arg.slice(6));
+    } else {
+      expanded.push(arg);
     }
-    if (FLY_SSH_FLAGS_WITH_VALUE.has(arg)) {
-      if (arg === "-a" || arg === "--app") {
-        app = args[i + 1] || null;
-      }
-      if ((arg === "-C" || arg === "--command") && foundConsole) {
-        flyCommand = args[i + 1] ?? null;
-        i += 2;
-        continue;
-      }
-      i += 2;
-      continue;
-    }
-    if (arg === "--") {
-      i++;
-      while (i < args.length) {
-        remoteArgs.push(args[i]);
-        i++;
-      }
-      break;
-    }
-    if (arg.startsWith("-")) {
-      i++;
-      continue;
-    }
-    if (!isSSH && arg === "ssh") {
-      isSSH = true;
-      i++;
-      continue;
-    }
-    if (isSSH && !foundConsole && (arg === "console" || arg === "sftp")) {
-      foundConsole = true;
-      i++;
-      continue;
-    }
-    i++;
   }
-  return { app, remoteArgs, isSSH: isSSH && foundConsole, flyCommand };
+  const result = walkToTarget(expanded, {
+    withValue: FLY_SSH_FLAGS_WITH_VALUE,
+    inlineEquals: "none",
+    prefixToken: "ssh",
+    stopTokens: /* @__PURE__ */ new Set(["console", "sftp"]),
+    bailOnUnmatchedPositional: false,
+    stopAtFirstPositional: false,
+    respectDoubleDash: true,
+    captureFlags: /* @__PURE__ */ new Set(["-a", "--app"]),
+    captureFlagsAfter: /* @__PURE__ */ new Set(["-C", "--command"])
+  });
+  const isSSH = result.found;
+  return {
+    app: isSSH ? result.captured.get("-a") ?? result.captured.get("--app") ?? null : null,
+    remoteArgs: result.remaining,
+    isSSH,
+    flyCommand: isSSH ? result.captured.get("-C") ?? result.captured.get("--command") ?? null : null
+  };
 }
 function evaluateFlyRemoteCommand(cmdValue, config, target, depth) {
   const parsed = parseCommand(cmdValue);
