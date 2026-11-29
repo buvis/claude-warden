@@ -32,6 +32,46 @@ const NO_COMMAND_NODE_TYPES = new Set<string>([]);
 
 const VAR_REF_REGEX = /^\$\{?(\w+)\}?$/;
 
+/** Shell long flags known to take no value, safe to skip while scanning
+ * for a later -c carrier (`bash --norc -c "..."`, `bash --noprofile -c "..."`). */
+const KNOWN_VALUELESS_LONG_FLAGS = new Set(['--norc', '--noprofile', '--login']);
+
+/**
+ * Scans the leading flag run of a POSIX shell invocation's args for the
+ * token carrying `-c` (the command-string flag), whether bare or bundled
+ * into a short-flag group ending in `c` (e.g. `-lc`, `-ec`).
+ *
+ * Returns the index of the *carrier* token (the token itself, not the
+ * command string that follows it), or -1 when no `-c` carrier is found in
+ * the leading flag run.
+ */
+function findShellCFlagIndex(args: string[]): number {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '-c') return i;
+    if (
+      arg.length > 2 &&
+      arg[0] === '-' &&
+      arg[1] !== '-' &&
+      arg[arg.length - 1] === 'c'
+    ) {
+      // Single-dash bundle ending in 'c', e.g. -lc, -ec, -ic.
+      return i;
+    }
+    if (arg.startsWith('--')) {
+      if (KNOWN_VALUELESS_LONG_FLAGS.has(arg)) continue; // keep scanning
+      return -1; // unrecognized long flag - fail safe, stop scanning
+    }
+    if (arg.startsWith('-')) {
+      // A single-dash group NOT ending in 'c' (e.g. '-l') - value-less
+      // short shell flags, keep scanning for a later -c/-xc token.
+      continue;
+    }
+    return -1; // not a flag at all - no -c carrier in the leading run
+  }
+  return -1;
+}
+
 function resolveVarRef(
   text: string,
   chainAssignments: Map<string, ChainAssignment>,
@@ -431,13 +471,12 @@ export function walkNode(node: Node, result: WalkResult): void {
         break;
       }
 
-      // Handle POSIX shell (SHELL_INTERPRETERS) -c "..." recursion
-      if (
-        SHELL_INTERPRETERS.has(parsed.command) &&
-        parsed.args.length >= 2 &&
-        parsed.args[0] === '-c'
-      ) {
-        const innerResult = parseCommand(parsed.args[1]);
+      // Handle POSIX shell (SHELL_INTERPRETERS) -c "..." recursion (bundled/reordered)
+      const cFlagIndex = SHELL_INTERPRETERS.has(parsed.command)
+        ? findShellCFlagIndex(parsed.args)
+        : -1;
+      if (cFlagIndex !== -1 && parsed.args.length > cFlagIndex + 1) {
+        const innerResult = parseCommand(parsed.args[cFlagIndex + 1]);
         if (innerResult.parseError) {
           result.commands.push(parsed);
         } else if (
