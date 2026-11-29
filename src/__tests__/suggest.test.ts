@@ -629,16 +629,17 @@ describe('formatSuggestionReport - project-cli grouping', () => {
     expect(data.snippet).toContain("anyArgMatches: ['^build$']");
   });
 
-  // Plumbing: the hint is computed over the same topN-sliced group list that
-  // buildAllowlistSnippet receives, so opts.top limits which groups count toward N.
-  it('limits the project-cli count to the opts.top-sliced groups, not the full input', () => {
+  // The hint is collected independently of the topN cut and reflects the
+  // whole suggest window, not just topGroups: a project-cli group ranked
+  // below the top-N slice still gets the flip-the-default hint.
+  it('includes project-cli groups ranked below the opts.top cut in the aggregate hint', () => {
     const groups: AskGroup[] = [
       makeGroup({ command: 'ccli', argShape: 'build', count: 4, matchedRuleSample: 'project-cli' }),
       makeGroup({ command: 'bcli', argShape: 'run', count: 2, matchedRuleSample: 'project-cli' }),
     ];
     const result = formatSuggestionReport(groups, { json: true, top: 1 });
     const data = JSON.parse(result);
-    expect(data.snippet).toContain('# 1 command(s) classified project-cli (ccli):');
-    expect(data.snippet).not.toContain('bcli');
+    expect(data.snippet).toContain('# 2 command(s) classified project-cli (ccli, bcli):');
+    expect(data.snippet).toContain('bcli');
   });
 });

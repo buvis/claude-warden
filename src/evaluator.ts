@@ -217,9 +217,9 @@ const projectCliLayer: DecisionLayer = ({ cmd, config, cwd }) => {
   const match = resolveProjectCli(cmd, cwd, process.env);
   if (!match) return null;
   if (config.projectCliDefault === 'allow' && config.defaultDecision !== 'deny') {
-    return { command: cmd.command, args: cmd.args, decision: 'allow', reason: 'project-cli', matchedRule: 'project-cli' };
+    return { command: cmd.command, args: cmd.args, decision: 'allow', reason: 'project-cli', matchedRule: 'project-cli', realPath: match.realPath };
   }
-  return { command: cmd.command, args: cmd.args, decision: 'ask', reason: `project CLI: ${match.realPath} (repo-built tool)`, matchedRule: 'project-cli' };
+  return { command: cmd.command, args: cmd.args, decision: 'ask', reason: `project CLI: ${match.realPath} (repo-built tool)`, matchedRule: 'project-cli', realPath: match.realPath };
 };
 
 // Explicit user policy is always evaluated first.
@@ -231,14 +231,14 @@ const PRE_LAYERS: DecisionLayer[] = [scopedAlwaysPolicy, targetPolicyLayer];
 const AUTO_ALLOW_LAYERS: DecisionLayer[] = [chainResolvedBinary, localBinary, tempDirRmLayer, chainLocalRmLayer];
 
 // Real evaluations that run regardless of defaultDecision.
-const RESOLVE_LAYERS: DecisionLayer[] = [specializedLayer, commandRulesLayer];
+const RESOLVE_LAYERS: DecisionLayer[] = [specializedLayer, commandRulesLayer, projectCliLayer];
 
 export function evaluateCommand(cmd: ParsedCommand, config: WardenConfig, depth: number = 0, chainAssignments?: Map<string, ChainAssignment>, cwd?: string): CommandEvalDetail {
   const ctx: EvalContext = { cmd, config, depth, chain: chainAssignments, cwd };
 
   const autoAllow = config.defaultDecision === 'deny' ? [] : AUTO_ALLOW_LAYERS;
   let result: CommandEvalDetail | null = null;
-  for (const layer of [...PRE_LAYERS, ...autoAllow, ...RESOLVE_LAYERS, projectCliLayer]) {
+  for (const layer of [...PRE_LAYERS, ...autoAllow, ...RESOLVE_LAYERS]) {
     const r = layer(ctx);
     if (r) {
       result = r;

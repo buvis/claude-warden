@@ -330,7 +330,14 @@ function mergeNonLayerFields(config: WardenConfig, raw: Record<string, unknown>,
     }
   }
   if (raw.projectCliDefault === 'ask' || raw.projectCliDefault === 'allow') {
-    config.projectCliDefault = raw.projectCliDefault;
+    // 'allow' widens classification to auto-allow; a cloned repo's own project
+    // config must not be able to switch that on for its own vendored binaries
+    // (gated by PRD 00027's still-open trust ruling) - user-scope only.
+    if (raw.projectCliDefault === 'allow' && isProject) {
+      report('projectCliDefault', 'projectCliDefault: allow is user-scope only; ignored in project config');
+    } else {
+      config.projectCliDefault = raw.projectCliDefault;
+    }
   } else if (raw.projectCliDefault !== undefined) {
     report('projectCliDefault', `invalid projectCliDefault ${JSON.stringify(raw.projectCliDefault)} (expected "ask" or "allow"), ignoring`);
   }

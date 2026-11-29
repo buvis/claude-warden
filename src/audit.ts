@@ -23,6 +23,11 @@ export function logDecision(
   if (!config.auditAllowDecisions && result.decision === 'allow') return;
 
   const cmd = input.tool_input?.command;
+  // result.details always carries the per-command classification, even when
+  // the top-level entry wipes `details` on an allow decision below - so the
+  // project-cli classification and resolved path are read from it directly,
+  // as additive top-level fields independent of that wipe.
+  const projectCliDetail = result.details.find(d => d.matchedRule === 'project-cli');
   const entry = {
     ts: new Date().toISOString(),
     sid: input.session_id.slice(0, 12),
@@ -32,6 +37,7 @@ export function logDecision(
     details: result.decision !== 'allow' ? result.details : [],
     yolo: yoloActive,
     elapsed_ms: elapsedMs,
+    ...(projectCliDetail ? { classification: 'project-cli', path: projectCliDetail.realPath } : {}),
   };
 
   try {

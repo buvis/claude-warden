@@ -97,6 +97,52 @@ describe('logDecision', () => {
     const entry = JSON.parse(readLog()[0]);
     expect(entry.yolo).toBe(true);
   });
+
+  // The project-cli classification and its resolved real path must reach the
+  // audit entry under the ask default - the path lives only inside reason
+  // text there, never stamped as a structured field before this fix.
+  it('stamps classification and path for a project-cli ask decision', () => {
+    const result: EvalResult = {
+      decision: 'ask',
+      reason: 'project CLI: /repo/bin/arm (repo-built tool)',
+      details: [{
+        command: 'arm', args: [], decision: 'ask',
+        reason: 'project CLI: /repo/bin/arm (repo-built tool)',
+        matchedRule: 'project-cli', realPath: '/repo/bin/arm',
+      }],
+    };
+    logDecision(makeConfig(), makeInput('arm'), result, 5, false);
+    const entry = JSON.parse(readLog()[0]);
+    expect(entry.classification).toBe('project-cli');
+    expect(entry.path).toBe('/repo/bin/arm');
+  });
+
+  // Under projectCliDefault: allow the top-level reason is the bare string
+  // "project-cli" with no path in it at all - the classification/path must
+  // still reach the entry even though `details` itself is wiped to [] below
+  // for an allow decision (auditAllowDecisions must be on to log it at all).
+  it('stamps classification and path for a project-cli allow decision even though details is wiped', () => {
+    const result: EvalResult = {
+      decision: 'allow',
+      reason: 'project-cli',
+      details: [{
+        command: 'arm', args: [], decision: 'allow',
+        reason: 'project-cli', matchedRule: 'project-cli', realPath: '/repo/bin/arm',
+      }],
+    };
+    logDecision(makeConfig({ auditAllowDecisions: true }), makeInput('arm'), result, 5, false);
+    const entry = JSON.parse(readLog()[0]);
+    expect(entry.details).toEqual([]);
+    expect(entry.classification).toBe('project-cli');
+    expect(entry.path).toBe('/repo/bin/arm');
+  });
+
+  it('omits classification and path for a non-project-cli decision', () => {
+    logDecision(makeConfig(), makeInput(), makeResult('ask', 'blocked'), 5, false);
+    const entry = JSON.parse(readLog()[0]);
+    expect(entry.classification).toBeUndefined();
+    expect(entry.path).toBeUndefined();
+  });
 });
 
 describe('config control', () => {

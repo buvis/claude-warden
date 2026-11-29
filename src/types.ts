@@ -169,6 +169,8 @@ export interface CommandEvalDetail {
   reason: string;
   matchedRule?: string;
   resolvedFrom?: string;
+  /** Set only when `matchedRule === 'project-cli'`: the classified binary's resolved real path, independent of decision. */
+  realPath?: string;
 }
 
 export interface HookInput {

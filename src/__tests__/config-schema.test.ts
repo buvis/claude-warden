@@ -391,11 +391,17 @@ describe('projectCliDefault loading', () => {
     expect(keyWarnings(config.warnings)).toEqual([]);
   });
 
-  it('accepts allow from the project config without warnings', () => {
+  // A cloned repo's project config must not be able to switch on project-cli
+  // auto-allow for its own vendored binaries - gated by PRD 00027's still-open
+  // trust ruling, so project-scope stays conservative (ask only) until then.
+  it('rejects allow from the project config and keeps ask with a warning', () => {
     writeProject('projectCliDefault: allow\n');
     const config = loadConfig(projDir);
-    expect(config.projectCliDefault).toBe('allow');
-    expect(keyWarnings(config.warnings)).toEqual([]);
+    expect(config.projectCliDefault).toBe('ask');
+    const hits = keyWarnings(config.warnings);
+    expect(hits).toHaveLength(1);
+    expect(hits[0].file).toContain(projDir);
+    expect(hits[0].path).toBe('projectCliDefault');
   });
 
   it('accepts allow from the user config without warnings', () => {
@@ -414,12 +420,15 @@ describe('projectCliDefault loading', () => {
     expect(keyWarnings(config.warnings)).toEqual([]);
   });
 
-  it('project allow overrides user ask', () => {
+  it('project allow cannot override user ask - stays ask with a warning', () => {
     writeUser('projectCliDefault: ask\n');
     writeProject('projectCliDefault: allow\n');
     const config = loadConfig(projDir);
-    expect(config.projectCliDefault).toBe('allow');
-    expect(keyWarnings(config.warnings)).toEqual([]);
+    expect(config.projectCliDefault).toBe('ask');
+    const hits = keyWarnings(config.warnings);
+    expect(hits).toHaveLength(1);
+    expect(hits[0].file).toContain(projDir);
+    expect(hits[0].path).toBe('projectCliDefault');
   });
 
   it('warns and keeps ask for each invalid project value', () => {

@@ -190,24 +190,28 @@ function commandFragments(
   return { fragments: subFragment(), comment: null };
 }
 
-function buildAllowlistSnippet(groups: AskGroup[]): string {
+// One aggregate "flip the default" hint for every project-cli classified
+// group, collected independently of any topN cut so a recurring ask ranked
+// below the top-N slice still gets the hint. Null when there are none.
+function projectCliHint(groups: AskGroup[]): string | null {
+  const pcGroups = groups.filter(g => g.matchedRuleSample === 'project-cli');
+  if (pcGroups.length === 0) return null;
+  const commands: string[] = [];
+  for (const g of pcGroups) {
+    if (!commands.includes(g.command)) commands.push(g.command);
+  }
+  return [
+    `# ${pcGroups.length} command(s) classified project-cli (${commands.join(', ')}):`,
+    '# set projectCliDefault: allow in ~/.claude/warden.yaml or .claude/warden.yaml',
+    '# to stop asking for repo-built tools instead of adding per-name rules.',
+  ].join('\n');
+}
+
+function buildAllowlistSnippet(groups: AskGroup[], hint: string | null): string {
   const commentLines: string[] = [];
   const allowFragments: string[] = [];
 
-  // project-cli groups get a single aggregate hint instead of per-command
-  // rules or review-manually comments, and that hint comes first.
-  const projectCliGroups = groups.filter(g => g.matchedRuleSample === 'project-cli');
-  if (projectCliGroups.length > 0) {
-    const distinctCommands: string[] = [];
-    for (const g of projectCliGroups) {
-      if (!distinctCommands.includes(g.command)) distinctCommands.push(g.command);
-    }
-    commentLines.push(
-      `# ${projectCliGroups.length} command(s) classified project-cli (${distinctCommands.join(', ')}):`,
-      '# set projectCliDefault: allow in ~/.claude/warden.yaml or .claude/warden.yaml',
-      '# to stop asking for repo-built tools instead of adding per-name rules.',
-    );
-  }
+  if (hint !== null) commentLines.push(hint);
   const nonProjectCliGroups = groups.filter(g => g.matchedRuleSample !== 'project-cli');
 
   // Separate suggestable vs review-manually groups, preserving input order
@@ -263,7 +267,8 @@ export function formatSuggestionReport(groups: AskGroup[], opts?: SuggestionRepo
     if (to === null || Date.parse(g.lastSeen) > Date.parse(to)) to = g.lastSeen;
   }
   const distinctGroups = groups.length;
-  const snippet = buildAllowlistSnippet(topGroups);
+  const hint = projectCliHint(groups);
+  const snippet = buildAllowlistSnippet(topGroups, hint);
 
   if (opts?.json) {
     return JSON.stringify({ period: { from, to }, totalAskDeny, distinctGroups, top: topGroups, snippet });
