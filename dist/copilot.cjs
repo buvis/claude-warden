@@ -12802,11 +12802,12 @@ function expandHome(p, env) {
   if (p.startsWith("~/")) return homeOf(env) + p.slice(1);
   return p;
 }
-function realpathLenient(p, seen = /* @__PURE__ */ new Set()) {
+function realpathLenient(p, hops = 0) {
+  if (hops > 40) return (0, import_path3.resolve)(p);
   const abs = (0, import_path3.resolve)(p);
   const parent = (0, import_path3.dirname)(abs);
   const base = (0, import_path3.basename)(abs);
-  const realParent = parent === abs ? abs : realpathLenient(parent, seen);
+  const realParent = parent === abs ? abs : realpathLenient(parent, hops);
   const full = (0, import_path3.join)(realParent, base);
   let link;
   try {
@@ -12815,10 +12816,8 @@ function realpathLenient(p, seen = /* @__PURE__ */ new Set()) {
   } catch {
     return full;
   }
-  if (seen.has(full)) return full;
-  seen.add(full);
   const target = (0, import_path3.isAbsolute)(link) ? link : (0, import_path3.join)(realParent, link);
-  return realpathLenient(target, seen);
+  return realpathLenient(target, hops + 1);
 }
 function isDir(p) {
   try {
@@ -13065,20 +13064,6 @@ function expandHome2(root, home) {
   if (root === "~") return home;
   return root.replace(HOME_PREFIX, `${home}/`);
 }
-function realpathLenient2(p) {
-  let head = p;
-  const tail = [];
-  for (; ; ) {
-    try {
-      return (0, import_path4.join)((0, import_fs2.realpathSync)(head), ...tail);
-    } catch {
-      const parent = (0, import_path4.dirname)(head);
-      if (parent === head) return p;
-      tail.unshift((0, import_path4.basename)(head));
-      head = parent;
-    }
-  }
-}
 function parsePrivatePaths(raw, env) {
   const config = { roots: [], rootsReal: [], commands: [] };
   const warnings = [];
@@ -13097,7 +13082,7 @@ function parsePrivatePaths(raw, env) {
     }
     const root = (0, import_path4.resolve)(expanded);
     config.roots.push(root);
-    config.rootsReal.push(realpathLenient2(root));
+    config.rootsReal.push(realpathLenient(root));
   });
   const commands = Array.isArray(obj.commands) ? obj.commands : [];
   for (const entry of commands) {
@@ -13116,12 +13101,23 @@ var RECURSIVE_COMMANDS = /* @__PURE__ */ new Set(["rg", "fd", "find", "tree"]);
 function isInside2(path, root) {
   return path === root || path.startsWith(root.endsWith("/") ? root : root + "/");
 }
+function joinLiteral(cwd, p) {
+  if ((0, import_path4.isAbsolute)(p)) return p;
+  return cwd.endsWith("/") ? cwd + p : `${cwd}/${p}`;
+}
 function classifyPath(candidate, cwd, config, env) {
   if (config.roots.length === 0) return "outside";
   const expanded = expandHome2(candidate, env.HOME);
   if (expanded.startsWith("~")) return "inside";
   const abs = (0, import_path4.resolve)(cwd, expanded);
-  const forms = [abs, realpathLenient(abs)];
+  const litAbs = joinLiteral(cwd, expanded);
+  let real;
+  try {
+    real = import_fs2.realpathSync.native(litAbs);
+  } catch {
+    real = realpathLenient(abs);
+  }
+  const forms = [abs, real];
   const roots = [...config.roots, ...config.rootsReal];
   if (forms.some((p) => roots.some((r) => isInside2(p, r)))) return "inside";
   if (forms.some((p) => roots.some((r) => isInside2(r, p)))) return "above";
@@ -13136,6 +13132,21 @@ function isRecursive(cmd) {
   }
   if (name === "ls") return cmd.args.some((a) => a === "--recursive" || cluster(a, /R/));
   return false;
+}
+function recursiveSearchOperands(cmd) {
+  const name = (0, import_path4.basename)(cmd.command);
+  if (name === "find") {
+    const paths = [];
+    for (const a of cmd.args) {
+      if (a.startsWith("-")) break;
+      paths.push(a);
+    }
+    return paths;
+  }
+  if (name === "tree" || name === "ls") {
+    return cmd.args.filter((a) => !a.startsWith("-"));
+  }
+  return cmd.args.filter((a) => !a.startsWith("-")).slice(1);
 }
 function exists(p) {
   try {
@@ -13159,7 +13170,7 @@ function singleCommandHit(cmd, sessionCwd, config, env) {
   if (operands2.some((p) => cls(p) === "inside")) return true;
   if (isRecursive(cmd)) {
     if (cmd.args.some((a) => cls(a) === "above")) return true;
-    const hasPathArg = cmd.args.some((a) => exists((0, import_path4.resolve)(cwd, expandHome2(a, env.HOME))));
+    const hasPathArg = recursiveSearchOperands(cmd).some((a) => exists((0, import_path4.resolve)(cwd, expandHome2(a, env.HOME))));
     if (!hasPathArg && cls(cwd) !== "outside") return true;
   }
   const rule = config.commands.find((r) => r.command === (0, import_path4.basename)(cmd.command));
@@ -15298,7 +15309,7 @@ async function main() {
   }
   const config = loadConfig(input.cwd);
   const parsed = parseCommand(command);
-  const privateHit = parsed.parseError ? true : commandPrivateHit(parsed, input.cwd, config.privatePaths ?? EMPTY_PRIVATE_PATHS, process.env);
+  const privateHit = commandPrivateHit(parsed, input.cwd, config.privatePaths ?? EMPTY_PRIVATE_PATHS, process.env);
   if (privateHit) {
     const decision = privateDecision("copilot", process.env);
     logPrivateDecision(config, {

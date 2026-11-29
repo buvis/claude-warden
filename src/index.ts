@@ -24,6 +24,49 @@ function buildConfigHealthNote(warnings: ConfigWarning[]): string {
     + `First: ${first.message} [${first.path}]. Run \`warden validate\` for details.`;
 }
 
+// Emits the ask/deny decision for a private-path hit and exits. Pulled out
+// of main() to keep it under the line-count limit - main() had grown ~75
+// lines with this inline.
+function emitPrivateDecision(config: WardenConfig, input: HookInput, host: 'claude' | 'codex'): never {
+  const toolName = input.tool_name ?? '';
+  const decision = privateDecision(host, process.env);
+  logPrivateDecision(config, {
+    sid: input.session_id.slice(0, 12),
+    host,
+    tool: toolName,
+    call: input.tool_use_id ?? null,
+    decision,
+  });
+  const reason = `[warden] private-path: ${toolName} touches a private root`;
+  if (decision === 'deny') {
+    if (config.notifyOnDeny) {
+      sendNotification('Claude Warden', `Private path: ${input.tool_name}`, config);
+    }
+    const output: HookOutput = {
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: reason,
+      },
+    };
+    process.stdout.write(JSON.stringify(output));
+    writeSync(2, `${reason}\n`);
+    process.exit(2);
+  }
+  if (config.notifyOnAsk) {
+    sendNotification('Claude Warden', `Private path: ${input.tool_name}`, config);
+  }
+  const output: HookOutput = {
+    hookSpecificOutput: {
+      hookEventName: 'PreToolUse',
+      permissionDecision: 'ask',
+      permissionDecisionReason: reason,
+    },
+  };
+  process.stdout.write(JSON.stringify(output));
+  process.exit(0);
+}
+
 function handleSessionStart(config: WardenConfig): never {
   if (config.sessionGuidance === false) process.exit(0);
   const warnings = config.warnings ?? [];
@@ -109,13 +152,14 @@ async function main() {
     }
 
     // Private-paths gate, after write-scope and before bypassPermissions /
-    // WARDEN_YOLO / yolo-command / the rules pipeline below. A parse error
-    // fails closed (counts as a hit) since this gate has no downstream
-    // ask-on-parseError safety net the way the evaluator's own pipeline does.
+    // WARDEN_YOLO / yolo-command / the rules pipeline below.
+    // `commandPrivateHit` has its own no-op fast path (no roots/commands
+    // configured) ahead of its own parseError fail-closed check - a
+    // caller-side parseError pre-check here would short-circuit past that
+    // fast path and flag every unparseable command even with privatePaths
+    // unconfigured.
     const parsed = parseCommand(command);
-    privateHit = parsed.parseError
-      ? true
-      : commandPrivateHit(parsed, input.cwd, config.privatePaths ?? EMPTY_PRIVATE_PATHS, process.env);
+    privateHit = commandPrivateHit(parsed, input.cwd, config.privatePaths ?? EMPTY_PRIVATE_PATHS, process.env);
   } else if (input.tool_name !== 'Bash' && input.tool_name) {
     privateHit = config.privatePaths
       ? toolPrivateHit(
@@ -128,45 +172,7 @@ async function main() {
       : false;
   }
 
-  if (privateHit) {
-    const toolName = input.tool_name ?? '';
-    const decision = privateDecision(host, process.env);
-    logPrivateDecision(config, {
-      sid: input.session_id.slice(0, 12),
-      host,
-      tool: toolName,
-      call: input.tool_use_id ?? null,
-      decision,
-    });
-    const reason = `[warden] private-path: ${toolName} touches a private root`;
-    if (decision === 'deny') {
-      if (config.notifyOnDeny) {
-        sendNotification('Claude Warden', `Private path: ${input.tool_name}`, config);
-      }
-      const output: HookOutput = {
-        hookSpecificOutput: {
-          hookEventName: 'PreToolUse',
-          permissionDecision: 'deny',
-          permissionDecisionReason: reason,
-        },
-      };
-      process.stdout.write(JSON.stringify(output));
-      writeSync(2, `${reason}\n`);
-      process.exit(2);
-    }
-    if (config.notifyOnAsk) {
-      sendNotification('Claude Warden', `Private path: ${input.tool_name}`, config);
-    }
-    const output: HookOutput = {
-      hookSpecificOutput: {
-        hookEventName: 'PreToolUse',
-        permissionDecision: 'ask',
-        permissionDecisionReason: reason,
-      },
-    };
-    process.stdout.write(JSON.stringify(output));
-    process.exit(0);
-  }
+  if (privateHit) emitPrivateDecision(config, input, host);
 
   if (input.tool_name !== 'Bash') {
     process.exit(0);

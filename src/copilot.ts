@@ -60,9 +60,9 @@ async function main() {
   const config = loadConfig(input.cwd);
 
   const parsed = parseCommand(command);
-  const privateHit = parsed.parseError
-    ? true
-    : commandPrivateHit(parsed, input.cwd, config.privatePaths ?? EMPTY_PRIVATE_PATHS, process.env);
+  // commandPrivateHit has its own no-op fast path ahead of its own
+  // parseError fail-closed check - see src/index.ts for the full rationale.
+  const privateHit = commandPrivateHit(parsed, input.cwd, config.privatePaths ?? EMPTY_PRIVATE_PATHS, process.env);
   if (privateHit) {
     const decision = privateDecision('copilot', process.env);
     logPrivateDecision(config, {

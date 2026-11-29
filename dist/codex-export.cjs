@@ -11635,7 +11635,7 @@ var require_dist = __commonJS({
 });
 
 // src/codex-export.ts
-var import_fs5 = require("fs");
+var import_fs4 = require("fs");
 var import_path8 = require("path");
 
 // src/core.ts
@@ -11705,7 +11705,7 @@ var import_path6 = require("path");
 var import_os5 = require("os");
 
 // src/rules.ts
-var import_fs3 = require("fs");
+var import_fs2 = require("fs");
 var import_yaml = __toESM(require_dist(), 1);
 var import_os4 = require("os");
 var import_path5 = require("path");
@@ -12695,7 +12695,6 @@ var KNOWN_TOP_LEVEL_KEYS = /* @__PURE__ */ new Set([
 ]);
 
 // src/private-paths.ts
-var import_fs2 = require("fs");
 var import_path4 = require("path");
 
 // src/args.ts
@@ -12806,11 +12805,12 @@ function expandHome(p, env) {
   if (p.startsWith("~/")) return homeOf(env) + p.slice(1);
   return p;
 }
-function realpathLenient(p, seen = /* @__PURE__ */ new Set()) {
+function realpathLenient(p, hops = 0) {
+  if (hops > 40) return (0, import_path3.resolve)(p);
   const abs = (0, import_path3.resolve)(p);
   const parent = (0, import_path3.dirname)(abs);
   const base = (0, import_path3.basename)(abs);
-  const realParent = parent === abs ? abs : realpathLenient(parent, seen);
+  const realParent = parent === abs ? abs : realpathLenient(parent, hops);
   const full = (0, import_path3.join)(realParent, base);
   let link;
   try {
@@ -12819,10 +12819,8 @@ function realpathLenient(p, seen = /* @__PURE__ */ new Set()) {
   } catch {
     return full;
   }
-  if (seen.has(full)) return full;
-  seen.add(full);
   const target = (0, import_path3.isAbsolute)(link) ? link : (0, import_path3.join)(realParent, link);
-  return realpathLenient(target, seen);
+  return realpathLenient(target, hops + 1);
 }
 function isDir(p) {
   try {
@@ -13069,20 +13067,6 @@ function expandHome2(root, home) {
   if (root === "~") return home;
   return root.replace(HOME_PREFIX, `${home}/`);
 }
-function realpathLenient2(p) {
-  let head = p;
-  const tail = [];
-  for (; ; ) {
-    try {
-      return (0, import_path4.join)((0, import_fs2.realpathSync)(head), ...tail);
-    } catch {
-      const parent = (0, import_path4.dirname)(head);
-      if (parent === head) return p;
-      tail.unshift((0, import_path4.basename)(head));
-      head = parent;
-    }
-  }
-}
 function parsePrivatePaths(raw, env) {
   const config = { roots: [], rootsReal: [], commands: [] };
   const warnings = [];
@@ -13101,7 +13085,7 @@ function parsePrivatePaths(raw, env) {
     }
     const root = (0, import_path4.resolve)(expanded);
     config.roots.push(root);
-    config.rootsReal.push(realpathLenient2(root));
+    config.rootsReal.push(realpathLenient(root));
   });
   const commands = Array.isArray(obj.commands) ? obj.commands : [];
   for (const entry of commands) {
@@ -13193,9 +13177,9 @@ function loadConfig(cwd) {
   }
 }
 function tryLoadFile(filePath) {
-  if (!(0, import_fs3.existsSync)(filePath)) return null;
+  if (!(0, import_fs2.existsSync)(filePath)) return null;
   try {
-    const raw = (0, import_fs3.readFileSync)(filePath, "utf-8");
+    const raw = (0, import_fs2.readFileSync)(filePath, "utf-8");
     const parsed = filePath.endsWith(".yaml") || filePath.endsWith(".yml") ? (0, import_yaml.parse)(raw) : JSON.parse(raw);
     if (parsed && typeof parsed === "object") {
       return parsed;
@@ -14407,7 +14391,7 @@ function trySubcommandRunner(cmd, config, depth, cwd) {
 }
 
 // src/script-scanner.ts
-var import_fs4 = require("fs");
+var import_fs3 = require("fs");
 var import_path7 = require("path");
 var PYTHON_PATTERNS = [
   // Dangerous
@@ -14596,11 +14580,11 @@ function scanScriptCode(code, language) {
 function readScriptFile(filePath, cwd) {
   const fullPath = (0, import_path7.isAbsolute)(filePath) ? filePath : (0, import_path7.resolve)(cwd, filePath);
   try {
-    const stat = (0, import_fs4.statSync)(fullPath);
+    const stat = (0, import_fs3.statSync)(fullPath);
     if (stat.size > MAX_SCRIPT_SIZE) {
       return { error: "script too large to scan" };
     }
-    const content = (0, import_fs4.readFileSync)(fullPath, "utf-8");
+    const content = (0, import_fs3.readFileSync)(fullPath, "utf-8");
     return { content };
   } catch (err) {
     const code = err.code;
@@ -15252,8 +15236,8 @@ function main() {
     return;
   }
   const resolvedTarget = (0, import_path8.isAbsolute)(target) ? target : (0, import_path8.resolve)(options.cwd, target);
-  (0, import_fs5.mkdirSync)((0, import_path8.dirname)(resolvedTarget), { recursive: true });
-  (0, import_fs5.writeFileSync)(resolvedTarget, rules, "utf-8");
+  (0, import_fs4.mkdirSync)((0, import_path8.dirname)(resolvedTarget), { recursive: true });
+  (0, import_fs4.writeFileSync)(resolvedTarget, rules, "utf-8");
   process.stderr.write(`[warden] Wrote Codex rules to ${resolvedTarget}
 `);
 }
