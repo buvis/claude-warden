@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import {
   chmodSync,
   existsSync,
@@ -203,24 +203,55 @@ describe('resolveProjectCli: PATH search order', () => {
     expect(resolveProjectCli(cmdOf('arm'), proj, env)).toEqual({ realPath: inside, projectRoot: proj });
   });
 
-  it('accepts any executable bit and rejects a file with none', () => {
+  it('checks the owning user\'s execute bit, not just the presence of any exec bit on the file', () => {
     makeBase();
     const proj = repo(join(base, 'proj'));
     const bin = join(proj, '.venv', 'bin');
     const env = pathEnv(bin);
-    const classified = {
-      arm: exe(join(bin, 'arm'), 0o601), // other only
-      own: exe(join(bin, 'own'), 0o700), // owner only
-      grp: exe(join(bin, 'grp'), 0o710), // group only
-      og: exe(join(bin, 'og'), 0o750), // owner and group, no other
-    };
+    // The test process owns every file it creates, so only the owner bit
+    // may govern here - an exec bit granted to "other" (but not owner) must
+    // not qualify the file for the user actually running the shell.
+    exe(join(bin, 'other-only'), 0o605); // owner rw-, other r-x
+    const ownerExec = exe(join(bin, 'owner-exec'), 0o700);
     exe(join(bin, 'zed'), 0o644);
     exe(join(bin, 'nil'), 0o600);
-    for (const [name, realPath] of Object.entries(classified)) {
-      expect(resolveProjectCli(cmdOf(name), proj, env)).toEqual({ realPath, projectRoot: proj });
-    }
+    expect(resolveProjectCli(cmdOf('other-only'), proj, env)).toBeNull();
+    expect(resolveProjectCli(cmdOf('owner-exec'), proj, env))
+      .toEqual({ realPath: ownerExec, projectRoot: proj });
     expect(resolveProjectCli(cmdOf('zed'), proj, env)).toBeNull();
     expect(resolveProjectCli(cmdOf('nil'), proj, env)).toBeNull();
+  });
+
+  it('falls back to the group bit when the process does not own the file', () => {
+    makeBase();
+    const proj = repo(join(base, 'proj'));
+    const bin = join(proj, '.venv', 'bin');
+    const env = pathEnv(bin);
+    const groupExec = exe(join(bin, 'grp'), 0o070); // owner ---, group rwx, other ---
+    const uidSpy = vi.spyOn(process, 'getuid' as never).mockReturnValue(999999 as never);
+    try {
+      expect(resolveProjectCli(cmdOf('grp'), proj, env))
+        .toEqual({ realPath: groupExec, projectRoot: proj });
+    } finally {
+      uidSpy.mockRestore();
+    }
+  });
+
+  it('falls back to the world bit when neither uid nor gid matches the file', () => {
+    makeBase();
+    const proj = repo(join(base, 'proj'));
+    const bin = join(proj, '.venv', 'bin');
+    const env = pathEnv(bin);
+    const worldExec = exe(join(bin, 'wld'), 0o007); // owner ---, group ---, other rwx
+    const uidSpy = vi.spyOn(process, 'getuid' as never).mockReturnValue(999999 as never);
+    const gidSpy = vi.spyOn(process, 'getgid' as never).mockReturnValue(999998 as never);
+    try {
+      expect(resolveProjectCli(cmdOf('wld'), proj, env))
+        .toEqual({ realPath: worldExec, projectRoot: proj });
+    } finally {
+      uidSpy.mockRestore();
+      gidSpy.mockRestore();
+    }
   });
 
   it('returns null when PATH is empty, unset, or has no match', () => {
@@ -231,6 +262,21 @@ describe('resolveProjectCli: PATH search order', () => {
     expect(resolveProjectCli(cmdOf('arm'), proj, {} as NodeJS.ProcessEnv)).toBeNull();
     expect(resolveProjectCli(cmdOf('arm'), proj, { PATH: '' } as NodeJS.ProcessEnv)).toBeNull();
     expect(resolveProjectCli(cmdOf('ghost'), proj, pathEnv(bin))).toBeNull();
+  });
+
+  it('resolves a relative PATH entry against the given cwd, not process.cwd()', () => {
+    makeBase();
+    const proj = repo(join(base, 'proj'));
+    const arm = exe(join(proj, 'bin', 'arm'));
+    const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(base);
+    try {
+      // A relative PATH entry of "bin" must resolve to <proj>/bin, not
+      // <process.cwd()>/bin (which would miss the file entirely here).
+      expect(resolveProjectCli(cmdOf('arm'), proj, pathEnv('bin')))
+        .toEqual({ realPath: arm, projectRoot: proj });
+    } finally {
+      cwdSpy.mockRestore();
+    }
   });
 
   it('searches the passed env.PATH, not the process PATH', () => {
@@ -321,7 +367,7 @@ describe('resolveProjectCli: project root and invocation form', () => {
       .toEqual({ realPath: arm, projectRoot: projA });
   });
 
-  it('skips a path-qualified invocation that would otherwise classify', () => {
+  it('resolves a relative invocation against cwd, and skips an absolute one', () => {
     makeBase();
     const proj = repo(join(base, 'proj'));
     const bin = join(proj, 'bin');
@@ -332,9 +378,16 @@ describe('resolveProjectCli: project root and invocation form', () => {
     // Controls: the bare lookups classify.
     expect(resolveProjectCli(cmdOf('x'), proj, env)).toEqual({ realPath: x, projectRoot: proj });
     expect(resolveProjectCli(cmdOf('foo'), proj, env)).toEqual({ realPath: foo, projectRoot: proj });
-    expect(resolveProjectCli(cmdOf('x', './bin/x'), proj, env)).toBeNull();
+    // Relative invocations (`./bin/x`, `dev/local/...`) resolve against cwd
+    // first, independent of PATH, and still get the project-cli classification.
+    expect(resolveProjectCli(cmdOf('x', './bin/x'), proj, env)).toEqual({ realPath: x, projectRoot: proj });
+    expect(resolveProjectCli(cmdOf('foo', 'target/debug/foo'), proj, env)).toEqual({ realPath: foo, projectRoot: proj });
+    // A relative invocation outside the project root still fails containment.
+    exe(join(base, 'elsewhere', 'x'));
+    expect(resolveProjectCli(cmdOf('x', '../elsewhere/x'), proj, env)).toBeNull();
+    // Absolute invocations are out of scope - handled elsewhere (write-scope),
+    // never by this resolver.
     expect(resolveProjectCli(cmdOf('foo', '/repo/target/debug/foo'), proj, env)).toBeNull();
     expect(resolveProjectCli(cmdOf('foo', foo), proj, env)).toBeNull();
-    expect(resolveProjectCli(cmdOf('x', 'bin/x'), proj, env)).toBeNull();
   });
 });
