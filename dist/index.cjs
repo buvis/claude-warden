@@ -3798,12 +3798,21 @@ function findShellCFlagIndex(args) {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "-c") return i;
+    if (arg === "-") return -1;
     if (arg.length > 2 && arg[0] === "-" && arg[1] !== "-" && arg[arg.length - 1] === "c") {
       return i;
     }
     if (arg.startsWith("--")) {
       if (KNOWN_VALUELESS_LONG_FLAGS.has(arg)) continue;
+      if (KNOWN_VALUE_TAKING_LONG_FLAGS.has(arg)) {
+        i++;
+        continue;
+      }
       return -1;
+    }
+    if (KNOWN_VALUE_TAKING_SHORT_FLAGS.has(arg)) {
+      i++;
+      continue;
     }
     if (arg.startsWith("-")) {
       continue;
@@ -4365,7 +4374,7 @@ function parseCommand(input) {
     incompleteNodeTypes: result.incompleteNodeTypes
   };
 }
-var import_path, import_os, NO_COMMAND_NODE_TYPES, VAR_REF_REGEX, KNOWN_VALUELESS_LONG_FLAGS, WRITE_REDIRECT_OPERATORS, BARE_REDIRECT_RE, READ_REDIRECT_OPERATORS;
+var import_path, import_os, NO_COMMAND_NODE_TYPES, VAR_REF_REGEX, KNOWN_VALUELESS_LONG_FLAGS, KNOWN_VALUE_TAKING_LONG_FLAGS, KNOWN_VALUE_TAKING_SHORT_FLAGS, WRITE_REDIRECT_OPERATORS, BARE_REDIRECT_RE, READ_REDIRECT_OPERATORS;
 var init_parser2 = __esm({
   "src/parser.ts"() {
     "use strict";
@@ -4376,6 +4385,8 @@ var init_parser2 = __esm({
     NO_COMMAND_NODE_TYPES = /* @__PURE__ */ new Set([]);
     VAR_REF_REGEX = /^\$\{?(\w+)\}?$/;
     KNOWN_VALUELESS_LONG_FLAGS = /* @__PURE__ */ new Set(["--norc", "--noprofile", "--login"]);
+    KNOWN_VALUE_TAKING_LONG_FLAGS = /* @__PURE__ */ new Set(["--rcfile", "--init-file"]);
+    KNOWN_VALUE_TAKING_SHORT_FLAGS = /* @__PURE__ */ new Set(["-o"]);
     WRITE_REDIRECT_OPERATORS = /* @__PURE__ */ new Set([">", ">>", ">|", "&>", "&>>", "<>", ">&"]);
     BARE_REDIRECT_RE = /(?:\d+|&)?(?:>>|>\||&>>|&>|<>|>&|>)\s*("[^"]*"|'[^']*'|[^\s;&|<>]+)/g;
     READ_REDIRECT_OPERATORS = /* @__PURE__ */ new Set(["<", "<>"]);
