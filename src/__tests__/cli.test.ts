@@ -218,6 +218,24 @@ describe('CLI: warden suggest', () => {
     expect(stderr).toContain('Error: invalid --top value');
   });
 
+  it('exits 1 with a stderr error when --top is the last arg with no value', () => {
+    const { exitCode, stderr } = cli('suggest', '--top');
+    expect(exitCode).toBe(1);
+    expect(stderr).toBe('Error: --top requires a value\n');
+  });
+
+  it('exits 1 with a stderr error when --since is the last arg with no value', () => {
+    const { exitCode, stderr } = cli('suggest', '--since');
+    expect(exitCode).toBe(1);
+    expect(stderr).toBe('Error: --since requires a value\n');
+  });
+
+  it('exits 1 with a stderr error when --cwd is the last arg with no value', () => {
+    const { exitCode, stderr } = cli('suggest', '--cwd');
+    expect(exitCode).toBe(1);
+    expect(stderr).toBe('Error: --cwd requires a value\n');
+  });
+
   it('produces byte-identical output on repeated runs (determinism)', () => {
     const lines = [
       makeAuditEntry('2026-06-01T10:00:00Z', 'mkdocs build', 'mkdocs', ['build'], 'ask'),
