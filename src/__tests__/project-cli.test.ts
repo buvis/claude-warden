@@ -1,0 +1,309 @@
+import { describe, it, expect, afterEach } from 'vitest';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'fs';
+import { tmpdir } from 'os';
+import { dirname, join } from 'path';
+import { makeCommand } from '../args';
+import { findProjectRoot, resolveProjectCli } from '../project-cli';
+import type { ParsedCommand } from '../types';
+
+let base = '';
+
+afterEach(() => {
+  if (base) rmSync(base, { recursive: true, force: true });
+  base = '';
+});
+
+function makeBase(): string {
+  base = realpathSync(mkdtempSync(join(tmpdir(), 'warden-pcli-')));
+  return base;
+}
+
+function exe(path: string, mode = 0o755): string {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, '#!/bin/sh\nexit 0\n');
+  chmodSync(path, mode);
+  return path;
+}
+
+function link(target: string, path: string): string {
+  mkdirSync(dirname(path), { recursive: true });
+  symlinkSync(target, path);
+  return path;
+}
+
+// A clone has a .git directory; a worktree has a .git file (contents never read).
+function repo(dir: string, kind: 'dir' | 'file' = 'dir'): string {
+  mkdirSync(dir, { recursive: true });
+  if (kind === 'dir') mkdirSync(join(dir, '.git'));
+  else writeFileSync(join(dir, '.git'), 'not a valid gitdir pointer\n');
+  return dir;
+}
+
+function hasGitAncestor(dir: string): boolean {
+  let d = dir;
+  while (dirname(d) !== d) {
+    if (existsSync(join(d, '.git'))) return true;
+    d = dirname(d);
+  }
+  return false;
+}
+
+const cmdOf = (name: string, originalPath?: string): ParsedCommand => ({
+  ...makeCommand(name, []),
+  originalPath,
+});
+
+const pathEnv = (...dirs: string[]) => ({ PATH: dirs.join(':') }) as NodeJS.ProcessEnv;
+
+describe('findProjectRoot', () => {
+  it('returns the nearest root for a clone (.git dir) and a worktree (.git file)', () => {
+    makeBase();
+    const clone = repo(join(base, 'clone'), 'dir');
+    const worktree = repo(join(base, 'worktree'), 'file');
+    mkdirSync(join(clone, 'src', 'deep'), { recursive: true });
+    mkdirSync(join(worktree, 'pkg'), { recursive: true });
+    expect(findProjectRoot(join(clone, 'src', 'deep'))).toBe(clone);
+    expect(findProjectRoot(clone)).toBe(clone);
+    expect(findProjectRoot(join(worktree, 'pkg'))).toBe(worktree);
+    expect(findProjectRoot(worktree)).toBe(worktree);
+  });
+
+  it('prefers the nearest .git over an enclosing repository', () => {
+    makeBase();
+    const outer = repo(join(base, 'outer'));
+    const inner = repo(join(outer, 'vendor', 'inner'));
+    mkdirSync(join(inner, 'lib'), { recursive: true });
+    mkdirSync(join(outer, 'docs'), { recursive: true });
+    expect(findProjectRoot(join(inner, 'lib'))).toBe(inner);
+    expect(findProjectRoot(join(outer, 'vendor'))).toBe(outer);
+    expect(findProjectRoot(join(outer, 'docs'))).toBe(outer);
+  });
+
+  it('returns the symlink-resolved root when cwd is reached through a symlink', () => {
+    makeBase();
+    const proj = repo(join(base, 'real', 'proj'));
+    mkdirSync(join(proj, 'sub'), { recursive: true });
+    const viaSub = link(join(proj, 'sub'), join(base, 'links', 'to-sub'));
+    const viaRoot = link(proj, join(base, 'links', 'to-root'));
+    expect(findProjectRoot(viaSub)).toBe(proj);
+    expect(findProjectRoot(viaRoot)).toBe(proj);
+    expect(findProjectRoot(join(viaRoot, 'sub'))).toBe(proj);
+  });
+
+  it('returns null when no ancestor has a .git entry, ignoring near-miss names', () => {
+    makeBase();
+    expect(hasGitAncestor(base)).toBe(false);
+    const plain = join(base, 'plain', 'work');
+    mkdirSync(join(plain, '.git-old'), { recursive: true });
+    mkdirSync(join(plain, 'x.git'));
+    mkdirSync(join(base, 'plain', '.github'));
+    writeFileSync(join(plain, '.gitignore'), 'node_modules\n');
+    writeFileSync(join(plain, '.gitmodules'), '');
+    expect(findProjectRoot(plain)).toBeNull();
+    expect(findProjectRoot(base)).toBeNull();
+    // Same shape, one level up gains a real .git: now it is found.
+    mkdirSync(join(base, 'plain', '.git'));
+    expect(findProjectRoot(plain)).toBe(join(base, 'plain'));
+  });
+});
+
+describe('resolveProjectCli: classification', () => {
+  it('classifies venv, cargo target and node_modules/.bin binaries under the project root', () => {
+    makeBase();
+    const projA = repo(join(base, 'alpha'));
+    const projB = repo(join(base, 'beta'), 'file');
+    const venv = join(projA, '.venv', 'bin');
+    const nm = join(projA, 'node_modules', '.bin');
+    const cargo = join(projB, 'target', 'debug');
+    const arm = exe(join(venv, 'arm'));
+    const tsx = exe(join(nm, 'tsx'));
+    const zed = exe(join(cargo, 'zed'));
+    mkdirSync(join(projA, 'src'));
+    const envA = pathEnv(venv, nm);
+    expect(resolveProjectCli(cmdOf('arm'), projA, envA)).toEqual({ realPath: arm, projectRoot: projA });
+    expect(resolveProjectCli(cmdOf('tsx'), join(projA, 'src'), envA))
+      .toEqual({ realPath: tsx, projectRoot: projA });
+    expect(resolveProjectCli(cmdOf('zed'), projB, pathEnv(cargo)))
+      .toEqual({ realPath: zed, projectRoot: projB });
+    // A bare originalPath without a slash is still a PATH lookup.
+    expect(resolveProjectCli(cmdOf('arm', 'arm'), projA, envA))
+      .toEqual({ realPath: arm, projectRoot: projA });
+  });
+
+  it('matches the command name literally, not by prefix, suffix or substring', () => {
+    makeBase();
+    const proj = repo(join(base, 'proj'));
+    const bin = join(proj, '.venv', 'bin');
+    for (const name of ['ar', 'arm2', 'farm', 'arm.sh']) exe(join(bin, name));
+    expect(resolveProjectCli(cmdOf('arm'), proj, pathEnv(bin))).toBeNull();
+    const arm = exe(join(bin, 'arm'));
+    expect(resolveProjectCli(cmdOf('arm'), proj, pathEnv(bin)))
+      .toEqual({ realPath: arm, projectRoot: proj });
+  });
+
+  it('rejects a binary in a sibling directory that shares the project root as a string prefix', () => {
+    makeBase();
+    const proj = repo(join(base, 'proj'));
+    const sibBin = join(base, 'proj-tools', 'bin');
+    const sibling = exe(join(sibBin, 'arm'));
+    expect(resolveProjectCli(cmdOf('arm'), proj, pathEnv(sibBin))).toBeNull();
+    const inBin = join(proj, 'tools', 'bin');
+    const inside = exe(join(inBin, 'arm'));
+    expect(resolveProjectCli(cmdOf('arm'), proj, pathEnv(inBin)))
+      .toEqual({ realPath: inside, projectRoot: proj });
+    expect(sibling).not.toBe(inside);
+  });
+});
+
+describe('resolveProjectCli: PATH search order', () => {
+  it('resolves the first PATH match, so an outside binary earlier in PATH shadows the project one', () => {
+    makeBase();
+    const proj = repo(join(base, 'proj'));
+    const outBin = join(base, 'system', 'bin');
+    const inBin = join(proj, '.venv', 'bin');
+    exe(join(outBin, 'arm'));
+    const inside = exe(join(inBin, 'arm'));
+    expect(resolveProjectCli(cmdOf('arm'), proj, pathEnv(outBin, inBin))).toBeNull();
+    expect(resolveProjectCli(cmdOf('arm'), proj, pathEnv(inBin, outBin)))
+      .toEqual({ realPath: inside, projectRoot: proj });
+  });
+
+  it('skips PATH entries that are missing, not directories, or lack an executable match', () => {
+    makeBase();
+    const proj = repo(join(base, 'proj'));
+    const inBin = join(proj, 'target', 'release');
+    const inside = exe(join(inBin, 'arm'));
+    const noExec = join(base, 'system', 'bin');
+    exe(join(noExec, 'arm'), 0o644);
+    const fileEntry = exe(join(base, 'not-a-dir'));
+    const missing = join(base, 'no', 'such', 'dir');
+    const env = pathEnv(missing, fileEntry, noExec, inBin);
+    expect(resolveProjectCli(cmdOf('arm'), proj, env)).toEqual({ realPath: inside, projectRoot: proj });
+  });
+
+  it('accepts any executable bit and rejects a file with none', () => {
+    makeBase();
+    const proj = repo(join(base, 'proj'));
+    const bin = join(proj, '.venv', 'bin');
+    const otherOnly = exe(join(bin, 'arm'), 0o604);
+    exe(join(bin, 'zed'), 0o644);
+    expect(resolveProjectCli(cmdOf('arm'), proj, pathEnv(bin)))
+      .toEqual({ realPath: otherOnly, projectRoot: proj });
+    expect(resolveProjectCli(cmdOf('zed'), proj, pathEnv(bin))).toBeNull();
+  });
+
+  it('returns null when PATH is empty, unset, or has no match', () => {
+    makeBase();
+    const proj = repo(join(base, 'proj'));
+    const bin = join(proj, '.venv', 'bin');
+    exe(join(bin, 'arm'));
+    expect(resolveProjectCli(cmdOf('arm'), proj, {} as NodeJS.ProcessEnv)).toBeNull();
+    expect(resolveProjectCli(cmdOf('arm'), proj, { PATH: '' } as NodeJS.ProcessEnv)).toBeNull();
+    expect(resolveProjectCli(cmdOf('ghost'), proj, pathEnv(bin))).toBeNull();
+  });
+
+  it('searches the passed env.PATH, not the process PATH', () => {
+    makeBase();
+    const proj = repo(join(base, 'proj'));
+    const bin = join(proj, '.venv', 'bin');
+    const other = join(base, 'elsewhere');
+    mkdirSync(other, { recursive: true });
+    const arm = exe(join(bin, 'arm'));
+    expect(process.env.PATH ?? '').not.toContain(bin);
+    expect(resolveProjectCli(cmdOf('arm'), proj, pathEnv(other))).toBeNull();
+    expect(resolveProjectCli(cmdOf('arm'), proj, pathEnv(other, bin)))
+      .toEqual({ realPath: arm, projectRoot: proj });
+  });
+});
+
+describe('resolveProjectCli: symlink resolution', () => {
+  it('rejects a project bin symlink whose real target is outside the project', () => {
+    makeBase();
+    const proj = repo(join(base, 'proj'));
+    const external = exe(join(base, 'external', 'usr', 'bin', 'sudo'));
+    const bin = join(proj, '.venv', 'bin');
+    link(external, join(bin, 'sudo'));
+    expect(resolveProjectCli(cmdOf('sudo'), proj, pathEnv(bin))).toBeNull();
+    // Same shape, target inside the project: classifies with the real target path.
+    const realInside = exe(join(proj, 'tools', 'real-arm'));
+    link(realInside, join(bin, 'arm'));
+    expect(resolveProjectCli(cmdOf('arm'), proj, pathEnv(bin)))
+      .toEqual({ realPath: realInside, projectRoot: proj });
+  });
+
+  it('follows every hop of a symlink chain before the containment check', () => {
+    makeBase();
+    const proj = repo(join(base, 'proj'));
+    const bin = join(proj, '.venv', 'bin');
+    const outside = join(base, 'outside');
+    // inside -> inside -> outside file: escapes.
+    const extTarget = exe(join(outside, 'real', 'esc'));
+    link(extTarget, join(proj, 'hop', 'esc'));
+    link(join(proj, 'hop', 'esc'), join(bin, 'esc'));
+    expect(resolveProjectCli(cmdOf('esc'), proj, pathEnv(bin))).toBeNull();
+    // inside -> outside -> inside file: contained.
+    const inTarget = exe(join(proj, 'build', 'back'));
+    link(inTarget, join(outside, 'hop', 'back'));
+    link(join(outside, 'hop', 'back'), join(bin, 'back'));
+    expect(resolveProjectCli(cmdOf('back'), proj, pathEnv(bin)))
+      .toEqual({ realPath: inTarget, projectRoot: proj });
+  });
+
+  it('classifies an outside PATH shim that links into the project', () => {
+    makeBase();
+    const proj = repo(join(base, 'proj'));
+    const target = exe(join(proj, 'target', 'debug', 'arm'));
+    const shims = join(base, 'home', '.local', 'shims');
+    link(target, join(shims, 'arm'));
+    expect(resolveProjectCli(cmdOf('arm'), proj, pathEnv(shims)))
+      .toEqual({ realPath: target, projectRoot: proj });
+    // A relative symlink resolves against its own directory.
+    link('../../proj/target/debug/arm', join(base, 'home', 'rel', 'arm'));
+    expect(resolveProjectCli(cmdOf('arm'), proj, pathEnv(join(base, 'home', 'rel'))))
+      .toEqual({ realPath: target, projectRoot: proj });
+  });
+});
+
+describe('resolveProjectCli: project root and invocation form', () => {
+  it('returns null without a project root, and uses the root of the given cwd', () => {
+    makeBase();
+    expect(hasGitAncestor(base)).toBe(false);
+    const projA = repo(join(base, 'alpha'));
+    const projB = repo(join(base, 'beta'));
+    const noRepo = join(base, 'scratch');
+    mkdirSync(noRepo, { recursive: true });
+    const bin = join(projA, '.venv', 'bin');
+    const arm = exe(join(bin, 'arm'));
+    expect(findProjectRoot(noRepo)).toBeNull();
+    expect(resolveProjectCli(cmdOf('arm'), noRepo, pathEnv(bin))).toBeNull();
+    expect(resolveProjectCli(cmdOf('arm'), projB, pathEnv(bin))).toBeNull();
+    expect(resolveProjectCli(cmdOf('arm'), projA, pathEnv(bin)))
+      .toEqual({ realPath: arm, projectRoot: projA });
+  });
+
+  it('skips a path-qualified invocation that would otherwise classify', () => {
+    makeBase();
+    const proj = repo(join(base, 'proj'));
+    const bin = join(proj, 'bin');
+    const debug = join(proj, 'target', 'debug');
+    const x = exe(join(bin, 'x'));
+    const foo = exe(join(debug, 'foo'));
+    const env = pathEnv(bin, debug);
+    // Controls: the bare lookups classify.
+    expect(resolveProjectCli(cmdOf('x'), proj, env)).toEqual({ realPath: x, projectRoot: proj });
+    expect(resolveProjectCli(cmdOf('foo'), proj, env)).toEqual({ realPath: foo, projectRoot: proj });
+    expect(resolveProjectCli(cmdOf('x', './bin/x'), proj, env)).toBeNull();
+    expect(resolveProjectCli(cmdOf('foo', '/repo/target/debug/foo'), proj, env)).toBeNull();
+    expect(resolveProjectCli(cmdOf('foo', foo), proj, env)).toBeNull();
+    expect(resolveProjectCli(cmdOf('x', 'bin/x'), proj, env)).toBeNull();
+  });
+});
