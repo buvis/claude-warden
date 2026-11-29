@@ -1,10 +1,10 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { evaluate, evaluateCommand } from '../evaluator';
 import { parseCommand } from '../parser';
 import { DEFAULT_CONFIG } from '../defaults';
 import { makeCommand } from '../args';
 import type { WardenConfig, ConfigLayer } from '../types';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { tmpdir } from 'os';
 
@@ -76,6 +76,10 @@ describe('projectCliLayer under projectCliDefault ask', () => {
   it('asks with a reason naming the real path of each repo-built tool', () => {
     const alpha = exe(join(root, 'bin', 'wpcli-alpha'));
     const beta = exe(join(root, 'tools', 'bin', 'wpcli-beta'));
+    // wpcli-gamma on PATH is a symlink; the reason must name its resolved target.
+    const gammaTarget = exe(join(root, 'build', 'out', 'gamma-impl'));
+    const gammaLink = join(root, 'bin', 'wpcli-gamma');
+    symlinkSync(gammaTarget, gammaLink);
     setPath(join(root, 'bin'), join(root, 'tools', 'bin'));
     const config = configWith();
 
@@ -89,6 +93,11 @@ describe('projectCliLayer under projectCliDefault ask', () => {
     expect(b.details[0].matchedRule).toBe('project-cli');
     expect(b.details[0].reason).toBe(askReason(beta));
     expect(alpha).not.toBe(beta);
+
+    const g = evalAt('wpcli-gamma', root, config);
+    expect(g.details[0].matchedRule).toBe('project-cli');
+    expect(g.details[0].reason).toBe(askReason(gammaTarget));
+    expect(g.details[0].reason).not.toBe(askReason(gammaLink));
   });
 
   it('classifies from a cwd nested below the project root', () => {
@@ -116,12 +125,12 @@ describe('projectCliLayer under projectCliDefault ask', () => {
 
 describe('projectCliLayer under projectCliDefault allow', () => {
   it('allows a repo-built tool with reason project-cli', () => {
-    exe(join(root, 'bin', 'wpcli-alpha'));
-    exe(join(root, 'bin', 'wpcli-beta'));
+    const names = ['wpcli-alpha', 'wpcli-beta', 'mkrelease', 'arm'];
+    for (const name of names) exe(join(root, 'bin', name));
     setPath(join(root, 'bin'));
     const config = configWith({ projectCliDefault: 'allow' });
 
-    for (const name of ['wpcli-alpha', 'wpcli-beta']) {
+    for (const name of names) {
       const r = evalAt(name, root, config);
       expect(r.decision).toBe('allow');
       expect(r.details[0].decision).toBe('allow');
@@ -242,6 +251,30 @@ describe('earlier layers win over project-CLI classification', () => {
     for (const r of shadowed) expect(r.details[0].matchedRule).not.toBe('project-cli');
     expect(shadowed[2].decision).toBe('deny');
   });
+
+  it('other built-in rules and specialized evaluators keep their decision when shadowed by repo executables', () => {
+    for (const name of ['chmod', 'kubectl', 'xargs', 'npx', 'python3']) exe(join(root, 'bin', name));
+    const config = configWith({ projectCliDefault: 'allow' });
+    const cmds = [
+      'chmod -R 777 /',
+      'kubectl delete pod web',
+      'xargs rm -rf',
+      'npx cowsay hi',
+      `python3 -c "import os; os.system('rm -rf /')"`,
+    ];
+
+    setPath(join(base, 'empty-bin'));
+    const baseline = cmds.map(c => evalAt(c, root, config));
+    setPath(join(root, 'bin'));
+    const shadowed = cmds.map(c => evalAt(c, root, config));
+
+    expect(shadowed).toEqual(baseline);
+    for (const r of shadowed) expect(r.details[0].matchedRule).not.toBe('project-cli');
+    expect(shadowed[0].decision).toBe('deny');
+    expect(shadowed[1].decision).toBe('ask');
+    expect(shadowed[2].decision).toBe('ask');
+    expect(shadowed[4].decision).toBe('ask');
+  });
 });
 
 describe('projectCliLayer defers to the unknown-command default', () => {
@@ -250,15 +283,21 @@ describe('projectCliLayer defers to the unknown-command default', () => {
     setPath(join(root, 'bin'));
     const config = configWith({ projectCliDefault: 'allow' });
     const cmd = makeCommand('wpcli-alpha', []);
+    // The process cwd is the fixture project itself, so falling back to
+    // process.cwd() would classify instead of deferring.
+    const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(root);
+    try {
+      const without = evaluateCommand(cmd, config, 0, undefined, undefined);
+      expect(without.decision).toBe('ask');
+      expect(without.matchedRule).toBe('default');
+      expect(without.reason).toBe('unknown command');
 
-    const without = evaluateCommand(cmd, config, 0, undefined, undefined);
-    expect(without.decision).toBe('ask');
-    expect(without.matchedRule).toBe('default');
-    expect(without.reason).toBe('unknown command');
-
-    const withCwd = evaluateCommand(cmd, configWith(), 0, undefined, root);
-    expect(withCwd.matchedRule).toBe('project-cli');
-    expect(withCwd.reason).toBe(askReason(alpha));
+      const withCwd = evaluateCommand(cmd, configWith(), 0, undefined, root);
+      expect(withCwd.matchedRule).toBe('project-cli');
+      expect(withCwd.reason).toBe(askReason(alpha));
+    } finally {
+      cwdSpy.mockRestore();
+    }
   });
 
   it('defers when cwd has no project root, classifies when it has one', () => {
@@ -275,9 +314,12 @@ describe('projectCliLayer defers to the unknown-command default', () => {
     expect(evalAt('wpcli-alpha', root, config).details[0].matchedRule).toBe('project-cli');
   });
 
-  it('defers for a tool outside the project, including a prefix-sharing sibling', () => {
+  it('defers for a tool outside the project, including a prefix-sharing sibling and another repo', () => {
     exe(join(base, 'outside', 'bin', 'wpcli-alpha'));
     exe(join(`${root}-evil`, 'bin', 'wpcli-beta'));
+    const other = join(base, 'other');
+    mkdirSync(join(other, '.git'), { recursive: true });
+    exe(join(other, 'bin', 'wpcli-alpha'));
     const config = configWith({ projectCliDefault: 'allow' });
 
     setPath(join(base, 'outside', 'bin'));
@@ -285,6 +327,23 @@ describe('projectCliLayer defers to the unknown-command default', () => {
 
     setPath(join(`${root}-evil`, 'bin'));
     expectUnknownCommand(evalAt('wpcli-beta', root, config));
+
+    // A tool built in a different repo is not this cwd's project CLI.
+    setPath(join(other, 'bin'));
+    expectUnknownCommand(evalAt('wpcli-alpha', root, config));
+    expect(evalAt('wpcli-alpha', other, config).details[0].matchedRule).toBe('project-cli');
+  });
+
+  it('defers for a path-qualified command even when the project holds a tool of that name', () => {
+    exe(join(root, 'bin', 'wpcli-alpha'));
+    const outsideTool = exe(join(base, 'outside', 'bin', 'wpcli-alpha'));
+    setPath(join(root, 'bin'));
+    const config = configWith({ projectCliDefault: 'allow' });
+
+    expect(evalAt('wpcli-alpha', root, config).details[0].matchedRule).toBe('project-cli');
+    const r = evalAt(outsideTool, root, config);
+    expect(r.details[0].matchedRule).not.toBe('project-cli');
+    expect(r.details[0].reason).not.toBe('project-cli');
   });
 
   it('defers for a near-miss command name and an empty PATH', () => {

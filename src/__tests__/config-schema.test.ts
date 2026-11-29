@@ -414,6 +414,14 @@ describe('projectCliDefault loading', () => {
     expect(keyWarnings(config.warnings)).toEqual([]);
   });
 
+  it('project allow overrides user ask', () => {
+    writeUser('projectCliDefault: ask\n');
+    writeProject('projectCliDefault: allow\n');
+    const config = loadConfig(projDir);
+    expect(config.projectCliDefault).toBe('allow');
+    expect(keyWarnings(config.warnings)).toEqual([]);
+  });
+
   it('warns and keeps ask for each invalid project value', () => {
     for (const bad of ['deny', 'Allow', 'allowed', 'al', 'true', '""', '[allow]']) {
       writeProject(`projectCliDefault: ${bad}\n`);
@@ -422,7 +430,19 @@ describe('projectCliDefault loading', () => {
       const hits = keyWarnings(config.warnings);
       expect(hits).toHaveLength(1);
       expect(hits[0].file).toContain(projDir);
+      expect(hits[0].path).toBe('projectCliDefault');
     }
+  });
+
+  it('an invalid project value warns and keeps a valid user allow', () => {
+    writeUser('projectCliDefault: allow\n');
+    writeProject('projectCliDefault: deny\n');
+    const config = loadConfig(projDir);
+    expect(config.projectCliDefault).toBe('allow');
+    const hits = keyWarnings(config.warnings);
+    expect(hits).toHaveLength(1);
+    expect(hits[0].file).toContain(projDir);
+    expect(hits[0].path).toBe('projectCliDefault');
   });
 
   it('warns and keeps ask for an invalid user value', () => {
@@ -433,5 +453,6 @@ describe('projectCliDefault loading', () => {
     const hits = keyWarnings(config.warnings);
     expect(hits).toHaveLength(1);
     expect(hits[0].file).toContain(userClaudeDir);
+    expect(hits[0].path).toBe('projectCliDefault');
   });
 });
