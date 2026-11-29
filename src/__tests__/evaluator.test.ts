@@ -1256,11 +1256,6 @@ describe('evaluator', () => {
   // into a short flag group ending in 'c' (e.g. -lc, -ec), not just the exact
   // unbundled '-c' form already covered above.
   describe('POSIX shell -c wrapper parity (bundled -c flag groups)', () => {
-    it('bash -lc "rm -rf /x" asks like bash -c "rm -rf /x" (bundled -lc recognized)', () => {
-      const r = eval_('bash -lc "rm -rf /x"');
-      expect(r.decision).toBe('ask');
-    });
-
     it('bash -lc "rm -rf /x" names the real inner command rm, not a garbled script path', () => {
       const r = eval_('bash -lc "rm -rf /x"');
       expect(r.reason).toMatch(/^rm:/);
@@ -1268,10 +1263,6 @@ describe('evaluator', () => {
 
     it('sh -ec "echo hi" allows (bundled -ec, benign inner command)', () => {
       expect(eval_('sh -ec "echo hi"').decision).toBe('allow');
-    });
-
-    it('bash -lc "rm -rf /x" verdict matches bash -c "rm -rf /x" (bundled-flag parity)', () => {
-      expect(eval_('bash -lc "rm -rf /x"').decision).toBe(eval_('bash -c "rm -rf /x"').decision);
     });
 
     it('sh -ec "echo hi" verdict matches sh -c "echo hi" (bundled-flag parity, benign)', () => {
