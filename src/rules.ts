@@ -95,6 +95,14 @@ function filterProjectLayer(layer: ConfigLayer): ConfigLayer {
   return { alwaysAllow: [], alwaysDeny: layer.alwaysDeny, rules };
 }
 
+/** Project-layer filter for targetPolicies: drop `decision: allow` entries,
+ *  clear `allowAll` on every surviving entry. */
+function filterProjectTargetPolicies(policies: TargetPolicy[]): TargetPolicy[] {
+  return policies
+    .filter(p => p.decision !== 'allow')
+    .map(({ allowAll, ...rest }) => rest as TargetPolicy);
+}
+
 function findConfigFile(
   paths: string[],
   isProject: boolean,
@@ -356,8 +364,10 @@ function mergeNonLayerFields(config: WardenConfig, raw: Record<string, unknown>,
       }
     }
   }
+  // targetPolicies — filtered under isProject
   if (Array.isArray(raw.targetPolicies)) {
-    config.targetPolicies = [...config.targetPolicies, ...parseTargetPolicies(raw.targetPolicies, 'targetPolicies')];
+    const parsed = parseTargetPolicies(raw.targetPolicies, 'targetPolicies');
+    config.targetPolicies = [...config.targetPolicies, ...(isProject ? filterProjectTargetPolicies(parsed) : parsed)];
   }
   if (!isProject && typeof raw.defaultDecision === 'string') {
     if (isValidDecision(raw.defaultDecision)) {
