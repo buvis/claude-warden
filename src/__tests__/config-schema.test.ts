@@ -12,10 +12,10 @@ import {
   KNOWN_LAYER_KEYS, KNOWN_TRUSTED_REMOTE_KEYS, KNOWN_TRUSTED_TARGET_KEYS,
   KNOWN_TARGET_POLICY_BASE_KEYS, KNOWN_PATH_POLICY_KEYS, KNOWN_DATABASE_POLICY_KEYS,
   KNOWN_ENDPOINT_POLICY_KEYS, LEGACY_TOP_LEVEL_KEYS, KNOWN_TOP_LEVEL_KEYS,
-  WARDEN_CONFIG_FIELD_ORIGIN,
+  WARDEN_CONFIG_FIELD_ORIGIN, KNOWN_TRUSTED_PROJECT_ENTRY_KEYS,
 } from '../config-schema';
 import { loadConfig, setQuiet } from '../rules';
-import type { ConfigWarning } from '../types';
+import type { ConfigWarning, TrustedProjectEntry } from '../types';
 
 // Compare a ReadonlySet<string> to an expected list, order-independent.
 function expectSetEquals(set: ReadonlySet<string>, expected: string[]) {
@@ -179,7 +179,9 @@ describe('KNOWN_TOP_LEVEL_KEYS is the union of layer + raw + legacy keys', () =>
     const rawKeys = Object.entries(WARDEN_CONFIG_FIELD_ORIGIN)
       .filter(([, origin]) => origin === 'raw')
       .map(([k]) => k);
-    const expected = new Set([...KNOWN_LAYER_KEYS, ...rawKeys, ...LEGACY_TOP_LEVEL_KEYS]);
+    const expected = new Set([
+      ...KNOWN_LAYER_KEYS, ...rawKeys, ...LEGACY_TOP_LEVEL_KEYS, 'trustedProjects',
+    ]);
     expectSetEquals(KNOWN_TOP_LEVEL_KEYS, [...expected]);
   });
 
@@ -189,8 +191,98 @@ describe('KNOWN_TOP_LEVEL_KEYS is the union of layer + raw + legacy keys', () =>
       'trustedContextOverrides', 'defaultDecision', 'projectCliDefault', 'askOnSubshell', 'notifyOnAsk',
       'notifyOnDeny', 'audit', 'auditPath', 'auditAllowDecisions', 'sessionGuidance',
       'tempScriptDir', 'privatePaths', 'trustedSSHHosts', 'trustedDockerContainers',
-      'trustedKubectlContexts', 'trustedSprites', 'trustedFlyApps',
+      'trustedKubectlContexts', 'trustedSprites', 'trustedFlyApps', 'trustedProjects',
     ]);
+  });
+
+  it('accepts trustedProjects but not its near-miss spellings', () => {
+    expect(KNOWN_TOP_LEVEL_KEYS.has('trustedProjects')).toBe(true);
+    expect(KNOWN_TOP_LEVEL_KEYS.has('trustedProject')).toBe(false);
+    expect(KNOWN_TOP_LEVEL_KEYS.has('trustedProjectsExtra')).toBe(false);
+    expect(nearestKey('trustedProject', KNOWN_TOP_LEVEL_KEYS)).toBe('trustedProjects');
+  });
+});
+
+// Compile-time guards: `pnpm run typecheck` fails when a type drifts from the
+// contract. The runtime expects only keep vitest from flagging an empty test.
+type IsRequired<T, K extends keyof T> = {} extends Pick<T, K> ? false : true;
+type HasKey<T, K extends string> = K extends keyof T ? true : false;
+type SameType<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+
+describe('KNOWN_TRUSTED_PROJECT_ENTRY_KEYS lists only the hatchable entry fields', () => {
+  const HATCHABLE = [
+    'path', 'defaultDecision', 'alwaysAllow', 'rules', 'trustedRemotes',
+    'targetPolicies', 'trustedContextOverrides', 'askOnSubshell', 'notifyOnAsk',
+    'notifyOnDeny',
+  ];
+  const NON_HATCHABLE = [
+    'sessionGuidance', 'tempScriptDir', 'audit', 'auditPath', 'auditAllowDecisions',
+  ];
+
+  it('matches the concrete hatchable list', () => {
+    expectSetEquals(KNOWN_TRUSTED_PROJECT_ENTRY_KEYS, HATCHABLE);
+  });
+
+  it('treats each non-hatchable field as an unknown entry key', () => {
+    for (const key of NON_HATCHABLE) {
+      expect(KNOWN_TRUSTED_PROJECT_ENTRY_KEYS.has(key)).toBe(false);
+    }
+  });
+
+  it('rejects near-miss and top-level-only keys', () => {
+    for (const key of ['paths', 'Path', 'alwaysDeny', 'privatePaths', 'projectCliDefault',
+      'trustedProjects', 'trustedSSHHosts', '']) {
+      expect(KNOWN_TRUSTED_PROJECT_ENTRY_KEYS.has(key)).toBe(false);
+    }
+  });
+
+  it('mirrors every field of a fully populated TrustedProjectEntry', () => {
+    const entry: TrustedProjectEntry = {
+      path: '/tmp/warden-tp-alpha',
+      defaultDecision: 'allow',
+      alwaysAllow: ['make'],
+      rules: [{ command: 'make', default: 'allow' }],
+      trustedRemotes: [{ context: 'ssh', name: 'tp-host' }],
+      targetPolicies: [{ type: 'path', path: '/tmp/warden-tp-alpha', decision: 'allow' }],
+      trustedContextOverrides: { alwaysAllow: ['ls'] },
+      askOnSubshell: false,
+      notifyOnAsk: true,
+      notifyOnDeny: false,
+    };
+    expectSetEquals(KNOWN_TRUSTED_PROJECT_ENTRY_KEYS, Object.keys(entry));
+  });
+
+  it('TrustedProjectEntry type has exactly the contract fields, only path required', () => {
+    const exactKeys: SameType<keyof TrustedProjectEntry,
+      'path' | 'defaultDecision' | 'alwaysAllow' | 'rules' | 'trustedRemotes'
+      | 'targetPolicies' | 'trustedContextOverrides' | 'askOnSubshell'
+      | 'notifyOnAsk' | 'notifyOnDeny'> = true;
+    const pathRequired: IsRequired<TrustedProjectEntry, 'path'> = true;
+    const decisionOptional: IsRequired<TrustedProjectEntry, 'defaultDecision'> = false;
+    const notifyOptional: IsRequired<TrustedProjectEntry, 'notifyOnDeny'> = false;
+    const noSessionGuidance: HasKey<TrustedProjectEntry, 'sessionGuidance'> = false;
+    const noAuditPath: HasKey<TrustedProjectEntry, 'auditPath'> = false;
+    const pathIsString: SameType<TrustedProjectEntry['path'], string> = true;
+    const decisionType: SameType<
+      NonNullable<TrustedProjectEntry['defaultDecision']>, 'allow' | 'deny' | 'ask'> = true;
+    expect([exactKeys, pathRequired, pathIsString, decisionType]).toEqual([true, true, true, true]);
+    expect([decisionOptional, notifyOptional, noSessionGuidance, noAuditPath])
+      .toEqual([false, false, false, false]);
+  });
+});
+
+describe('ConfigWarning.isProject', () => {
+  it('is a required boolean field of ConfigWarning', () => {
+    const required: IsRequired<ConfigWarning, 'isProject'> = true;
+    const isBoolean: SameType<ConfigWarning['isProject'], boolean> = true;
+    const projectWarning: ConfigWarning = {
+      file: '/tmp/p/.claude/warden.yaml', path: 'rules[0]', message: 'm1', isProject: true,
+    };
+    const userWarning: ConfigWarning = {
+      file: '/tmp/u/.claude/warden.yaml', path: 'audit', message: 'm2', isProject: false,
+    };
+    expect([required, isBoolean]).toEqual([true, true]);
+    expect([projectWarning.isProject, userWarning.isProject]).toEqual([true, false]);
   });
 });
 
@@ -463,5 +555,77 @@ describe('projectCliDefault loading', () => {
     expect(hits).toHaveLength(1);
     expect(hits[0].file).toContain(userClaudeDir);
     expect(hits[0].path).toBe('projectCliDefault');
+  });
+});
+
+describe('loaded warnings carry isProject provenance', () => {
+  const fs = require('fs');
+  const userClaudeDir = '/tmp/warden-cfgschema-home/.claude';
+  const projDirA = '/tmp/warden-cfgschema-isproject-a';
+  const projDirB = '/tmp/warden-cfgschema-isproject-b';
+
+  function writeUser(yaml: string) {
+    fs.mkdirSync(userClaudeDir, { recursive: true });
+    fs.writeFileSync(`${userClaudeDir}/warden.yaml`, yaml);
+  }
+  function writeProject(dir: string, yaml: string) {
+    fs.mkdirSync(`${dir}/.claude`, { recursive: true });
+    fs.writeFileSync(`${dir}/.claude/warden.yaml`, yaml);
+  }
+  function keyWarnings(warnings: ConfigWarning[] | undefined) {
+    return (warnings ?? []).filter(w => w.message.includes('projectCliDefault'));
+  }
+
+  beforeEach(() => setQuiet(true));
+  afterEach(() => {
+    setQuiet(true);
+    fs.rmSync(userClaudeDir, { recursive: true, force: true });
+    fs.rmSync(projDirA, { recursive: true, force: true });
+    fs.rmSync(projDirB, { recursive: true, force: true });
+  });
+
+  it('marks a project-file warning true and a user-file warning false in one load', () => {
+    writeUser('projectCliDefault: deny\n');
+    writeProject(projDirA, 'projectCliDefault: allowed\n');
+    const hits = keyWarnings(loadConfig(projDirA).warnings);
+    expect(hits).toHaveLength(2);
+    const fromProject = hits.filter(w => w.file.includes(projDirA));
+    const fromUser = hits.filter(w => w.file.includes(userClaudeDir));
+    expect(fromProject.map(w => w.isProject)).toEqual([true]);
+    expect(fromUser.map(w => w.isProject)).toEqual([false]);
+  });
+
+  it('marks a user-only warning false when the project file is clean', () => {
+    writeUser('projectCliDefault: deny\n');
+    writeProject(projDirA, 'defaultDecision: ask\n');
+    const hits = keyWarnings(loadConfig(projDirA).warnings);
+    expect(hits).toHaveLength(1);
+    expect(hits[0].isProject).toBe(false);
+  });
+
+  it('marks every warning of the cwd project file true, for each project dir', () => {
+    for (const dir of [projDirA, projDirB]) {
+      writeProject(dir, 'projectCliDefault: deny\nprivatePaths:\n  roots:\n    - /tmp/warden-ip\n');
+      const warnings = loadConfig(dir).warnings ?? [];
+      const fromDir = warnings.filter(w => w.file.includes(dir));
+      expect(fromDir.length).toBeGreaterThanOrEqual(2);
+      expect(fromDir.every(w => w.isProject === true)).toBe(true);
+    }
+  });
+
+  it('every loaded warning has a boolean isProject, never undefined', () => {
+    writeUser('projectCliDefault: deny\nalwaysAlow: [ls]\n');
+    writeProject(projDirB, 'projectCliDefault: deny\ndefualtDecision: ask\n');
+    const warnings = loadConfig(projDirB).warnings ?? [];
+    expect(warnings.length).toBeGreaterThanOrEqual(4);
+    for (const w of warnings) {
+      expect(typeof w.isProject).toBe('boolean');
+      expect(w.isProject).toBe(w.file.includes(projDirB));
+    }
+  });
+
+  it('a load with no warnings yields no isProject entries', () => {
+    writeProject(projDirA, 'defaultDecision: ask\n');
+    expect(loadConfig(projDirA).warnings ?? []).toEqual([]);
   });
 });
