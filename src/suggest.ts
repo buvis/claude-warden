@@ -65,6 +65,22 @@ function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+export function generateMultiSubcommandSnippet(command: string, subs: string[]): string {
+  const lines = [
+    'rules:',
+    `  - command: "${command}"`,
+    '    default: ask',
+    '    argPatterns:',
+  ];
+  for (const sub of subs) {
+    lines.push('      - match:');
+    lines.push(`          anyArgMatches: ['^${escapeRegex(sub)}$']`);
+    lines.push('        decision: allow');
+    lines.push(`        description: Allow ${command} ${sub}`);
+  }
+  return lines.join('\n');
+}
+
 export interface FormattedMessage {
   reason: string;
   systemMessage?: string;
@@ -148,16 +164,30 @@ function commandFragments(
     if (g.argShape !== '' && !subs.includes(g.argShape)) subs.push(g.argShape);
   }
 
+  const bareComment = `# review manually: ${command} asked bare but is rule-gated`;
+
+  const subFragment = (): string[] =>
+    subs.length === 1
+      ? [generateSubcommandSnippet(command, subs[0])]
+      : [generateMultiSubcommandSnippet(command, subs)];
+
   if (ruleBearing) {
-    if (subs.length >= 1) {
-      // scope each observed subcommand; never blanket (preserves argPattern gates)
-      return { fragments: subs.map(sub => generateSubcommandSnippet(command, sub)), comment: null };
+    if (subs.length === 0) {
+      return { fragments: [], comment: bareComment };
     }
-    return { fragments: [], comment: `# review manually: ${command} asked bare but is rule-gated` };
+    return { fragments: subFragment(), comment: hasBare ? bareComment : null };
   }
-  if (hasBare) return { fragments: [generateFullAllowSnippet(command)], comment: null };
-  if (subs.length === 1) return { fragments: [generateSubcommandSnippet(command, subs[0])], comment: null };
-  return { fragments: [generateFullAllowSnippet(command)], comment: null }; // >=2 subs, no bare
+
+  if (hasBare && subs.length === 0) {
+    return { fragments: [generateFullAllowSnippet(command)], comment: null };
+  }
+  if (hasBare && subs.length > 0) {
+    return {
+      fragments: subFragment(),
+      comment: `# review manually: ${command} asked bare AND with subcommands (${subs.join(', ')}) - no blanket allow emitted`,
+    };
+  }
+  return { fragments: subFragment(), comment: null };
 }
 
 function buildAllowlistSnippet(groups: AskGroup[]): string {
@@ -227,10 +257,10 @@ export function formatSuggestionReport(groups: AskGroup[], opts?: SuggestionRepo
   lines.push(`Warden suggest — ${from} .. ${to}`);
   lines.push(`${totalAskDeny} recurring ask/deny occurrences across ${distinctGroups} commands`);
   lines.push('');
-  lines.push('Top repeated asks:');
+  lines.push('Top repeated ask/deny entries:');
   for (const g of topGroups) {
     const argPart = g.argShape ? ` ${g.argShape}` : '';
-    lines.push(`  ${g.count}x  ${g.command}${argPart}   (${g.sampleReason})`);
+    lines.push(`  ${g.count}x  ${g.command}${argPart}   [${g.decisionSample}] (${g.sampleReason})`);
   }
   lines.push('');
   lines.push('Suggested warden.yaml additions:');

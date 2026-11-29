@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- **suggest**: now emits per-subcommand snippets instead of an over-broad command-level allow for mixed bare/subcommand histories, and keeps the bare rule-gated manual-review comment alongside subcommand fragments
 - **diagnose**: `audit-writable` now validates the resolved audit target file itself, not just its parent directory — an unwritable or non-regular-file audit target now fails instead of passing
 - **diagnose**: `hook-registration`/`binary`/`version-sync` now prefer the executing Warden tree over an unrelated installed plugin cache when run from a dev checkout, and report `unknown` (not a silent dev-mode fallback) when the plugin registry has a stale entry
 - **diagnose**: `native-permissions` now reports every unparseable settings file (not just the last) and still surfaces deny/ask shadowing entries discovered in the other, successfully-parsed files
