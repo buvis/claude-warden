@@ -13282,6 +13282,9 @@ function filterProjectLayer(layer) {
   }
   return { alwaysAllow: [], alwaysDeny: layer.alwaysDeny, rules };
 }
+function filterProjectTargetPolicies(policies) {
+  return policies.filter((p) => p.decision !== "allow").map(({ allowAll, ...rest }) => rest);
+}
 function findConfigFile(paths, isProject) {
   for (const configPath of paths) {
     currentFile = configPath;
@@ -13300,7 +13303,11 @@ function loadConfig(cwd) {
     const userResult = findConfigFile(USER_CONFIG_PATHS, false);
     const projectPaths = cwd ? PROJECT_CONFIG_NAMES.map((n) => (0, import_path5.join)(cwd, n)) : [];
     const workspaceResult = findConfigFile(projectPaths, true);
+    currentFile = userResult ? userResult.path : currentFile;
+    currentIsProject = false;
+    const hatch = userResult ? resolveTrustedProjectOverride(userResult.raw.trustedProjects, cwd) : null;
     config.layers = [
+      ...hatch ? [hatch.layer] : [],
       ...workspaceResult ? [filterProjectLayer(workspaceResult.layer)] : [],
       ...userResult ? [userResult.layer] : [],
       defaultLayer
@@ -13317,6 +13324,7 @@ function loadConfig(cwd) {
       scanKeys(workspaceResult.raw, KNOWN_TOP_LEVEL_KEYS, "");
       mergeNonLayerFields(config, workspaceResult.raw, true);
     }
+    if (hatch) applyTrustedProjectOverride(config, hatch);
     config.warnings = warnings;
     return config;
   } finally {
@@ -13474,6 +13482,68 @@ function parseTargetPolicies(raw, pathPrefix = "targetPolicies") {
   }
   return results;
 }
+var PROJECT_NON_HATCHABLE_KEYS = [
+  "sessionGuidance",
+  "tempScriptDir",
+  "audit",
+  "auditPath",
+  "auditAllowDecisions"
+];
+function resolveTrustedProjectOverride(raw, cwd) {
+  if (!Array.isArray(raw) || !cwd) return null;
+  const sessionReal = realpathLenient(cwd);
+  for (let i = 0; i < raw.length; i++) {
+    const entry = raw[i];
+    if (!entry || typeof entry !== "object") continue;
+    const obj = entry;
+    const entryPath = `trustedProjects[${i}]`;
+    const badFields = PROJECT_NON_HATCHABLE_KEYS.filter((k) => k in obj);
+    if (badFields.length > 0) {
+      report(entryPath, `${entryPath} lists non-hatchable field(s) ${badFields.join(", ")}; entry ignored`);
+      continue;
+    }
+    scanKeys(obj, KNOWN_TRUSTED_PROJECT_ENTRY_KEYS, entryPath);
+    if (typeof obj.path !== "string" || !obj.path.startsWith("/")) {
+      report(`${entryPath}.path`, `${entryPath}.path must be an absolute path, skipping entry`);
+      continue;
+    }
+    if (realpathLenient(obj.path) !== sessionReal) continue;
+    const layer = {
+      alwaysAllow: Array.isArray(obj.alwaysAllow) ? obj.alwaysAllow : [],
+      alwaysDeny: [],
+      rules: Array.isArray(obj.rules) ? extractLayer({ rules: obj.rules }, `${entryPath}.rules`).rules : []
+    };
+    const trustedRemotes = Array.isArray(obj.trustedRemotes) ? parseTrustedRemotes(obj.trustedRemotes, `${entryPath}.trustedRemotes`) : [];
+    const targetPolicies = Array.isArray(obj.targetPolicies) ? parseTargetPolicies(obj.targetPolicies, `${entryPath}.targetPolicies`) : [];
+    const trustedContextOverrides = obj.trustedContextOverrides && typeof obj.trustedContextOverrides === "object" ? extractLayer(obj.trustedContextOverrides, `${entryPath}.trustedContextOverrides`) : void 0;
+    return {
+      layer,
+      trustedRemotes,
+      targetPolicies,
+      trustedContextOverrides,
+      ...typeof obj.defaultDecision === "string" && isValidDecision(obj.defaultDecision) && { defaultDecision: obj.defaultDecision },
+      ...typeof obj.askOnSubshell === "boolean" && { askOnSubshell: obj.askOnSubshell },
+      ...typeof obj.notifyOnAsk === "boolean" && { notifyOnAsk: obj.notifyOnAsk },
+      ...typeof obj.notifyOnDeny === "boolean" && { notifyOnDeny: obj.notifyOnDeny }
+    };
+  }
+  return null;
+}
+function applyTrustedProjectOverride(config, hatch) {
+  if (hatch.defaultDecision) config.defaultDecision = hatch.defaultDecision;
+  config.trustedRemotes = [...config.trustedRemotes, ...hatch.trustedRemotes];
+  config.targetPolicies = [...config.targetPolicies, ...hatch.targetPolicies];
+  if (hatch.trustedContextOverrides) {
+    config.trustedContextOverrides = config.trustedContextOverrides ? {
+      alwaysAllow: [...hatch.trustedContextOverrides.alwaysAllow, ...config.trustedContextOverrides.alwaysAllow],
+      alwaysDeny: [...hatch.trustedContextOverrides.alwaysDeny, ...config.trustedContextOverrides.alwaysDeny],
+      rules: [...hatch.trustedContextOverrides.rules, ...config.trustedContextOverrides.rules]
+    } : hatch.trustedContextOverrides;
+  }
+  if (hatch.askOnSubshell !== void 0) config.askOnSubshell = hatch.askOnSubshell;
+  if (hatch.notifyOnAsk !== void 0) config.notifyOnAsk = hatch.notifyOnAsk;
+  if (hatch.notifyOnDeny !== void 0) config.notifyOnDeny = hatch.notifyOnDeny;
+}
 var LEGACY_REMOTE_MAP = {
   trustedSSHHosts: "ssh",
   trustedDockerContainers: "docker",
@@ -13499,7 +13569,8 @@ function mergeNonLayerFields(config, raw, isProject) {
     }
   }
   if (Array.isArray(raw.targetPolicies)) {
-    config.targetPolicies = [...config.targetPolicies, ...parseTargetPolicies(raw.targetPolicies, "targetPolicies")];
+    const parsed = parseTargetPolicies(raw.targetPolicies, "targetPolicies");
+    config.targetPolicies = [...config.targetPolicies, ...isProject ? filterProjectTargetPolicies(parsed) : parsed];
   }
   if (!isProject && typeof raw.defaultDecision === "string") {
     if (isValidDecision(raw.defaultDecision)) {
@@ -13546,6 +13617,9 @@ function mergeNonLayerFields(config, raw, isProject) {
     if (typeof raw.auditAllowDecisions === "boolean") {
       config.auditAllowDecisions = raw.auditAllowDecisions;
     }
+  }
+  if ("trustedProjects" in raw && isProject) {
+    report("trustedProjects", "trustedProjects is user-scope only; ignored in project config");
   }
   if ("privatePaths" in raw) {
     if (isProject) {
