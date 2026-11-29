@@ -133,11 +133,52 @@ describe('parseCommand', () => {
     expect(result.commands[1].command).toBe('npm');
   });
 
+  it('recursively parses bash -c commands (exact non-bundled form)', () => {
+    const result = parseCommand('bash -c "rm -rf /x"');
+    expect(result.commands.some((c) => c.command === 'rm')).toBe(true);
+  });
+
+  it('recognizes -c bundled into a short flag group (bash -lc)', () => {
+    const result = parseCommand('bash -lc "rm -rf /x"');
+    expect(result.commands.some((c) => c.command === 'rm')).toBe(true);
+  });
+
+  it('recognizes -c bundled into a short flag group (sh -ec)', () => {
+    const result = parseCommand('sh -ec "rm -rf /x"');
+    expect(result.commands.some((c) => c.command === 'rm')).toBe(true);
+  });
+
+  it('recognizes a bundled -c carrying a benign inner command', () => {
+    const result = parseCommand('bash -lc "echo hi"');
+    expect(result.commands.some((c) => c.command === 'echo')).toBe(true);
+  });
+
+  it('recognizes a bundled -c (sh -ec) carrying a benign inner command', () => {
+    const result = parseCommand('sh -ec "ls"');
+    expect(result.commands.some((c) => c.command === 'ls')).toBe(true);
+  });
+
+  it('recognizes -c appearing after a leading long flag (bash --norc -c)', () => {
+    const result = parseCommand('bash --norc -c "rm -rf /x"');
+    expect(result.commands.some((c) => c.command === 'rm')).toBe(true);
+  });
+
   it('extracts script as command from bash script.sh', () => {
     const result = parseCommand('bash script.sh');
     expect(result.commands).toHaveLength(1);
     expect(result.commands[0].command).toBe('script.sh');
     expect(result.commands[0].args).toEqual([]);
+  });
+
+  it('routes a single-dash flag not shaped like -c to script extraction (bash -l script.sh)', () => {
+    const result = parseCommand('bash -l script.sh');
+    expect(result.commands).toHaveLength(1);
+    expect(result.commands[0].command).toBe('script.sh');
+  });
+
+  it('does not mistake a bare -l flag for a -c carrier (bash -l "echo hi")', () => {
+    const result = parseCommand('bash -l "echo hi"');
+    expect(result.commands.some((c) => c.command === 'echo')).toBe(false);
   });
 
   it('extracts script as command from bash -x /path/to/script.sh arg1', () => {
