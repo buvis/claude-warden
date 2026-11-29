@@ -174,6 +174,40 @@ rules:
     expect(evaluate(parseCommand('npx clawhub'), config).decision).toBe('allow');
     expect(evaluate(parseCommand('npx vitest'), config).decision).toBe('deny');
   });
+
+  it('project rule omitting "default" for an unmatched command does not widen to allow', () => {
+    const baseDir = makeDir('fpl-base-4');
+    const baseline = evaluate(parseCommand('my-custom-tool danger'), loadConfig(baseDir));
+    const projDir = makeDir('fpl-proj-4');
+    writeProjectConfig(projDir, 'rules:\n  - command: my-custom-tool\n');
+    const result = evaluate(parseCommand('my-custom-tool danger'), loadConfig(projDir));
+    expect(result.decision).toBe(baseline.decision);
+    expect(result.decision).not.toBe('allow');
+  });
+
+  it('project rule argPattern omitting "decision" does not widen a matched pattern to allow', () => {
+    const projDir = makeDir('fpl-proj-5');
+    writeProjectConfig(projDir, `
+rules:
+  - command: my-custom-tool
+    default: deny
+    argPatterns:
+      - match:
+          argsMatch:
+            - "danger"
+`);
+    const result = evaluate(parseCommand('my-custom-tool danger'), loadConfig(projDir));
+    expect(result.decision).toBe('deny');
+    expect(result.decision).not.toBe('allow');
+  });
+
+  it('project trustedContextOverrides rule omitting "default" is filtered out, matching the main rules gate', () => {
+    const projDir = makeDir('fpl-proj-6');
+    writeProjectConfig(projDir, 'trustedContextOverrides:\n  rules:\n    - command: my-custom-tool\n');
+    const config = loadConfig(projDir);
+    const overrideRules = config.trustedContextOverrides?.rules ?? [];
+    expect(overrideRules.some(r => r.command === 'my-custom-tool')).toBe(false);
+  });
 });
 
 describe('trustedProjects project-scope gate', () => {
