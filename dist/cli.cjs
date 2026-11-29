@@ -12734,8 +12734,22 @@ var RAW_KEYS = new Set(
 var KNOWN_TOP_LEVEL_KEYS = /* @__PURE__ */ new Set([
   ...KNOWN_LAYER_KEYS,
   ...RAW_KEYS,
-  ...LEGACY_TOP_LEVEL_KEYS
+  ...LEGACY_TOP_LEVEL_KEYS,
+  "trustedProjects"
 ]);
+var TRUSTED_PROJECT_ENTRY_SPEC = {
+  path: true,
+  defaultDecision: true,
+  alwaysAllow: true,
+  rules: true,
+  trustedRemotes: true,
+  targetPolicies: true,
+  trustedContextOverrides: true,
+  askOnSubshell: true,
+  notifyOnAsk: true,
+  notifyOnDeny: true
+};
+var KNOWN_TRUSTED_PROJECT_ENTRY_KEYS = new Set(Object.keys(TRUSTED_PROJECT_ENTRY_SPEC));
 
 // src/private-paths.ts
 var import_path4 = require("path");
@@ -13230,9 +13244,16 @@ function warn(message) {
 }
 var warningSink = null;
 var currentFile = "";
+var currentIsProject = false;
 function report(path, message, suggestion) {
   if (warningSink) {
-    warningSink.push({ file: currentFile, path, message, ...suggestion !== void 0 && { suggestion } });
+    warningSink.push({
+      file: currentFile,
+      path,
+      message,
+      isProject: currentIsProject,
+      ...suggestion !== void 0 && { suggestion }
+    });
   }
   warn(`[warden] Warning: ${message}
 `);
@@ -13252,9 +13273,19 @@ var PROJECT_CONFIG_NAMES = [
   ".claude/warden.yaml",
   ".claude/warden.json"
 ];
-function findConfigFile(paths) {
+function filterProjectLayer(layer) {
+  const rules = [];
+  for (const rule of layer.rules) {
+    if (rule.default === "allow") continue;
+    const argPatterns = rule.argPatterns?.filter((p) => p.decision !== "allow");
+    rules.push({ ...rule, argPatterns, override: false });
+  }
+  return { alwaysAllow: [], alwaysDeny: layer.alwaysDeny, rules };
+}
+function findConfigFile(paths, isProject) {
   for (const configPath of paths) {
     currentFile = configPath;
+    currentIsProject = isProject;
     const raw = tryLoadFile(configPath);
     if (raw) return { path: configPath, raw, layer: extractLayer(raw) };
   }
@@ -13266,21 +13297,23 @@ function loadConfig(cwd) {
   try {
     const config = structuredClone(DEFAULT_CONFIG);
     const defaultLayer = config.layers[0];
-    const userResult = findConfigFile(USER_CONFIG_PATHS);
+    const userResult = findConfigFile(USER_CONFIG_PATHS, false);
     const projectPaths = cwd ? PROJECT_CONFIG_NAMES.map((n) => (0, import_path5.join)(cwd, n)) : [];
-    const workspaceResult = findConfigFile(projectPaths);
+    const workspaceResult = findConfigFile(projectPaths, true);
     config.layers = [
-      ...workspaceResult ? [workspaceResult.layer] : [],
+      ...workspaceResult ? [filterProjectLayer(workspaceResult.layer)] : [],
       ...userResult ? [userResult.layer] : [],
       defaultLayer
     ];
     if (userResult) {
       currentFile = userResult.path;
+      currentIsProject = false;
       scanKeys(userResult.raw, KNOWN_TOP_LEVEL_KEYS, "");
       mergeNonLayerFields(config, userResult.raw, false);
     }
     if (workspaceResult) {
       currentFile = workspaceResult.path;
+      currentIsProject = true;
       scanKeys(workspaceResult.raw, KNOWN_TOP_LEVEL_KEYS, "");
       mergeNonLayerFields(config, workspaceResult.raw, true);
     }
@@ -13450,19 +13483,25 @@ var LEGACY_REMOTE_MAP = {
 };
 function mergeNonLayerFields(config, raw, isProject) {
   if (Array.isArray(raw.trustedRemotes)) {
-    config.trustedRemotes = [...config.trustedRemotes, ...parseTrustedRemotes(raw.trustedRemotes)];
+    if (isProject) {
+      parseTrustedRemotes(raw.trustedRemotes);
+    } else {
+      config.trustedRemotes = [...config.trustedRemotes, ...parseTrustedRemotes(raw.trustedRemotes)];
+    }
   }
   for (const [key, context] of Object.entries(LEGACY_REMOTE_MAP)) {
     if (Array.isArray(raw[key])) {
       report(key, `${key} is deprecated, use trustedRemotes with context: "${context}" instead`);
       const targets = parseTrustedList(raw[key], key);
-      config.trustedRemotes = [...config.trustedRemotes, ...targets.map((t) => ({ ...t, context }))];
+      if (!isProject) {
+        config.trustedRemotes = [...config.trustedRemotes, ...targets.map((t) => ({ ...t, context }))];
+      }
     }
   }
   if (Array.isArray(raw.targetPolicies)) {
     config.targetPolicies = [...config.targetPolicies, ...parseTargetPolicies(raw.targetPolicies, "targetPolicies")];
   }
-  if (typeof raw.defaultDecision === "string") {
+  if (!isProject && typeof raw.defaultDecision === "string") {
     if (isValidDecision(raw.defaultDecision)) {
       config.defaultDecision = raw.defaultDecision;
     } else {
@@ -13478,33 +13517,35 @@ function mergeNonLayerFields(config, raw, isProject) {
   } else if (raw.projectCliDefault !== void 0) {
     report("projectCliDefault", `invalid projectCliDefault ${JSON.stringify(raw.projectCliDefault)} (expected "ask" or "allow"), ignoring`);
   }
-  if (typeof raw.askOnSubshell === "boolean") {
+  if (typeof raw.askOnSubshell === "boolean" && (!isProject || raw.askOnSubshell === true)) {
     config.askOnSubshell = raw.askOnSubshell;
   }
-  if (typeof raw.notifyOnAsk === "boolean") {
+  if (typeof raw.notifyOnAsk === "boolean" && (!isProject || raw.notifyOnAsk === true)) {
     config.notifyOnAsk = raw.notifyOnAsk;
   }
-  if (typeof raw.notifyOnDeny === "boolean") {
+  if (typeof raw.notifyOnDeny === "boolean" && (!isProject || raw.notifyOnDeny === true)) {
     config.notifyOnDeny = raw.notifyOnDeny;
   }
-  if (typeof raw.sessionGuidance === "string" || raw.sessionGuidance === false) {
-    config.sessionGuidance = raw.sessionGuidance;
-  } else if (raw.sessionGuidance !== void 0) {
-    report("sessionGuidance", `invalid sessionGuidance (expected string or false), ignoring`);
-  }
-  if (typeof raw.tempScriptDir === "string" && raw.tempScriptDir.length > 0) {
-    config.tempScriptDir = raw.tempScriptDir;
-  } else if (raw.tempScriptDir !== void 0) {
-    report("tempScriptDir", `invalid tempScriptDir (expected non-empty string), ignoring`);
-  }
-  if (typeof raw.audit === "boolean") {
-    config.audit = raw.audit;
-  }
-  if (typeof raw.auditPath === "string") {
-    config.auditPath = raw.auditPath;
-  }
-  if (typeof raw.auditAllowDecisions === "boolean") {
-    config.auditAllowDecisions = raw.auditAllowDecisions;
+  if (!isProject) {
+    if (typeof raw.sessionGuidance === "string" || raw.sessionGuidance === false) {
+      config.sessionGuidance = raw.sessionGuidance;
+    } else if (raw.sessionGuidance !== void 0) {
+      report("sessionGuidance", `invalid sessionGuidance (expected string or false), ignoring`);
+    }
+    if (typeof raw.tempScriptDir === "string" && raw.tempScriptDir.length > 0) {
+      config.tempScriptDir = raw.tempScriptDir;
+    } else if (raw.tempScriptDir !== void 0) {
+      report("tempScriptDir", `invalid tempScriptDir (expected non-empty string), ignoring`);
+    }
+    if (typeof raw.audit === "boolean") {
+      config.audit = raw.audit;
+    }
+    if (typeof raw.auditPath === "string") {
+      config.auditPath = raw.auditPath;
+    }
+    if (typeof raw.auditAllowDecisions === "boolean") {
+      config.auditAllowDecisions = raw.auditAllowDecisions;
+    }
   }
   if ("privatePaths" in raw) {
     if (isProject) {
@@ -13517,7 +13558,8 @@ function mergeNonLayerFields(config, raw, isProject) {
   }
   if (raw.trustedContextOverrides && typeof raw.trustedContextOverrides === "object") {
     const overrides = raw.trustedContextOverrides;
-    const layer = extractLayer(overrides, "trustedContextOverrides");
+    const extracted = extractLayer(overrides, "trustedContextOverrides");
+    const layer = isProject ? filterProjectLayer(extracted) : extracted;
     if (config.trustedContextOverrides) {
       config.trustedContextOverrides = {
         alwaysAllow: [...layer.alwaysAllow, ...config.trustedContextOverrides.alwaysAllow],
