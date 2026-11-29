@@ -5,7 +5,7 @@ import type {
 import { parseCommand } from './parser';
 import { globToRegex } from './glob';
 import { evaluate } from './evaluator';
-import { makeCommand } from './args';
+import { makeCommand, walkToTarget } from './args';
 import { SHELL_INTERPRETERS } from './shells';
 
 function findMatchingTarget(value: string, targets: TrustedTarget[]): TrustedTarget | null {
@@ -93,37 +93,19 @@ interface SSHParseResult {
 }
 
 function parseSSHArgs(args: string[]): SSHParseResult {
-  let host: string | null = null;
-  const remoteArgs: string[] = [];
-  let i = 0;
-
-  while (i < args.length) {
-    const arg = args[i];
-    if (SSH_FLAGS_WITH_VALUE.has(arg)) {
-      i += 2; // skip flag and its value
-      continue;
-    }
-    if (arg.startsWith('-')) {
-      i++; // boolean flag
-      continue;
-    }
-    // First positional arg is host
-    if (!host) {
-      host = arg.includes('@') ? arg.split('@').pop()! : arg;
-      i++;
-      // Remaining positional args are the remote command
-      while (i < args.length) {
-        remoteArgs.push(args[i]);
-        i++;
-      }
-      break;
-    }
-    i++;
-  }
+  const result = walkToTarget(args, {
+    withValue: SSH_FLAGS_WITH_VALUE,
+    inlineEquals: 'none',
+    stopAtFirstPositional: true,
+    respectDoubleDash: false,
+  });
+  const host = result.firstPositional
+    ? (result.firstPositional.includes('@') ? result.firstPositional.split('@').pop()! : result.firstPositional)
+    : null;
 
   return {
     host,
-    remoteCommand: remoteArgs.length > 0 ? remoteArgs.map(shellQuote).join(' ') : null,
+    remoteCommand: result.remaining.length > 0 ? result.remaining.map(shellQuote).join(' ') : null,
   };
 }
 
