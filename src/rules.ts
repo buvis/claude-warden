@@ -330,7 +330,7 @@ function mergeNonLayerFields(config: WardenConfig, raw: Record<string, unknown>,
   if (Array.isArray(raw.targetPolicies)) {
     config.targetPolicies = [...config.targetPolicies, ...parseTargetPolicies(raw.targetPolicies, 'targetPolicies')];
   }
-  if (typeof raw.defaultDecision === 'string') {
+  if (!isProject && typeof raw.defaultDecision === 'string') {
     if (isValidDecision(raw.defaultDecision)) {
       config.defaultDecision = raw.defaultDecision;
     } else {
@@ -349,33 +349,35 @@ function mergeNonLayerFields(config: WardenConfig, raw: Record<string, unknown>,
   } else if (raw.projectCliDefault !== undefined) {
     report('projectCliDefault', `invalid projectCliDefault ${JSON.stringify(raw.projectCliDefault)} (expected "ask" or "allow"), ignoring`);
   }
-  if (typeof raw.askOnSubshell === 'boolean') {
+  if (typeof raw.askOnSubshell === 'boolean' && (!isProject || raw.askOnSubshell === true)) {
     config.askOnSubshell = raw.askOnSubshell;
   }
-  if (typeof raw.notifyOnAsk === 'boolean') {
+  if (typeof raw.notifyOnAsk === 'boolean' && (!isProject || raw.notifyOnAsk === true)) {
     config.notifyOnAsk = raw.notifyOnAsk;
   }
-  if (typeof raw.notifyOnDeny === 'boolean') {
+  if (typeof raw.notifyOnDeny === 'boolean' && (!isProject || raw.notifyOnDeny === true)) {
     config.notifyOnDeny = raw.notifyOnDeny;
   }
-  if (typeof raw.sessionGuidance === 'string' || raw.sessionGuidance === false) {
-    config.sessionGuidance = raw.sessionGuidance;
-  } else if (raw.sessionGuidance !== undefined) {
-    report('sessionGuidance', `invalid sessionGuidance (expected string or false), ignoring`);
-  }
-  if (typeof raw.tempScriptDir === 'string' && raw.tempScriptDir.length > 0) {
-    config.tempScriptDir = raw.tempScriptDir;
-  } else if (raw.tempScriptDir !== undefined) {
-    report('tempScriptDir', `invalid tempScriptDir (expected non-empty string), ignoring`);
-  }
-  if (typeof raw.audit === 'boolean') {
-    config.audit = raw.audit;
-  }
-  if (typeof raw.auditPath === 'string') {
-    config.auditPath = raw.auditPath;
-  }
-  if (typeof raw.auditAllowDecisions === 'boolean') {
-    config.auditAllowDecisions = raw.auditAllowDecisions;
+  if (!isProject) {
+    if (typeof raw.sessionGuidance === 'string' || raw.sessionGuidance === false) {
+      config.sessionGuidance = raw.sessionGuidance;
+    } else if (raw.sessionGuidance !== undefined) {
+      report('sessionGuidance', `invalid sessionGuidance (expected string or false), ignoring`);
+    }
+    if (typeof raw.tempScriptDir === 'string' && raw.tempScriptDir.length > 0) {
+      config.tempScriptDir = raw.tempScriptDir;
+    } else if (raw.tempScriptDir !== undefined) {
+      report('tempScriptDir', `invalid tempScriptDir (expected non-empty string), ignoring`);
+    }
+    if (typeof raw.audit === 'boolean') {
+      config.audit = raw.audit;
+    }
+    if (typeof raw.auditPath === 'string') {
+      config.auditPath = raw.auditPath;
+    }
+    if (typeof raw.auditAllowDecisions === 'boolean') {
+      config.auditAllowDecisions = raw.auditAllowDecisions;
+    }
   }
   if ('privatePaths' in raw) {
     if (isProject) {
