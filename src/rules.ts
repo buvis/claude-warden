@@ -5,7 +5,7 @@ import { join } from 'path';
 import type {
   WardenConfig, ConfigLayer, ConfigWarning, TrustedTarget,
   TrustedRemote, RemoteContext, TargetPolicy, PathPolicy, DatabasePolicy, EndpointPolicy,
-  CommandRule,
+  CommandRule, Decision,
 } from './types';
 import { DEFAULT_CONFIG } from './defaults';
 import {
@@ -14,9 +14,11 @@ import {
   KNOWN_TRUSTED_REMOTE_KEYS, KNOWN_TRUSTED_TARGET_KEYS,
   KNOWN_PATH_POLICY_KEYS, KNOWN_DATABASE_POLICY_KEYS,
   KNOWN_ENDPOINT_POLICY_KEYS, KNOWN_TOP_LEVEL_KEYS,
+  KNOWN_TRUSTED_PROJECT_ENTRY_KEYS,
   nearestKey,
 } from './config-schema';
 import { parsePrivatePaths } from './private-paths';
+import { realpathLenient } from './write-scope';
 
 const VALID_DECISIONS = new Set(['allow', 'deny', 'ask']);
 function isValidDecision(value: string): value is 'allow' | 'deny' | 'ask' {
@@ -127,7 +129,22 @@ export function loadConfig(cwd?: string): WardenConfig {
     const projectPaths = cwd ? PROJECT_CONFIG_NAMES.map(n => join(cwd, n)) : [];
     const workspaceResult = findConfigFile(projectPaths, true);
 
+    // Reset provenance to the user file before resolving the hatch: the
+    // `findConfigFile(projectPaths, true)` call just above left module state
+    // at the LAST project candidate path tried (found or not) with
+    // `currentIsProject = true`. Without this reset, any warning
+    // `resolveTrustedProjectOverride` reports (invalid path, non-hatchable
+    // field) would be mistagged `isProject: true` and attributed to the
+    // workspace file — `buildConfigHealthNote` would then wrongly drop a
+    // user-authored hatch problem from the SessionStart detail text.
+    currentFile = userResult ? userResult.path : currentFile;
+    currentIsProject = false;
+    const hatch = userResult
+      ? resolveTrustedProjectOverride(userResult.raw.trustedProjects, cwd)
+      : null;
+
     config.layers = [
+      ...(hatch ? [hatch.layer] : []),
       ...(workspaceResult ? [filterProjectLayer(workspaceResult.layer)] : []),
       ...(userResult ? [userResult.layer] : []),
       defaultLayer,
@@ -145,6 +162,8 @@ export function loadConfig(cwd?: string): WardenConfig {
       scanKeys(workspaceResult.raw, KNOWN_TOP_LEVEL_KEYS, '');
       mergeNonLayerFields(config, workspaceResult.raw, true);
     }
+
+    if (hatch) applyTrustedProjectOverride(config, hatch);
 
     config.warnings = warnings;
     return config;
@@ -334,6 +353,90 @@ export function parseTargetPolicies(
   return results;
 }
 
+const PROJECT_NON_HATCHABLE_KEYS = [
+  'sessionGuidance', 'tempScriptDir', 'audit', 'auditPath', 'auditAllowDecisions',
+] as const;
+
+interface ResolvedHatch {
+  layer: ConfigLayer;
+  trustedRemotes: TrustedRemote[];
+  targetPolicies: TargetPolicy[];
+  trustedContextOverrides?: ConfigLayer;
+  defaultDecision?: Decision;
+  askOnSubshell?: boolean;
+  notifyOnAsk?: boolean;
+  notifyOnDeny?: boolean;
+}
+
+function resolveTrustedProjectOverride(raw: unknown, cwd?: string): ResolvedHatch | null {
+  if (!Array.isArray(raw) || !cwd) return null;
+  const sessionReal = realpathLenient(cwd);
+
+  for (let i = 0; i < raw.length; i++) {
+    const entry = raw[i];
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as Record<string, unknown>;
+    const entryPath = `trustedProjects[${i}]`;
+
+    const badFields = PROJECT_NON_HATCHABLE_KEYS.filter(k => k in obj);
+    if (badFields.length > 0) {
+      report(entryPath, `${entryPath} lists non-hatchable field(s) ${badFields.join(', ')}; entry ignored`);
+      continue;
+    }
+    scanKeys(obj, KNOWN_TRUSTED_PROJECT_ENTRY_KEYS, entryPath);
+
+    if (typeof obj.path !== 'string' || !obj.path.startsWith('/')) {
+      report(`${entryPath}.path`, `${entryPath}.path must be an absolute path, skipping entry`);
+      continue;
+    }
+    if (realpathLenient(obj.path) !== sessionReal) continue;
+
+    const layer: ConfigLayer = {
+      alwaysAllow: Array.isArray(obj.alwaysAllow) ? obj.alwaysAllow as string[] : [],
+      alwaysDeny: [],
+      rules: Array.isArray(obj.rules)
+        ? extractLayer({ rules: obj.rules }, `${entryPath}.rules`).rules
+        : [],
+    };
+    const trustedRemotes = Array.isArray(obj.trustedRemotes)
+      ? parseTrustedRemotes(obj.trustedRemotes, `${entryPath}.trustedRemotes`)
+      : [];
+    const targetPolicies = Array.isArray(obj.targetPolicies)
+      ? parseTargetPolicies(obj.targetPolicies, `${entryPath}.targetPolicies`)
+      : [];
+    const trustedContextOverrides = obj.trustedContextOverrides && typeof obj.trustedContextOverrides === 'object'
+      ? extractLayer(obj.trustedContextOverrides as Record<string, unknown>, `${entryPath}.trustedContextOverrides`)
+      : undefined;
+
+    return {
+      layer, trustedRemotes, targetPolicies, trustedContextOverrides,
+      ...(typeof obj.defaultDecision === 'string' && isValidDecision(obj.defaultDecision) && { defaultDecision: obj.defaultDecision }),
+      ...(typeof obj.askOnSubshell === 'boolean' && { askOnSubshell: obj.askOnSubshell }),
+      ...(typeof obj.notifyOnAsk === 'boolean' && { notifyOnAsk: obj.notifyOnAsk }),
+      ...(typeof obj.notifyOnDeny === 'boolean' && { notifyOnDeny: obj.notifyOnDeny }),
+    };
+  }
+  return null;
+}
+
+function applyTrustedProjectOverride(config: WardenConfig, hatch: ResolvedHatch): void {
+  if (hatch.defaultDecision) config.defaultDecision = hatch.defaultDecision;
+  config.trustedRemotes = [...config.trustedRemotes, ...hatch.trustedRemotes];
+  config.targetPolicies = [...config.targetPolicies, ...hatch.targetPolicies];
+  if (hatch.trustedContextOverrides) {
+    config.trustedContextOverrides = config.trustedContextOverrides
+      ? {
+        alwaysAllow: [...hatch.trustedContextOverrides.alwaysAllow, ...config.trustedContextOverrides.alwaysAllow],
+        alwaysDeny: [...hatch.trustedContextOverrides.alwaysDeny, ...config.trustedContextOverrides.alwaysDeny],
+        rules: [...hatch.trustedContextOverrides.rules, ...config.trustedContextOverrides.rules],
+      }
+      : hatch.trustedContextOverrides;
+  }
+  if (hatch.askOnSubshell !== undefined) config.askOnSubshell = hatch.askOnSubshell;
+  if (hatch.notifyOnAsk !== undefined) config.notifyOnAsk = hatch.notifyOnAsk;
+  if (hatch.notifyOnDeny !== undefined) config.notifyOnDeny = hatch.notifyOnDeny;
+}
+
 const LEGACY_REMOTE_MAP: Record<string, RemoteContext> = {
   trustedSSHHosts: 'ssh',
   trustedDockerContainers: 'docker',
@@ -417,6 +520,11 @@ function mergeNonLayerFields(config: WardenConfig, raw: Record<string, unknown>,
     if (typeof raw.auditAllowDecisions === 'boolean') {
       config.auditAllowDecisions = raw.auditAllowDecisions;
     }
+  }
+  // trustedProjects — gated; the hatch is resolved and applied separately in
+  // loadConfig (it needs `cwd`, which mergeNonLayerFields does not receive)
+  if ('trustedProjects' in raw && isProject) {
+    report('trustedProjects', 'trustedProjects is user-scope only; ignored in project config');
   }
   if ('privatePaths' in raw) {
     if (isProject) {
