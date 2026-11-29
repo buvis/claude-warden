@@ -232,6 +232,14 @@ describe('evaluator', () => {
     it('asks for $(unknown-command)', () => {
       expect(eval_('echo $(unknown-sketchy-tool)').decision).toBe('ask');
     });
+
+    it('asks for a command sub nested inside arithmetic expansion', () => {
+      expect(eval_('echo $(( $(rm -rf ~) ))').decision).toBe('ask');
+    });
+
+    it('allows a benign arithmetic expansion with no command sub', () => {
+      expect(eval_('echo $(( 1 + 2 ))').decision).toBe('allow');
+    });
   });
 
   describe('shell control flow', () => {

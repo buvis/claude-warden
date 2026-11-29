@@ -912,6 +912,42 @@ describe('walkNode incomplete signal', () => {
     const result = parseCommand('');
     expect(result.incomplete).toBeFalsy();
   });
+
+  it('surfaces a command sub nested inside arithmetic expansion as incomplete', () => {
+    const result = parseCommand('echo $(( $(rm -rf ~) ))');
+    expect(result.incomplete).toBe(true);
+    expect(result.incompleteNodeTypes).toContain('ArithmeticExpansion');
+  });
+
+  it('surfaces a backtick command sub nested inside arithmetic expansion as incomplete', () => {
+    const result = parseCommand('echo $(( `id` ))');
+    expect(result.incomplete).toBe(true);
+  });
+
+  it('does not flag a benign arithmetic expansion as incomplete', () => {
+    const result = parseCommand('echo $(( 1 + 2 ))');
+    expect(result.incomplete).toBeFalsy();
+  });
+
+  it('does not flag a benign arithmetic expansion assignment as incomplete', () => {
+    const result = parseCommand('x=$(( a * b ))');
+    expect(result.incomplete).toBeFalsy();
+  });
+
+  it('does not flag an arithmetic for-loop header as incomplete (regression pin, unrelated AST node)', () => {
+    const result = parseCommand('for (( i=0; i<3; i++ ))');
+    expect(result.incomplete).toBeFalsy();
+  });
+
+  it('does not false-positive on nested benign arithmetic expansions', () => {
+    const result = parseCommand('x=$(( $((1+2)) ))');
+    expect(result.incomplete).toBeFalsy();
+  });
+
+  it('surfaces a command sub nested inside arithmetic expansion within a parameter-expansion default as incomplete', () => {
+    const result = parseCommand('echo ${x:-$(( $(rm -rf ~) ))}');
+    expect(result.incomplete).toBe(true);
+  });
 });
 
 describe('sh -c envPrefixes propagation', () => {

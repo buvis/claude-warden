@@ -107,6 +107,11 @@ const NESTERS: ((inner: string) => string)[] = [
   inner => `cat <(${inner})`,
   inner => `for f in $( ${inner} ); do :; done`,
   inner => `[[ -n $( ${inner} ) ]]`,
+  // Command sub nested inside arithmetic expansion: the ArithmeticExpansion
+  // guard sets `incomplete` and does NOT push into subshellCommands (unlike
+  // most nesters above), so this is exercised via the harness's `incomplete`
+  // disjunct only.
+  inner => `echo $(( $( ${inner} ) ))`,
 ];
 
 describe('parser completeness: sentinel fuzz harness', () => {
