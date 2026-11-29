@@ -16,6 +16,10 @@ export interface ParsedCommand {
    *  `>&file`); fd duplications (`2>&1`, `>&-`) are not listed. Absent when
    *  the command has no writing redirect. */
   writeRedirects?: string[];
+  /** Files this command's redirects read (`<`, `<>`); heredocs, herestrings and
+   *  fd duplications (`<&3`) are not listed. Absent when the command has no
+   *  reading redirect. */
+  readRedirects?: string[];
 }
 
 export interface ChainAssignment {

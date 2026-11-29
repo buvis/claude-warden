@@ -91,6 +91,18 @@ function writeRedirectTargets(redirects: Redirect[]): string[] {
   return targets;
 }
 
+const READ_REDIRECT_OPERATORS = new Set<string>(['<', '<>']);
+
+/** Files a redirect list reads from; heredocs, herestrings and fd duplications (`<&3`) are not files. */
+function readRedirectTargets(redirects: Redirect[]): string[] {
+  const targets: string[] = [];
+  for (const r of redirects) {
+    if (!READ_REDIRECT_OPERATORS.has(r.operator) || !r.target) continue;
+    targets.push(r.target.value);
+  }
+  return targets;
+}
+
 function extractHeredoc(
   cmd: UnbashCommand,
 ): { content: string; quotedDelimiter: boolean } | undefined {
@@ -278,6 +290,8 @@ function convertCommand(
   if (heredoc) result.heredoc = heredoc;
   const writes = writeRedirectTargets(cmd.redirects);
   if (writes.length > 0) result.writeRedirects = writes;
+  const reads = readRedirectTargets(cmd.redirects);
+  if (reads.length > 0) result.readRedirects = reads;
   return result;
 }
 
@@ -353,6 +367,14 @@ export function walkNode(node: Node, result: WalkResult): void {
             const cmd = result.commands[i];
             cmd.writeRedirects = [...(cmd.writeRedirects ?? []), ...writes];
           }
+        }
+      }
+      // A statement redirect reads: `while ...; done < f` stamps every inner command.
+      const reads = readRedirectTargets(stmt.redirects);
+      if (reads.length > 0) {
+        for (let i = before; i < result.commands.length; i++) {
+          const cmd = result.commands[i];
+          cmd.readRedirects = [...(cmd.readRedirects ?? []), ...reads];
         }
       }
       break;
@@ -465,6 +487,7 @@ export function walkNode(node: Node, result: WalkResult): void {
           };
           if (scriptPath.includes('/')) scriptCmd.originalPath = scriptPath;
           if (parsed.writeRedirects) scriptCmd.writeRedirects = parsed.writeRedirects;
+          if (parsed.readRedirects) scriptCmd.readRedirects = parsed.readRedirects;
           result.commands.push(scriptCmd);
         } else {
           result.commands.push(parsed);
