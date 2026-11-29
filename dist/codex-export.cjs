@@ -11896,6 +11896,9 @@ function pkgRunnerRule(command) {
     ]
   };
 }
+function transparentRunnerRule(command) {
+  return { command, default: "ask" };
+}
 var DEFAULT_TEMP_SCRIPT_DIR = "/tmp";
 function buildDefaultSessionGuidance(tempScriptDir) {
   return [
@@ -11963,7 +11966,6 @@ var DEFAULT_CONFIG = {
       "which",
       "whereis",
       "type",
-      "command",
       // Directory listing
       "ls",
       "dir",
@@ -11986,7 +11988,6 @@ var DEFAULT_CONFIG = {
       "date",
       "cal",
       // Environment info
-      "env",
       "printenv",
       "uname",
       "hostname",
@@ -12123,17 +12124,12 @@ var DEFAULT_CONFIG = {
       "unset",
       "sleep",
       "wait",
-      "time",
       "md5",
       "md5sum",
       "sha256sum",
       "shasum",
       "cksum",
       "base64",
-      "watch",
-      "timeout",
-      "nohup",
-      "nice",
       "iconv",
       "locale",
       "localedef",
@@ -12243,6 +12239,17 @@ var DEFAULT_CONFIG = {
       pkgRunnerRule("npx"),
       pkgRunnerRule("bunx"),
       pkgRunnerRule("pnpx"),
+      // Transparent command-runners (PRD 00023) - judged by their inner command via
+      // trySubcommandRunner, which runs before this rule's own default is ever reached.
+      // The stub exists so collectMergedRule is non-null, which stops chainResolvedBinary/
+      // localBinary from auto-allowing these names before the specialized evaluator runs.
+      transparentRunnerRule("command"),
+      transparentRunnerRule("env"),
+      transparentRunnerRule("time"),
+      transparentRunnerRule("timeout"),
+      transparentRunnerRule("nohup"),
+      transparentRunnerRule("nice"),
+      transparentRunnerRule("watch"),
       // npm / pnpm / yarn - package managers
       pkgManagerRule("npm", ["ci", "search", "explain", "prefix", "root", "fund", "doctor", "diff", "pkg", "query", "shrinkwrap"]),
       pkgManagerRule("pnpm", ["store", "fetch", "doctor", "patch", "--filter", "-F", "--recursive", "-r", "--workspace-root", "-w"]),
@@ -14374,6 +14381,133 @@ function evaluatePkgRunnerSubcommand(cmd, config, depth, cwd) {
     matchedRule: `${command}:subcommand`
   };
 }
+var TIMEOUT_DURATION_SHAPE = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?[smhd]?$/;
+var RUNNER_SPECS = {
+  command: {
+    withValue: /* @__PURE__ */ new Set(),
+    noValue: /* @__PURE__ */ new Set(["-p", "-v", "-V"])
+  },
+  env: {
+    withValue: /* @__PURE__ */ new Set(["-u", "-C", "-a", "--argv0"]),
+    noValue: /* @__PURE__ */ new Set(["-i", "-0", "-v", "--verbose"]),
+    envAssignments: true
+  },
+  time: {
+    withValue: /* @__PURE__ */ new Set(["-f", "-o", "--format", "--output"]),
+    noValue: /* @__PURE__ */ new Set(["-p", "-a", "-v", "--verbose", "--append", "--portability"])
+  },
+  timeout: {
+    withValue: /* @__PURE__ */ new Set(["-s", "--signal", "-k", "--kill-after"]),
+    noValue: /* @__PURE__ */ new Set(["--foreground", "--preserve-status", "-v", "--verbose"]),
+    skipPositionals: 1,
+    positionalShape: TIMEOUT_DURATION_SHAPE
+  },
+  nohup: {
+    withValue: /* @__PURE__ */ new Set(),
+    noValue: /* @__PURE__ */ new Set()
+  },
+  nice: {
+    withValue: /* @__PURE__ */ new Set(["-n", "--adjustment"]),
+    noValue: /* @__PURE__ */ new Set()
+  },
+  watch: {
+    withValue: /* @__PURE__ */ new Set(["-n", "--interval"]),
+    noValue: /* @__PURE__ */ new Set([
+      "-d",
+      "--differences",
+      "-t",
+      "--no-title",
+      "-b",
+      "--beep",
+      "-e",
+      "--errexit",
+      "-g",
+      "--chgexit",
+      "-c",
+      "--color",
+      "-p",
+      "--precise",
+      "-w",
+      "--no-wrap",
+      "-x",
+      "--exec"
+    ]),
+    singleStringArg: true
+  }
+};
+function extractInnerCommand(innerCommand, innerArgs) {
+  const subcommand = makeCommand(innerCommand, innerArgs);
+  const isShellExec = SHELL_INTERPRETERS.has(subcommand.command) && subcommand.args.length >= 2 && subcommand.args[0] === "-c";
+  if (!isShellExec) return asParseResult(subcommand);
+  const innerResult = parseCommand(subcommand.args[1]);
+  return innerResult.parseError ? asParseResult(subcommand) : innerResult;
+}
+function evaluateRunnerCommand(cmd, spec, config, depth = 0, cwd) {
+  const { command, args } = cmd;
+  if (spec.envAssignments) {
+    const first = args[0];
+    if (first === "-S" || first === "--split-string" || first?.startsWith("--split-string=")) {
+      return {
+        command,
+        args,
+        decision: "ask",
+        reason: "env -S: inner command could not be resolved safely",
+        matchedRule: "env:subcommand"
+      };
+    }
+  }
+  let walkArgs = args;
+  let niceAdjustmentSkipped = 0;
+  if (spec === RUNNER_SPECS.nice && /^-\d+$/.test(args[0] ?? "")) {
+    walkArgs = args.slice(1);
+    niceAdjustmentSkipped = 1;
+  }
+  const { index: walkIndex, unresolved } = skipLeadingFlags(walkArgs, {
+    withValue: spec.withValue,
+    noValue: spec.noValue,
+    strictUnknown: true
+  });
+  if (unresolved) {
+    return {
+      command,
+      args,
+      decision: "ask",
+      reason: `${command}: inner command could not be resolved safely`,
+      matchedRule: `${command}:subcommand`
+    };
+  }
+  let index = walkIndex + niceAdjustmentSkipped;
+  if (spec.envAssignments) {
+    while (index < args.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(args[index])) {
+      index++;
+    }
+  }
+  const execMode = spec.singleStringArg ? args.slice(0, index).some((a) => a === "-x" || a === "--exec") : false;
+  if (spec.skipPositionals && spec.positionalShape) {
+    const positional = args[index];
+    if (positional !== void 0 && spec.positionalShape.test(positional)) {
+      index++;
+    }
+  }
+  if (index >= args.length) return null;
+  let parsed;
+  if (spec.singleStringArg && !execMode) {
+    const joined = args.slice(index).join(" ");
+    const parseResult = parseCommand(joined);
+    parsed = parseResult.parseError ? asParseResult(makeCommand(args[index], args.slice(index + 1))) : parseResult;
+  } else {
+    parsed = extractInnerCommand(args[index], args.slice(index + 1));
+  }
+  const result = evaluate(parsed, config, depth + 1, cwd);
+  const innerName = parsed.commands[0]?.command ?? args[index];
+  return {
+    command,
+    args,
+    decision: result.decision,
+    reason: `${command} "${innerName}": ${result.reason}`,
+    matchedRule: `${command}:subcommand`
+  };
+}
 function trySubcommandRunner(cmd, config, depth, cwd) {
   switch (cmd.command) {
     case "uv":
@@ -14386,6 +14520,14 @@ function trySubcommandRunner(cmd, config, depth, cwd) {
     case "bunx":
     case "pnpx":
       return evaluatePkgRunnerSubcommand(cmd, config, depth, cwd);
+    case "command":
+    case "env":
+    case "time":
+    case "timeout":
+    case "nohup":
+    case "nice":
+    case "watch":
+      return evaluateRunnerCommand(cmd, RUNNER_SPECS[cmd.command], config, depth, cwd);
   }
   return null;
 }
