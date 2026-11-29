@@ -28,3 +28,7 @@ jobs:
             echo "::error::Committed dist/ is stale. Run 'pnpm run build' and commit the result."
             exit 1
           fi
+          if [ -n "$(git status --porcelain -- dist/)" ]; then
+            echo "::error::dist/ has untracked or uncommitted files. Run 'pnpm run build' and commit the result."
+            exit 1
+          fi
