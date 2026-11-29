@@ -9,6 +9,7 @@
 ### Fixed
 
 - **cli**: `warden suggest` now reports a clear error when `--top`, `--since`, or `--cwd` is given as the last argument with no value, instead of silently ignoring the flag
+- **review-decisions**: `/review-decisions`'s allow-danger scan now reads the configured `auditPath` and its rotated `.1` log instead of the hardcoded default path
 - **suggest**: now emits per-subcommand snippets instead of an over-broad command-level allow for mixed bare/subcommand histories, and keeps the bare rule-gated manual-review comment alongside subcommand fragments
 - **diagnose**: `audit-writable` now validates the resolved audit target file itself, not just its parent directory — an unwritable or non-regular-file audit target now fails instead of passing
 - **diagnose**: `hook-registration`/`binary`/`version-sync` now prefer the executing Warden tree over an unrelated installed plugin cache when run from a dev checkout, and report `unknown` (not a silent dev-mode fallback) when the plugin registry has a stale entry

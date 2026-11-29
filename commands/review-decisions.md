@@ -32,12 +32,20 @@ The snippet is safety-first: only un-gated recurring asks become allow rules. Co
 
 ### 3. Judge allowed commands for danger (the model's job)
 
-Skip this section when allow decisions are not logged (the warning in step 1) - `warden suggest` deliberately covers only ask/deny recurrence, never allow-danger detection.
+Skip this section when allow decisions are not logged (the warning in step 1).
 
-When allows ARE logged, scan them for dangerous commands that slipped through. Pre-filter with grep:
+Resolve the configured audit path the same way `loadConfig` does (project
+`.claude/warden.yaml` `auditPath:` overrides user `~/.claude/warden.yaml`
+`auditPath:`, which overrides the default `~/.claude/warden-audit.jsonl`).
+Read `~/.claude/warden.yaml` and, when present, `.claude/warden.yaml` in the
+current project; use the last `auditPath:` value found in that merge order,
+or the default when neither sets one. Call the resolved path `$AUDIT_PATH`.
+
+When allows ARE logged, scan both the live log and its rotation for
+dangerous commands that slipped through. Pre-filter with grep:
 
 ```bash
-grep '"decision":"allow"' ~/.claude/warden-audit.jsonl | grep -iE 'rm -rf|chmod 777|--force|--hard|\bdd\b|mkfs|eval |curl.*\|.*sh|wget.*\|.*sh|> /(etc|usr|var|sys)|sudo|shutdown|reboot'
+grep -h '"decision":"allow"' "$AUDIT_PATH.1" "$AUDIT_PATH" 2>/dev/null | grep -iE 'rm -rf|chmod 777|--force|--hard|\bdd\b|mkfs|eval |curl.*\|.*sh|wget.*\|.*sh|> /(etc|usr|var|sys)|sudo|shutdown|reboot'
 ```
 
 For each match, judge (this is the fuzzy call that needs the model, not code):
