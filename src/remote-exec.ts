@@ -326,71 +326,37 @@ interface FlySSHParseResult {
 }
 
 function parseFlySSHArgs(args: string[]): FlySSHParseResult {
-  let app: string | null = null;
-  const remoteArgs: string[] = [];
-  let flyCommand: string | null = null;
-  let isSSH = false;
-  let foundConsole = false;
-  let i = 0;
-
-  // Look for `ssh console` subcommand sequence
-  while (i < args.length) {
-    const arg = args[i];
-
-    // Handle --app=value syntax
+  // Fly's own residual inline-equals check: only `--app=value` is recognized inline
+  // today (unlike kubectl/sprite's generic `--flag=value`), so expand it to two
+  // tokens before the shared walker sees it.
+  const expanded: string[] = [];
+  for (const arg of args) {
     if (arg.startsWith('--app=')) {
-      app = arg.slice(6);
-      i++;
-      continue;
+      expanded.push('--app', arg.slice(6));
+    } else {
+      expanded.push(arg);
     }
-
-    if (FLY_SSH_FLAGS_WITH_VALUE.has(arg)) {
-      if (arg === '-a' || arg === '--app') {
-        app = args[i + 1] || null;
-      }
-      if ((arg === '-C' || arg === '--command') && foundConsole) {
-        // -C carries a full shell command string (it may chain/pipe). Capture it raw
-        // so the evaluator can assess every command, not just the first.
-        flyCommand = args[i + 1] ?? null;
-        i += 2;
-        continue;
-      }
-      i += 2;
-      continue;
-    }
-
-    if (arg === '--') {
-      // Everything after -- is the remote command
-      i++;
-      while (i < args.length) {
-        remoteArgs.push(args[i]);
-        i++;
-      }
-      break;
-    }
-
-    if (arg.startsWith('-')) {
-      i++;
-      continue;
-    }
-
-    // Positional args: look for ssh -> console
-    if (!isSSH && arg === 'ssh') {
-      isSSH = true;
-      i++;
-      continue;
-    }
-
-    if (isSSH && !foundConsole && (arg === 'console' || arg === 'sftp')) {
-      foundConsole = true;
-      i++;
-      continue;
-    }
-
-    i++;
   }
 
-  return { app, remoteArgs, isSSH: isSSH && foundConsole, flyCommand };
+  const result = walkToTarget(expanded, {
+    withValue: FLY_SSH_FLAGS_WITH_VALUE,
+    inlineEquals: 'none',
+    prefixToken: 'ssh',
+    stopTokens: new Set(['console', 'sftp']),
+    bailOnUnmatchedPositional: false,
+    stopAtFirstPositional: false,
+    respectDoubleDash: true,
+    captureFlags: new Set(['-a', '--app']),
+    captureFlagsAfter: new Set(['-C', '--command']),
+  });
+
+  const isSSH = result.found;
+  return {
+    app: isSSH ? (result.captured.get('-a') ?? result.captured.get('--app') ?? null) : null,
+    remoteArgs: result.remaining,
+    isSSH,
+    flyCommand: isSSH ? (result.captured.get('-C') ?? result.captured.get('--command') ?? null) : null,
+  };
 }
 
 /**

@@ -1733,6 +1733,21 @@ describe('evaluator', () => {
     it('still allows a -C chain when every command is safe', () => {
       expect(evalWith('fly ssh console -a my-app -C "echo ok && ls -la"', { trustedRemotes: toRemotes(apps, 'fly') }).decision).toBe('allow');
     });
+
+    it('ignores a dangerous -C value that appears before ssh console (not captured)', () => {
+      // -C before `ssh console` is not the remote-command carrier yet; it falls
+      // through as an ordinary skipped value flag, so remoteArgs stays empty
+      // (interactive) rather than evaluating the dangerous string.
+      expect(evalWith('fly -C "sudo rm -rf /" ssh console -a my-app', { trustedRemotes: toRemotes(apps, 'fly') }).decision).toBe('allow');
+    });
+
+    it('captures -C when it appears after ssh console (order-dependent gating)', () => {
+      expect(evalWith('fly ssh console -a my-app -C "sudo rm -rf /"', { trustedRemotes: toRemotes(apps, 'fly') }).decision).toBe('deny');
+    });
+
+    it('does not bail on an unrecognized positional before console', () => {
+      expect(evalWith('fly garbage ssh console -a my-app -C "ls -la"', { trustedRemotes: toRemotes(apps, 'fly') }).decision).toBe('allow');
+    });
   });
 
   describe('composio', () => {
