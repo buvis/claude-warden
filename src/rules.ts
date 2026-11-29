@@ -38,10 +38,14 @@ export function warn(message: string): void {
 
 let warningSink: ConfigWarning[] | null = null;
 let currentFile = '';
+let currentIsProject = false;
 
 function report(path: string, message: string, suggestion?: string): void {
   if (warningSink) {
-    warningSink.push({ file: currentFile, path, message, ...(suggestion !== undefined && { suggestion }) });
+    warningSink.push({
+      file: currentFile, path, message, isProject: currentIsProject,
+      ...(suggestion !== undefined && { suggestion }),
+    });
   }
   warn(`[warden] Warning: ${message}\n`);
 }
@@ -72,9 +76,11 @@ const PROJECT_CONFIG_NAMES = [
 
 function findConfigFile(
   paths: string[],
+  isProject: boolean,
 ): { path: string; raw: Record<string, unknown>; layer: ConfigLayer } | null {
   for (const configPath of paths) {
     currentFile = configPath;
+    currentIsProject = isProject;
     const raw = tryLoadFile(configPath);
     if (raw) return { path: configPath, raw, layer: extractLayer(raw) };
   }
@@ -88,9 +94,9 @@ export function loadConfig(cwd?: string): WardenConfig {
     const config = structuredClone(DEFAULT_CONFIG);
     const defaultLayer = config.layers[0];
 
-    const userResult = findConfigFile(USER_CONFIG_PATHS);
+    const userResult = findConfigFile(USER_CONFIG_PATHS, false);
     const projectPaths = cwd ? PROJECT_CONFIG_NAMES.map(n => join(cwd, n)) : [];
-    const workspaceResult = findConfigFile(projectPaths);
+    const workspaceResult = findConfigFile(projectPaths, true);
 
     config.layers = [
       ...(workspaceResult ? [workspaceResult.layer] : []),
@@ -100,11 +106,13 @@ export function loadConfig(cwd?: string): WardenConfig {
 
     if (userResult) {
       currentFile = userResult.path;
+      currentIsProject = false;
       scanKeys(userResult.raw, KNOWN_TOP_LEVEL_KEYS, '');
       mergeNonLayerFields(config, userResult.raw, false);
     }
     if (workspaceResult) {
       currentFile = workspaceResult.path;
+      currentIsProject = true;
       scanKeys(workspaceResult.raw, KNOWN_TOP_LEVEL_KEYS, '');
       mergeNonLayerFields(config, workspaceResult.raw, true);
     }
