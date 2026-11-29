@@ -36,6 +36,12 @@ const VAR_REF_REGEX = /^\$\{?(\w+)\}?$/;
  * for a later -c carrier (`bash --norc -c "..."`, `bash --noprofile -c "..."`). */
 const KNOWN_VALUELESS_LONG_FLAGS = new Set(['--norc', '--noprofile', '--login']);
 
+/** Shell long/short flags known to consume the following token as their
+ * value (not a `-c` carrier), so the scan must skip that value and keep
+ * looking for a later `-c` (`bash --rcfile echo -c "..."`, `bash -o echo -c "..."`). */
+const KNOWN_VALUE_TAKING_LONG_FLAGS = new Set(['--rcfile', '--init-file']);
+const KNOWN_VALUE_TAKING_SHORT_FLAGS = new Set(['-o']);
+
 /**
  * Scans the leading flag run of a POSIX shell invocation's args for the
  * token carrying `-c` (the command-string flag), whether bare or bundled
@@ -49,6 +55,7 @@ function findShellCFlagIndex(args: string[]): number {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '-c') return i;
+    if (arg === '-') return -1; // lone '-' ends shell option processing
     if (
       arg.length > 2 &&
       arg[0] === '-' &&
@@ -60,7 +67,15 @@ function findShellCFlagIndex(args: string[]): number {
     }
     if (arg.startsWith('--')) {
       if (KNOWN_VALUELESS_LONG_FLAGS.has(arg)) continue; // keep scanning
+      if (KNOWN_VALUE_TAKING_LONG_FLAGS.has(arg)) {
+        i++; // skip this flag's value, keep scanning for a later -c
+        continue;
+      }
       return -1; // unrecognized long flag - fail safe, stop scanning
+    }
+    if (KNOWN_VALUE_TAKING_SHORT_FLAGS.has(arg)) {
+      i++; // skip this flag's value, keep scanning for a later -c
+      continue;
     }
     if (arg.startsWith('-')) {
       // A single-dash group NOT ending in 'c' (e.g. '-l') - value-less
