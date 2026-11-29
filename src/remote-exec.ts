@@ -278,61 +278,19 @@ const SPRITE_FLAGS_WITH_VALUE = new Set([
 ]);
 
 function parseSpriteExecArgs(args: string[]): { spriteName: string | null; remoteArgs: string[] } {
-  let spriteName: string | null = null;
-  const remoteArgs: string[] = [];
-  let foundExec = false;
-  let i = 0;
-
-  while (i < args.length) {
-    const arg = args[i];
-
-    // Handle --flag=value syntax
-    if (arg.startsWith('--') && arg.includes('=')) {
-      if (arg.startsWith('--sprite=')) {
-        spriteName = arg.split('=')[1];
-      }
-      i++;
-      continue;
-    }
-
-    if (SPRITE_FLAGS_WITH_VALUE.has(arg)) {
-      if (arg === '-s' || arg === '--sprite') {
-        spriteName = args[i + 1] || null;
-      }
-      i += 2;
-      continue;
-    }
-
-    if (arg === '--debug') {
-      i++;
-      continue;
-    }
-
-    if (arg.startsWith('-')) {
-      i++;
-      continue;
-    }
-
-    // Look for "exec", "x", "console", or "c" subcommand
-    if (!foundExec) {
-      if (arg === 'exec' || arg === 'x' || arg === 'console' || arg === 'c') {
-        foundExec = true;
-        i++;
-        continue;
-      }
-      // Unknown positional before subcommand - bail
-      return { spriteName: null, remoteArgs: [] };
-    }
-
-    // After exec subcommand, remaining args are the remote command
-    while (i < args.length) {
-      remoteArgs.push(args[i]);
-      i++;
-    }
-    break;
-  }
-
-  return { spriteName, remoteArgs };
+  const result = walkToTarget(args, {
+    withValue: SPRITE_FLAGS_WITH_VALUE,
+    inlineEquals: 'generic',
+    stopTokens: new Set(['exec', 'x', 'console', 'c']),
+    bailOnUnmatchedPositional: true,
+    stopAtFirstPositional: true,
+    respectDoubleDash: false,
+    captureFlags: new Set(['-s', '--sprite']),
+  });
+  return {
+    spriteName: result.found ? (result.captured.get('-s') ?? result.captured.get('--sprite') ?? null) : null,
+    remoteArgs: result.remaining,
+  };
 }
 
 function evaluateSpriteExec(cmd: ParsedCommand, config: WardenConfig, targets: TrustedRemote[], depth: number = 0): CommandEvalDetail | null {
