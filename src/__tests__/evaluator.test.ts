@@ -918,6 +918,15 @@ describe('evaluator', () => {
     it('allows bash -c with piped safe commands on trusted sprite', () => {
       expect(evalWith(`sprite exec -s my-sprite bash -c 'tail -100 /tmp/app.log | grep error | tail -20'`, { trustedRemotes: toRemotes(sprites, 'sprite') }).decision).toBe('allow');
     });
+
+    it('last -s/--sprite spelling wins regardless of order', () => {
+      expect(evalWith('sprite -s unknown-sprite --sprite my-sprite exec ls', { trustedRemotes: toRemotes(sprites, 'sprite') }).decision).toBe('allow');
+      expect(evalWith('sprite --sprite my-sprite -s unknown-sprite exec ls', { trustedRemotes: toRemotes(sprites, 'sprite') }).decision).toBe('ask');
+    });
+
+    it('allows a flags-only sprite invocation with no exec subcommand (interactive)', () => {
+      expect(evalWith('sprite -s my-sprite', { trustedRemotes: toRemotes(sprites, 'sprite') }).decision).toBe('allow');
+    });
   });
 
   describe('trustedContextOverrides', () => {
@@ -1747,6 +1756,11 @@ describe('evaluator', () => {
 
     it('does not bail on an unrecognized positional before console', () => {
       expect(evalWith('fly garbage ssh console -a my-app -C "ls -la"', { trustedRemotes: toRemotes(apps, 'fly') }).decision).toBe('allow');
+    });
+
+    it('last -C/--command spelling wins regardless of order', () => {
+      expect(evalWith('fly ssh console -a my-app -C "ls" --command "sudo reboot"', { trustedRemotes: toRemotes(apps, 'fly') }).decision).toBe('deny');
+      expect(evalWith('fly ssh console -a my-app --command "sudo reboot" -C "ls"', { trustedRemotes: toRemotes(apps, 'fly') }).decision).toBe('allow');
     });
   });
 

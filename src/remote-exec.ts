@@ -241,6 +241,7 @@ function parseKubectlExecArgs(args: string[]): { context: string | null; pod: st
   const result = walkToTarget(args, {
     withValue: KUBECTL_FLAGS_WITH_VALUE,
     inlineEquals: 'generic',
+    inlineEqualsLossy: true,
     stopAtFirstPositional: false,
     respectDoubleDash: true,
     captureFlags: new Set(['--context']),
@@ -281,14 +282,19 @@ function parseSpriteExecArgs(args: string[]): { spriteName: string | null; remot
   const result = walkToTarget(args, {
     withValue: SPRITE_FLAGS_WITH_VALUE,
     inlineEquals: 'generic',
+    inlineEqualsLossy: true,
     stopTokens: new Set(['exec', 'x', 'console', 'c']),
     bailOnUnmatchedPositional: true,
     stopAtFirstPositional: true,
     respectDoubleDash: false,
     captureFlags: new Set(['-s', '--sprite']),
+    captureAliasGroups: [new Set(['-s', '--sprite'])],
   });
+  // A walk that ends having consumed only flags (never bailed, never hit a stop
+  // token) is a flags-only invocation - the old loop returned the captured name
+  // for this case too (interactive session, no remote command).
   return {
-    spriteName: result.found ? (result.captured.get('-s') ?? result.captured.get('--sprite') ?? null) : null,
+    spriteName: (result.found || !result.bailed) ? (result.captured.get('-s') ?? null) : null,
     remoteArgs: result.remaining,
   };
 }
@@ -326,21 +332,14 @@ interface FlySSHParseResult {
 }
 
 function parseFlySSHArgs(args: string[]): FlySSHParseResult {
-  // Fly's own residual inline-equals check: only `--app=value` is recognized inline
-  // today (unlike kubectl/sprite's generic `--flag=value`), so expand it to two
-  // tokens before the shared walker sees it.
-  const expanded: string[] = [];
-  for (const arg of args) {
-    if (arg.startsWith('--app=')) {
-      expanded.push('--app', arg.slice(6));
-    } else {
-      expanded.push(arg);
-    }
-  }
-
-  const result = walkToTarget(expanded, {
+  // Only `--app=value` is recognized inline (unlike kubectl/sprite's generic
+  // `--flag=value`); the shared walker's `inlineEqualsFlags` narrows recognition to
+  // that one flag so `--` and value-taking flags (`-C`'s own value) are respected
+  // in-place instead of a pre-pass that mangled both.
+  const result = walkToTarget(args, {
     withValue: FLY_SSH_FLAGS_WITH_VALUE,
-    inlineEquals: 'none',
+    inlineEquals: 'generic',
+    inlineEqualsFlags: new Set(['--app']),
     prefixToken: 'ssh',
     stopTokens: new Set(['console', 'sftp']),
     bailOnUnmatchedPositional: false,
@@ -348,14 +347,15 @@ function parseFlySSHArgs(args: string[]): FlySSHParseResult {
     respectDoubleDash: true,
     captureFlags: new Set(['-a', '--app']),
     captureFlagsAfter: new Set(['-C', '--command']),
+    captureAliasGroups: [new Set(['-a', '--app']), new Set(['-C', '--command'])],
   });
 
   const isSSH = result.found;
   return {
-    app: isSSH ? (result.captured.get('-a') ?? result.captured.get('--app') ?? null) : null,
+    app: isSSH ? (result.captured.get('-a') ?? null) : null,
     remoteArgs: result.remaining,
     isSSH,
-    flyCommand: isSSH ? (result.captured.get('-C') ?? result.captured.get('--command') ?? null) : null,
+    flyCommand: isSSH ? (result.captured.get('-C') ?? null) : null,
   };
 }
 

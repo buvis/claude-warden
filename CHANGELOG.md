@@ -13,6 +13,9 @@
 
 ### Fixed
 
+- **remote-exec**: fly `-C`/`--command` and sprite `-s`/`--sprite` now key the shared walker's capture under one canonical slot, so the last occurrence wins across spelling again (`fly ssh console -a app -C "ls" --command "sudo reboot"` now evaluates "sudo reboot", not "ls")
+- **remote-exec**: fly's `--app=value` recognition moved into the shared walker so it respects `--` and a preceding value-taking flag's own value, instead of a pre-pass that mangled both
+- **remote-exec**: a sprite invocation with no `exec`/`x`/`console`/`c` subcommand (flags only) is treated as interactive again, instead of falling through to normal command rules
 - **parser**: recognize `-c` bundled into a short flag group (`bash -lc`, `sh -ec`) or appearing after a leading long flag (`bash --norc -c`), recursing into the real inner command instead of misreading it as a nonexistent script path
 - **parser**: surface a command substitution nested inside an arithmetic expansion (`$(( $(cmd) ))` or `` $(( `cmd` )) ``) as incomplete, so it now asks instead of silently dropping the inner command
 - **warden**: close `alwaysDeny` bypass via transparent command runners (`command`, `env`, `time`, `timeout`, `nohup`, `nice`, `watch`). Wrapping `sudo`/`dd`/other always-denied commands behind these runners now resolves by the wrapped command's own verdict instead of a blanket allow

@@ -90,18 +90,31 @@ export interface TargetWalkSpec extends FlagWalkSpec {
   captureFlags?: Set<string>;
   /** Like `captureFlags`, but only captured once a `stopTokens` entry has matched. */
   captureFlagsAfter?: Set<string>;
+  /**
+   * Alias groups for `captureFlags`/`captureFlagsAfter`: flags in the same group are
+   * captured under one canonical key (the group's first member), so the last
+   * occurrence wins across spelling, not just within one spelling. Flags not listed
+   * in any group keep their own literal spelling as the key.
+   */
+  captureAliasGroups?: Set<string>[];
   /** `'generic'`: any `--xxx=value` is one token (captured when `--xxx` is a capture flag). */
   inlineEquals?: 'generic' | 'none';
+  /** Restricts `inlineEquals: 'generic'` recognition to these flags. Omit to recognize any `--xxx=value`. */
+  inlineEqualsFlags?: Set<string>;
+  /** When set, an inline `--xxx=value` value is truncated at the first embedded `=` (matches a legacy `value.split('=')[1]` parser) instead of taking the full remainder. */
+  inlineEqualsLossy?: boolean;
 }
 
 export interface TargetWalkResult {
   /** True when there is no gate, or a `stopTokens` entry matched. False means the walk bailed or never opened the gate. */
   found: boolean;
+  /** True only when `bailOnUnmatchedPositional` actually triggered the bail. */
+  bailed: boolean;
   /** First bare positional seen once found (the target for ungated specs). */
   firstPositional: string | null;
   /** The `stopTokens` entry that matched, or null. */
   matchedStopToken: string | null;
-  /** Captured flag values, keyed by the exact flag spelling. */
+  /** Captured flag values, keyed by the exact flag spelling (or the alias group's canonical key). */
   captured: Map<string, string>;
   /** Verbatim args after the walk's stop point. */
   remaining: string[];
@@ -112,6 +125,52 @@ export interface TargetWalkResult {
  * command argv, per a declarative per-CLI spec.
  * Shared by ssh, docker exec, kubectl exec, sprite exec, and fly ssh console.
  */
+/** Resolves a flag's canonical capture key: the alias group's first member, or the flag itself. */
+function canonicalCaptureKey(flag: string, groups?: Set<string>[]): string {
+  for (const group of groups ?? []) {
+    if (group.has(flag)) return [...group][0];
+  }
+  return flag;
+}
+
+/**
+ * Consume one flag token (`arg.startsWith('-')` already established) at index `i`:
+ * recognizes `--flag=value` per `inlineEquals`/`inlineEqualsFlags`/`inlineEqualsLossy`,
+ * a value-consuming flag's separate-token value, or a bare/unknown flag. Mutates
+ * `captured` in place and returns the next index.
+ */
+function consumeFlagToken(
+  args: string[],
+  i: number,
+  spec: TargetWalkSpec,
+  captured: Map<string, string>,
+  matchedStopToken: string | null,
+): number {
+  const arg = args[i];
+  const capturable = (flag: string) =>
+    spec.captureFlags?.has(flag) || (matchedStopToken !== null && spec.captureFlagsAfter?.has(flag));
+
+  if (spec.inlineEquals === 'generic' && arg.startsWith('--') && arg.includes('=')) {
+    const eq = arg.indexOf('=');
+    const flag = arg.slice(0, eq);
+    if (!spec.inlineEqualsFlags || spec.inlineEqualsFlags.has(flag)) {
+      if (capturable(flag)) {
+        const rawValue = arg.slice(eq + 1);
+        const value = spec.inlineEqualsLossy ? rawValue.split('=')[0] : rawValue;
+        captured.set(canonicalCaptureKey(flag, spec.captureAliasGroups), value);
+      }
+      return i + 1;
+    }
+  }
+  if (spec.withValue.has(arg) || spec.captureFlags?.has(arg) || spec.captureFlagsAfter?.has(arg)) {
+    if (i + 1 < args.length && capturable(arg)) {
+      captured.set(canonicalCaptureKey(arg, spec.captureAliasGroups), args[i + 1]);
+    }
+    return i + 2;
+  }
+  return i + 1;
+}
+
 export function walkToTarget(args: string[], spec: TargetWalkSpec): TargetWalkResult {
   let found = !spec.stopTokens;
   let prefixSeen = !spec.prefixToken;
@@ -119,8 +178,6 @@ export function walkToTarget(args: string[], spec: TargetWalkSpec): TargetWalkRe
   let matchedStopToken: string | null = null;
   const captured = new Map<string, string>();
   let remaining: string[] = [];
-  const capturable = (flag: string) =>
-    spec.captureFlags?.has(flag) || (matchedStopToken !== null && spec.captureFlagsAfter?.has(flag));
 
   let i = 0;
   while (i < args.length) {
@@ -132,18 +189,7 @@ export function walkToTarget(args: string[], spec: TargetWalkSpec): TargetWalkRe
     }
 
     if (arg.startsWith('-')) {
-      if (spec.inlineEquals === 'generic' && arg.startsWith('--') && arg.includes('=')) {
-        const flag = arg.slice(0, arg.indexOf('='));
-        if (capturable(flag)) captured.set(flag, arg.slice(flag.length + 1));
-        i++;
-        continue;
-      }
-      if (spec.withValue.has(arg) || spec.captureFlags?.has(arg) || spec.captureFlagsAfter?.has(arg)) {
-        if (i + 1 < args.length && capturable(arg)) captured.set(arg, args[i + 1]);
-        i += 2;
-        continue;
-      }
-      i++;
+      i = consumeFlagToken(args, i, spec, captured, matchedStopToken);
       continue;
     }
 
@@ -154,7 +200,7 @@ export function walkToTarget(args: string[], spec: TargetWalkSpec): TargetWalkRe
         found = true;
         matchedStopToken = arg;
       } else if (spec.bailOnUnmatchedPositional) {
-        return { found: false, firstPositional: null, matchedStopToken: null, captured: new Map(), remaining: [] };
+        return { found: false, bailed: true, firstPositional: null, matchedStopToken: null, captured: new Map(), remaining: [] };
       }
       i++;
       continue;
@@ -168,5 +214,5 @@ export function walkToTarget(args: string[], spec: TargetWalkSpec): TargetWalkRe
     i++;
   }
 
-  return { found, firstPositional, matchedStopToken, captured, remaining };
+  return { found, bailed: false, firstPositional, matchedStopToken, captured, remaining };
 }

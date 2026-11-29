@@ -318,3 +318,92 @@ describe('walkToTarget - fly-like spec (prefix token, gated capture)', () => {
     expect(r.found).toBe(true);
   });
 });
+
+describe('walkToTarget - captureAliasGroups (last occurrence wins across spelling)', () => {
+  const FLY_ALIASED: TargetWalkSpec = {
+    ...FLY,
+    captureAliasGroups: [new Set(['-a', '--app']), new Set(['-C', '--command'])],
+  };
+
+  it('keys -a and --app under one canonical slot, last spelling wins', () => {
+    const r = walk(['-a', 'app1', '--app', 'app2', 'ssh', 'console'], FLY_ALIASED);
+    expect(r.captured.get('-a')).toBe('app2');
+    expect(r.captured.has('--app')).toBe(false);
+  });
+
+  it('keys --app then -a under the same slot, last spelling still wins', () => {
+    const r = walk(['--app', 'app1', '-a', 'app2', 'ssh', 'console'], FLY_ALIASED);
+    expect(r.captured.get('-a')).toBe('app2');
+  });
+
+  it('applies the same grouping to captureFlagsAfter (-C/--command)', () => {
+    const r = walk(['ssh', 'console', 'app1', '-C', 'first', '--command', 'second'], FLY_ALIASED);
+    expect(r.captured.get('-C')).toBe('second');
+    expect(r.captured.has('--command')).toBe(false);
+  });
+
+  it('leaves ungrouped specs keying by literal spelling (no regression)', () => {
+    const r = walk(['-a', 'app1', '--app', 'app2', 'ssh', 'console'], FLY);
+    expect(r.captured.get('-a')).toBe('app1');
+    expect(r.captured.get('--app')).toBe('app2');
+  });
+});
+
+describe('walkToTarget - inlineEqualsFlags and inlineEqualsLossy', () => {
+  const FLY_APP_INLINE: TargetWalkSpec = {
+    ...FLY,
+    inlineEquals: 'generic',
+    inlineEqualsFlags: new Set(['--app']),
+    captureAliasGroups: [new Set(['-a', '--app'])],
+  };
+
+  it('recognizes --app=value inline but not other --flag=value forms', () => {
+    const r = walk(['--app=app1', 'ssh', 'console'], FLY_APP_INLINE);
+    expect(r.captured.get('-a')).toBe('app1');
+    const other = walk(['--region=eu', 'ssh', 'console'], FLY_APP_INLINE);
+    expect(other.captured.has('--region')).toBe(false);
+  });
+
+  it('does not let a value flag\'s own value be mistaken for --app=', () => {
+    // "--app=x" here is -C's VALUE, not a flag; it must reach captured['-C']
+    // verbatim, not get split into a bogus --app flag first.
+    const r = walk(['ssh', 'console', 'app1', '-C', '--app=x'], {
+      ...FLY_APP_INLINE,
+      captureAliasGroups: [new Set(['-a', '--app']), new Set(['-C', '--command'])],
+    });
+    expect(r.captured.get('-C')).toBe('--app=x');
+    expect(r.captured.has('-a')).toBe(false);
+  });
+
+  it('keeps a token after -- intact instead of expanding it', () => {
+    const r = walk(['ssh', 'console', 'app1', '--', 'tool', '--app=x'], FLY_APP_INLINE);
+    expect(r.remaining).toEqual(['tool', '--app=x']);
+  });
+
+  it('inlineEqualsLossy truncates the value at the first embedded =, matching a legacy split parser', () => {
+    const lossy: TargetWalkSpec = { ...KUBECTL, inlineEqualsLossy: true };
+    expect(walk(['--context=a=b', 'pod1'], lossy).captured.get('--context')).toBe('a');
+    const nonLossy: TargetWalkSpec = KUBECTL;
+    expect(walk(['--context=a=b', 'pod1'], nonLossy).captured.get('--context')).toBe('a=b');
+  });
+});
+
+describe('walkToTarget - bailed field', () => {
+  it('is true only when bailOnUnmatchedPositional actually triggers', () => {
+    const bailed = walk(['-s', 'myname', 'garbage', 'exec', 'host'], SPRITE);
+    expect(bailed.found).toBe(false);
+    expect(bailed.bailed).toBe(true);
+  });
+
+  it('is false for a flags-only walk that never finds a gate (not a bail)', () => {
+    const flagsOnly = walk(['-s', 'myname'], SPRITE);
+    expect(flagsOnly.found).toBe(false);
+    expect(flagsOnly.bailed).toBe(false);
+  });
+
+  it('is false whenever the walk succeeds', () => {
+    const ok = walk(['-s', 'myname', 'exec', 'host'], SPRITE);
+    expect(ok.found).toBe(true);
+    expect(ok.bailed).toBe(false);
+  });
+});
