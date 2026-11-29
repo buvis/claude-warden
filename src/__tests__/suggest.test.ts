@@ -535,3 +535,110 @@ describe('formatSuggestionReport', () => {
     expect(result).toMatch(/2x\s+sudo\s+\[deny\]\s+\(blocked by policy\)/);
   });
 });
+
+describe('formatSuggestionReport - project-cli grouping', () => {
+  function makeGroup(overrides: Partial<AskGroup> & Pick<AskGroup, 'command' | 'argShape' | 'count'>): AskGroup {
+    return {
+      firstSeen: '2024-01-01T00:00:00.000Z',
+      lastSeen: '2024-01-02T00:00:00.000Z',
+      sampleReason: 'needs review',
+      decisionSample: 'ask',
+      ...overrides,
+    };
+  }
+
+  // One project-cli group -> aggregate hint naming the command, count 1, and no per-command rules entry.
+  it('emits an aggregate hint naming the command for a single project-cli group, with no rules entry', () => {
+    const groups: AskGroup[] = [
+      makeGroup({ command: 'ccli', argShape: 'build', count: 4, matchedRuleSample: 'project-cli' }),
+    ];
+    const result = formatSuggestionReport(groups, { json: true });
+    const data = JSON.parse(result);
+    expect(data.snippet).toContain('# 1 command(s) classified project-cli (ccli):');
+    expect(data.snippet).toContain('# set projectCliDefault: allow in ~/.claude/warden.yaml or .claude/warden.yaml');
+    expect(data.snippet).toContain('# to stop asking for repo-built tools instead of adding per-name rules.');
+    expect(data.snippet).not.toContain('command: "ccli"');
+  });
+
+  // N counts groups, not distinct commands; distinct command list is deduplicated
+  // and ordered by first appearance in the input (ccli before bcli).
+  it('counts N as the number of matching groups and lists distinct commands in first-seen order', () => {
+    const groups: AskGroup[] = [
+      makeGroup({ command: 'ccli', argShape: 'build', count: 4, matchedRuleSample: 'project-cli' }),
+      makeGroup({ command: 'bcli', argShape: 'run', count: 2, matchedRuleSample: 'project-cli' }),
+      makeGroup({ command: 'ccli', argShape: 'test', count: 1, matchedRuleSample: 'project-cli' }),
+    ];
+    const result = formatSuggestionReport(groups, { json: true });
+    const data = JSON.parse(result);
+    expect(data.snippet).toContain('# 3 command(s) classified project-cli (ccli, bcli):');
+  });
+
+  // Near-miss: a matchedRuleSample that shares a prefix with 'project-cli' but is
+  // not an exact match must not be classified as project-cli (no aggregate hint).
+  it('does not classify a near-miss matchedRuleSample sharing a prefix with project-cli as project-cli', () => {
+    const groups: AskGroup[] = [
+      makeGroup({ command: 'othertool', argShape: 'run', count: 3, matchedRuleSample: 'project-cli-extra' }),
+    ];
+    const result = formatSuggestionReport(groups, { json: true });
+    const data = JSON.parse(result);
+    expect(data.snippet).not.toContain('classified project-cli');
+    expect(data.snippet).not.toContain('projectCliDefault');
+  });
+
+  // No project-cli groups at all -> no aggregate hint, existing suggestable snippet unaffected.
+  it('omits the aggregate hint entirely when no groups are classified project-cli', () => {
+    const groups: AskGroup[] = [
+      makeGroup({ command: 'mkdocs', argShape: 'build', count: 12, matchedRuleSample: 'default' }),
+    ];
+    const result = formatSuggestionReport(groups, { json: true });
+    const data = JSON.parse(result);
+    expect(data.snippet).not.toContain('classified project-cli');
+    expect(data.snippet).toContain('command: "mkdocs"');
+  });
+
+  // The hint must appear first: before review-manually comments AND before the
+  // rules: block, even when both are also present in the same report.
+  it('prepends the aggregate hint before review-manually comments and the rules block', () => {
+    const groups: AskGroup[] = [
+      makeGroup({ command: 'sudo', argShape: '', count: 2, decisionSample: 'deny', matchedRuleSample: 'alwaysDeny' }),
+      makeGroup({ command: 'mkdocs', argShape: 'build', count: 12, matchedRuleSample: 'default' }),
+      makeGroup({ command: 'ccli', argShape: 'build', count: 4, matchedRuleSample: 'project-cli' }),
+    ];
+    const result = formatSuggestionReport(groups, { json: true });
+    const data = JSON.parse(result);
+    const lines: string[] = data.snippet.split('\n');
+    expect(lines[0]).toBe('# 1 command(s) classified project-cli (ccli):');
+    const reviewIdx = lines.findIndex((l: string) => l.startsWith('# review manually'));
+    const rulesIdx = lines.indexOf('rules:');
+    expect(reviewIdx).toBeGreaterThan(0);
+    expect(rulesIdx).toBeGreaterThan(reviewIdx);
+  });
+
+  // Mixed report: project-cli groups produce only the aggregate hint (no rules
+  // entries for them), while a normal askable command keeps its own rules entry.
+  it('keeps normal askable snippet behavior unchanged alongside a project-cli aggregate hint', () => {
+    const groups: AskGroup[] = [
+      makeGroup({ command: 'ccli', argShape: 'build', count: 4, matchedRuleSample: 'project-cli' }),
+      makeGroup({ command: 'mkdocs', argShape: 'build', count: 12, matchedRuleSample: 'default' }),
+    ];
+    const result = formatSuggestionReport(groups, { json: true });
+    const data = JSON.parse(result);
+    expect(data.snippet).toContain('classified project-cli (ccli)');
+    expect(data.snippet).not.toContain('command: "ccli"');
+    expect(data.snippet).toContain('command: "mkdocs"');
+    expect(data.snippet).toContain("anyArgMatches: ['^build$']");
+  });
+
+  // Plumbing: the hint is computed over the same topN-sliced group list that
+  // buildAllowlistSnippet receives, so opts.top limits which groups count toward N.
+  it('limits the project-cli count to the opts.top-sliced groups, not the full input', () => {
+    const groups: AskGroup[] = [
+      makeGroup({ command: 'ccli', argShape: 'build', count: 4, matchedRuleSample: 'project-cli' }),
+      makeGroup({ command: 'bcli', argShape: 'run', count: 2, matchedRuleSample: 'project-cli' }),
+    ];
+    const result = formatSuggestionReport(groups, { json: true, top: 1 });
+    const data = JSON.parse(result);
+    expect(data.snippet).toContain('# 1 command(s) classified project-cli (ccli):');
+    expect(data.snippet).not.toContain('bcli');
+  });
+});
