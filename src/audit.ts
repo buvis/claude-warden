@@ -4,6 +4,14 @@ import type { WardenConfig, HookInput, EvalResult } from './types';
 const MAX_LOG_SIZE = 5 * 1024 * 1024; // 5MB
 const MAX_CMD_LENGTH = 500;
 
+export interface PrivateAuditEntry {
+  sid: string;
+  host: 'claude' | 'codex' | 'copilot';
+  tool: string; // tool_name, or 'bash' for Copilot
+  call: string | null; // tool_use_id, or null
+  decision: 'ask' | 'deny';
+}
+
 export function logDecision(
   config: WardenConfig,
   input: HookInput,
@@ -29,6 +37,28 @@ export function logDecision(
   try {
     rotateIfNeeded(config.auditPath);
     appendFileSync(config.auditPath, JSON.stringify(entry) + '\n');
+  } catch {
+    // Audit logging must never crash the hook
+  }
+}
+
+/** One JSONL line `{ ts, sid, host, tool, call, decision, reason: 'private-path' }`. Same rotation/error-swallow as logDecision. */
+export function logPrivateDecision(config: WardenConfig, entry: PrivateAuditEntry): void {
+  if (!config.audit) return;
+
+  const line = {
+    ts: new Date().toISOString(),
+    sid: entry.sid,
+    host: entry.host,
+    tool: entry.tool,
+    call: entry.call,
+    decision: entry.decision,
+    reason: 'private-path',
+  };
+
+  try {
+    rotateIfNeeded(config.auditPath);
+    appendFileSync(config.auditPath, JSON.stringify(line) + '\n');
   } catch {
     // Audit logging must never crash the hook
   }

@@ -3,12 +3,17 @@ import { wardenEvalWithConfig } from './core';
 import { loadConfig } from './rules';
 import { formatSystemMessage } from './suggest';
 import { sendNotification } from './notify';
-import { logDecision } from './audit';
+import { logDecision, logPrivateDecision } from './audit';
 import { getYoloState, activateYolo, deactivateYolo, parseYoloCommand } from './yolo';
 import { buildDefaultSessionGuidance, DEFAULT_TEMP_SCRIPT_DIR } from './defaults';
 import { readStdin } from './stdin';
 import { writeScopeState, writeScopeDeny, DISARM_LINE } from './write-scope';
+import { parseCommand } from './parser';
+import { toolPrivateHit, commandPrivateHit, privateDecision } from './private-paths';
+import type { PrivatePathsConfig } from './private-paths';
 import type { ConfigWarning, HookInput, HookOutput, WardenConfig } from './types';
+
+const EMPTY_PRIVATE_PATHS: PrivatePathsConfig = { roots: [], rootsReal: [], commands: [] };
 
 function buildConfigHealthNote(warnings: ConfigWarning[]): string {
   const counts = new Map<string, number>();
@@ -73,18 +78,19 @@ async function main() {
     handleSessionStart(config);
   }
 
-  if (input.tool_name !== 'Bash') {
-    process.exit(0);
-  }
-
+  const config = loadConfig(input.cwd);
   const command = input.tool_input?.command;
+  // Present only on a Codex payload; its presence is the host discriminator.
+  const host: 'claude' | 'codex' = 'turn_id' in input ? 'codex' : 'claude';
+  let privateHit = false;
 
-  // Autopilot write-scope fence (write-scope.ts), FIRST — ahead of
-  // bypassPermissions, WARDEN_YOLO, and the yolo-command/state paths below. It
-  // is a scope bound, not a permission, so nothing may lift it for the session:
-  // a disarmed batch says so on stderr; an armed out-of-scope write is denied
-  // here before any of those short-circuits can allow it.
-  if (typeof command === 'string' && command) {
+  if (input.tool_name === 'Bash' && typeof command === 'string' && command) {
+    // Autopilot write-scope fence (write-scope.ts), FIRST — ahead of
+    // bypassPermissions, WARDEN_YOLO, the yolo-command/state paths, and the
+    // private-path check below. It is a scope bound, not a permission, so
+    // nothing may lift it for the session: a disarmed batch says so on
+    // stderr; an armed out-of-scope write is denied here before any of
+    // those short-circuits can allow it.
     const scope = writeScopeState(input.cwd);
     // writeSync: process.stderr on a macOS pipe is async and process.exit() would drop it.
     if (!scope.armed && scope.disarmed) writeSync(2, `${DISARM_LINE}\n`);
@@ -101,6 +107,69 @@ async function main() {
       writeSync(2, `${breach}\n`);
       process.exit(2);
     }
+
+    // Private-paths gate, after write-scope and before bypassPermissions /
+    // WARDEN_YOLO / yolo-command / the rules pipeline below. A parse error
+    // fails closed (counts as a hit) since this gate has no downstream
+    // ask-on-parseError safety net the way the evaluator's own pipeline does.
+    const parsed = parseCommand(command);
+    privateHit = parsed.parseError
+      ? true
+      : commandPrivateHit(parsed, input.cwd, config.privatePaths ?? EMPTY_PRIVATE_PATHS, process.env);
+  } else if (input.tool_name !== 'Bash' && input.tool_name) {
+    privateHit = config.privatePaths
+      ? toolPrivateHit(
+        input.tool_name,
+        (input.tool_input ?? {}) as Record<string, unknown>,
+        input.cwd,
+        config.privatePaths,
+        process.env,
+      )
+      : false;
+  }
+
+  if (privateHit) {
+    const toolName = input.tool_name ?? '';
+    const decision = privateDecision(host, process.env);
+    logPrivateDecision(config, {
+      sid: input.session_id.slice(0, 12),
+      host,
+      tool: toolName,
+      call: input.tool_use_id ?? null,
+      decision,
+    });
+    const reason = `[warden] private-path: ${toolName} touches a private root`;
+    if (decision === 'deny') {
+      if (config.notifyOnDeny) {
+        sendNotification('Claude Warden', `Private path: ${input.tool_name}`, config);
+      }
+      const output: HookOutput = {
+        hookSpecificOutput: {
+          hookEventName: 'PreToolUse',
+          permissionDecision: 'deny',
+          permissionDecisionReason: reason,
+        },
+      };
+      process.stdout.write(JSON.stringify(output));
+      writeSync(2, `${reason}\n`);
+      process.exit(2);
+    }
+    if (config.notifyOnAsk) {
+      sendNotification('Claude Warden', `Private path: ${input.tool_name}`, config);
+    }
+    const output: HookOutput = {
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'ask',
+        permissionDecisionReason: reason,
+      },
+    };
+    process.stdout.write(JSON.stringify(output));
+    process.exit(0);
+  }
+
+  if (input.tool_name !== 'Bash') {
+    process.exit(0);
   }
 
   // Claude Code sends the internal enum value, not the CLI flag name.
@@ -152,7 +221,6 @@ async function main() {
     process.exit(0);
   }
 
-  const config = loadConfig(input.cwd);
   let result = wardenEvalWithConfig(command, config, input.cwd);
   const elapsed = Date.now() - startTime;
 
