@@ -199,33 +199,13 @@ interface ExecParseResult {
 }
 
 function parseDockerExecArgs(args: string[]): ExecParseResult {
-  let target: string | null = null;
-  const remoteArgs: string[] = [];
-  let i = 0;
-
-  while (i < args.length) {
-    const arg = args[i];
-    if (DOCKER_EXEC_FLAGS_WITH_VALUE.has(arg)) {
-      i += 2;
-      continue;
-    }
-    if (arg.startsWith('-')) {
-      i++;
-      continue;
-    }
-    if (!target) {
-      target = arg;
-      i++;
-      while (i < args.length) {
-        remoteArgs.push(args[i]);
-        i++;
-      }
-      break;
-    }
-    i++;
-  }
-
-  return { target, remoteArgs };
+  const result = walkToTarget(args, {
+    withValue: DOCKER_EXEC_FLAGS_WITH_VALUE,
+    inlineEquals: 'none',
+    stopAtFirstPositional: true,
+    respectDoubleDash: false,
+  });
+  return { target: result.firstPositional, remoteArgs: result.remaining };
 }
 
 function evaluateDockerExec(cmd: ParsedCommand, config: WardenConfig, targets: TrustedRemote[], depth: number = 0): CommandEvalDetail | null {
