@@ -232,10 +232,14 @@ function resolvePluginRoot(env: DiagnoseEnv): PluginRoot {
   // 1. Registry could not be inspected (corrupt/unreadable) OR a warden entry is
   //    present-but-stale -> unknown, regardless of any dev checkout.
   if (installed && installed.inspectError) return installed;
-  // 2. The executing Warden: if repoRoot is the warden source tree, that is the
-  //    install actually running -- prefer it over an unrelated installed cache.
+  // 2. A valid installed entry whose installPath IS the executing tree -> installed,
+  //    not dev. An installed plugin cache is a literal copy of this package, so it
+  //    also ships a package.json named "@buvis/claude-warden" - isWardenSourceTree
+  //    alone cannot tell a true dev checkout from a running installed copy.
+  if (installed && resolve(installed.installPath ?? '') === resolve(env.repoRoot)) return installed;
+  // 3. The executing Warden is its own source tree (true dev checkout).
   if (isWardenSourceTree(env.repoRoot)) return { mode: 'dev', root: env.repoRoot };
-  // 3. A valid installed entry located via the registry.
+  // 4. A valid installed entry located via the registry (different path than repoRoot).
   if (installed) return installed;
   return { mode: 'not-found', root: env.repoRoot };
 }
@@ -441,6 +445,34 @@ export function checkConfigHealth(env: DiagnoseEnv): CheckResult {
   };
 }
 
+// Probe `path` for the given access mode; return null when accessible, or the
+// CheckResult to return otherwise (fail on EACCES, unknown on any other error).
+// Shared by checkAuditWritable's directory and file probes to keep each under
+// the 50-line function limit.
+function checkPathWritable(
+  path: string,
+  mode: number,
+  notWritableDetail: string,
+  notWritableFix: string,
+  unknownFix: string
+): CheckResult | null {
+  try {
+    accessSync(path, mode);
+    return null;
+  } catch (err: unknown) {
+    const code = (err as { code?: string } | undefined)?.code;
+    if (code === 'EACCES') {
+      return { id: 'audit-writable', status: 'fail', detail: notWritableDetail, fix: notWritableFix };
+    }
+    return {
+      id: 'audit-writable',
+      status: 'unknown',
+      detail: `Could not inspect writability of ${path}: ${err instanceof Error ? err.message : String(err)}`,
+      fix: unknownFix,
+    };
+  }
+}
+
 export function checkAuditWritable(env: DiagnoseEnv): CheckResult {
   setQuiet(true);
   const rawAuditPath = loadConfig(env.cwd).auditPath;
@@ -465,25 +497,17 @@ export function checkAuditWritable(env: DiagnoseEnv): CheckResult {
     };
   }
 
-  try {
-    accessSync(auditDir, constants.W_OK);
-  } catch (err: unknown) {
-    const code = (err as { code?: string } | undefined)?.code;
-    if (code === 'EACCES') {
-      return {
-        id: 'audit-writable',
-        status: 'fail',
-        detail: `Audit directory ${auditDir} is not writable — Warden silently drops audit entries it cannot write.`,
-        fix: `Make ${auditDir} writable (e.g. chmod u+w ${auditDir}).`,
-      };
-    }
-    return {
-      id: 'audit-writable',
-      status: 'unknown',
-      detail: `Could not inspect writability of ${auditDir}: ${err instanceof Error ? err.message : String(err)}`,
-      fix: 'Check permissions or filesystem state for the audit directory.',
-    };
-  }
+  // W_OK alone can pass while the directory lacks search (X_OK) permission, which
+  // makes the target file inside it look absent even though Warden cannot open or
+  // create it — check both.
+  const dirResult = checkPathWritable(
+    auditDir,
+    constants.W_OK | constants.X_OK,
+    `Audit directory ${auditDir} is not writable or not searchable — Warden silently drops audit entries it cannot write.`,
+    `Make ${auditDir} writable and searchable (e.g. chmod u+wx ${auditDir}).`,
+    'Check permissions or filesystem state for the audit directory.'
+  );
+  if (dirResult) return dirResult;
 
   // Target file exists — validate it is a regular file and is writable.
   if (existsSync(auditPath)) {
@@ -495,25 +519,14 @@ export function checkAuditWritable(env: DiagnoseEnv): CheckResult {
         fix: `Remove ${auditPath} and ensure it is a regular file, or fix auditPath in your config.`,
       };
     }
-    try {
-      accessSync(auditPath, constants.W_OK);
-    } catch (err: unknown) {
-      const code = (err as { code?: string } | undefined)?.code;
-      if (code === 'EACCES') {
-        return {
-          id: 'audit-writable',
-          status: 'fail',
-          detail: `Audit file ${auditPath} is not writable — Warden silently drops audit entries it cannot write.`,
-          fix: `Make ${auditPath} writable (e.g. chmod u+w ${auditPath}).`,
-        };
-      }
-      return {
-        id: 'audit-writable',
-        status: 'unknown',
-        detail: `Could not inspect writability of ${auditPath}: ${err instanceof Error ? err.message : String(err)}`,
-        fix: 'Check permissions or filesystem state for the audit file.',
-      };
-    }
+    const fileResult = checkPathWritable(
+      auditPath,
+      constants.W_OK,
+      `Audit file ${auditPath} is not writable — Warden silently drops audit entries it cannot write.`,
+      `Make ${auditPath} writable (e.g. chmod u+w ${auditPath}).`,
+      'Check permissions or filesystem state for the audit file.'
+    );
+    if (fileResult) return fileResult;
   }
 
   return {
@@ -549,39 +562,9 @@ export function checkPipelineProbe(env: DiagnoseEnv): CheckResult {
   }
 }
 
-export function checkVersionSync(env: DiagnoseEnv): CheckResult {
-  const pr = resolvePluginRoot(env);
-  if (pr.inspectError) {
-    return {
-      id: 'version-sync',
-      status: 'unknown',
-      detail: pr.inspectError,
-      fix: 'Fix or restore ~/.claude/plugins/installed_plugins.json so the Warden tree can be located.',
-    };
-  }
-  const root = pr.root;
-
-  // version-sync only runs against a warden tree: skip when no package.json exists
-  // at the resolved root. A present-but-unparseable package.json is NOT a skip — it
-  // falls through to the unparseable -> unknown branch below.
-  if (!existsSync(join(root, 'package.json'))) {
-    return {
-      id: 'version-sync',
-      status: 'skip',
-      detail: 'version-sync only runs against the warden source/plugin tree.',
-    };
-  }
-
-  const stamps: { label: string; value: string }[] = [];
-  const unparseable: string[] = [];
-  const invalid: string[] = [];
-
-  readStamp(root, 'package.json', extractVersionField, stamps, unparseable, invalid);
-  readStamp(root, '.claude-plugin/plugin.json', extractVersionField, stamps, unparseable, invalid);
-  readStamp(root, '.claude-plugin/marketplace.json', extractMarketplaceWardenVersion, stamps, unparseable, invalid);
-  readStamp(root, '../claude-plugins/.claude-plugin/marketplace.json', extractMarketplaceWardenVersion, stamps, unparseable, invalid);
-
-  // A present-but-unparseable stamp could not be inspected: fail loud (unknown).
+// A present-but-unparseable or present-but-invalid stamp could not be inspected:
+// fail loud (unknown) rather than silently comparing an incomplete stamp set.
+function classifyUnparseableOrInvalid(unparseable: string[], invalid: string[], root: string): CheckResult | null {
   if (unparseable.length > 0) {
     return {
       id: 'version-sync',
@@ -590,8 +573,6 @@ export function checkVersionSync(env: DiagnoseEnv): CheckResult {
       fix: 'Fix the JSON syntax in the listed version stamp file(s).',
     };
   }
-
-  // A present, parseable stamp with no usable string version is uninspectable.
   if (invalid.length > 0) {
     return {
       id: 'version-sync',
@@ -600,8 +581,12 @@ export function checkVersionSync(env: DiagnoseEnv): CheckResult {
       fix: 'Add a string "version" field to the listed stamp file(s).',
     };
   }
+  return null;
+}
 
-  // package.json and .claude-plugin/plugin.json are required in a warden tree.
+// package.json and .claude-plugin/plugin.json are required in a warden tree;
+// compare every collected stamp against package.json's once both are present.
+function compareStamps(stamps: { label: string; value: string }[], root: string): CheckResult {
   const REQUIRED = ['package.json', '.claude-plugin/plugin.json'];
   const missingRequired = REQUIRED.filter(label => !stamps.some(s => s.label === label));
   if (missingRequired.length > 0) {
@@ -619,13 +604,55 @@ export function checkVersionSync(env: DiagnoseEnv): CheckResult {
   if (allSame) {
     return { id: 'version-sync', status: 'pass', detail };
   }
-
   return {
     id: 'version-sync',
     status: 'warn',
     detail,
     fix: 'Resync the version stamps (the release script dev/bin/release resyncs them).',
   };
+}
+
+export function checkVersionSync(env: DiagnoseEnv): CheckResult {
+  const pr = resolvePluginRoot(env);
+  if (pr.inspectError) {
+    return {
+      id: 'version-sync',
+      status: 'unknown',
+      detail: pr.inspectError,
+      fix: 'Fix or restore ~/.claude/plugins/installed_plugins.json so the Warden tree can be located.',
+    };
+  }
+  const root = pr.root;
+
+  // A root we already know is a warden tree (resolved installed entry, or dev
+  // checkout) is never skipped, even when its package.json stamp turns out to be
+  // missing — that is a genuine problem (reported unknown below via the
+  // missing-required-stamp branch), not "not a warden tree". Skip is reserved for
+  // a root that is neither: an arbitrary cwd with no package.json at all. A
+  // present-but-unparseable package.json is likewise NOT a skip — it falls through
+  // to the unparseable -> unknown branch below.
+  const isKnownWardenRoot = pr.mode === 'installed' || pr.mode === 'dev';
+  if (!isKnownWardenRoot && !existsSync(join(root, 'package.json'))) {
+    return {
+      id: 'version-sync',
+      status: 'skip',
+      detail: 'version-sync only runs against the warden source/plugin tree.',
+    };
+  }
+
+  const stamps: { label: string; value: string }[] = [];
+  const unparseable: string[] = [];
+  const invalid: string[] = [];
+
+  readStamp(root, 'package.json', extractVersionField, stamps, unparseable, invalid);
+  readStamp(root, '.claude-plugin/plugin.json', extractVersionField, stamps, unparseable, invalid);
+  readStamp(root, '.claude-plugin/marketplace.json', extractMarketplaceWardenVersion, stamps, unparseable, invalid);
+  readStamp(root, '../claude-plugins/.claude-plugin/marketplace.json', extractMarketplaceWardenVersion, stamps, unparseable, invalid);
+
+  const badStamps = classifyUnparseableOrInvalid(unparseable, invalid, root);
+  if (badStamps) return badStamps;
+
+  return compareStamps(stamps, root);
 }
 
 export function runDiagnostics(env?: Partial<DiagnoseEnv>): CheckResult[] {

@@ -289,6 +289,43 @@ describe('checkAuditWritable', () => {
     expect(result.status).not.toBe('warn');
     expect(result.fix).toBeTruthy();
   });
+
+  it.skipIf(process.getuid?.() === 0)('fails when the audit directory is writable but not searchable (no execute bit)', () => {
+    // R5: W_OK alone can pass while the directory lacks search (X_OK) permission.
+    // Without X_OK, Warden cannot open/create the target file inside the directory
+    // even though the directory itself reports writable — the target would then
+    // look absent, producing a false pass.
+    const root = tmpRoot();
+    process.env.HOME = root;
+    const auditDir = join(root, 'audit-no-exec');
+    mkdirSync(auditDir, { recursive: true });
+    writeFile(root, join('.claude', 'warden.yaml'), `auditPath: ${join(auditDir, 'warden-audit.jsonl')}\n`);
+    chmodSync(auditDir, 0o666); // rw- rw- rw-: writable, NOT searchable
+    let result;
+    try {
+      result = checkAuditWritable(makeEnv(root));
+    } finally {
+      chmodSync(auditDir, 0o755);
+    }
+    expect(result!.status).toBe('fail');
+    expect(result!.status).not.toBe('pass');
+    expect(result!.fix).toBeTruthy();
+  });
+
+  it('resolves a relative auditPath against env.cwd, not process.cwd()', () => {
+    const home = tmpRoot();
+    process.env.HOME = tmpRoot(); // isolate from any real ~/.claude/warden.yaml
+    const cwd = tmpRoot();
+    const auditDir = join(cwd, 'relative-audit');
+    mkdirSync(auditDir, { recursive: true });
+    // auditPath is relative; it must resolve against env.cwd (not process.cwd()).
+    // loadConfig reads warden.yaml from env.cwd, so the config lives there too.
+    writeFile(cwd, join('.claude', 'warden.yaml'), 'auditPath: relative-audit/warden-audit.jsonl\n');
+    const env: DiagnoseEnv = { home, cwd, repoRoot: home };
+    const result = checkAuditWritable(env);
+    expect(result.status).toBe('pass');
+    expect(result.detail).toContain(cwd);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -471,5 +508,46 @@ describe('checkVersionSync', () => {
     expect(result.status).toBe('unknown');
     expect(result.status).not.toBe('pass');
     expect(result.fix).toBeTruthy();
+  });
+
+  it('returns unknown (not skip) when a resolved installed plugin root is missing package.json', () => {
+    // R4: an installed plugin whose registry entry resolves (installPath exists on
+    // disk) is a known warden tree, so a missing package.json there is a genuine
+    // problem, not "not a warden tree" — it must report unknown, never skip.
+    const home = tmpRoot();
+    const pluginDir = tmpRoot(); // installed root with NO package.json
+    writeJson(home, join('.claude', 'plugins', 'installed_plugins.json'), {
+      version: 2,
+      plugins: {
+        'warden@https://marketplace.example.com': [{ installPath: pluginDir }],
+      },
+    });
+    const repoRoot = tmpRoot(); // not a warden source tree either
+    const env: DiagnoseEnv = { home, cwd: home, repoRoot };
+    const result = checkVersionSync(env);
+    expect(result.status).toBe('unknown');
+    expect(result.status).not.toBe('skip');
+    expect(result.fix).toBeTruthy();
+  });
+
+  it('still reports an unparseable sibling stamp as unknown when the installed root lacks package.json', () => {
+    // R4 (second half): the early skip used to hide errors in the OTHER stamps.
+    // With package.json absent at a known installed root, plugin.json's own parse
+    // error must still surface.
+    const home = tmpRoot();
+    const pluginDir = tmpRoot();
+    writeFile(pluginDir, join('.claude-plugin', 'plugin.json'), '{ not valid json');
+    writeJson(home, join('.claude', 'plugins', 'installed_plugins.json'), {
+      version: 2,
+      plugins: {
+        'warden@https://marketplace.example.com': [{ installPath: pluginDir }],
+      },
+    });
+    const repoRoot = tmpRoot();
+    const env: DiagnoseEnv = { home, cwd: home, repoRoot };
+    const result = checkVersionSync(env);
+    expect(result.status).toBe('unknown');
+    expect(result.status).not.toBe('skip');
+    expect(result.detail).toContain('plugin.json');
   });
 });
