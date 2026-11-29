@@ -305,7 +305,6 @@ function evaluatePkgRunnerSubcommand(cmd: ParsedCommand, config: WardenConfig, d
 interface RunnerSpec {
   withValue: Set<string>;
   noValue: Set<string>;
-  skipPositionals?: number;
   positionalShape?: RegExp;
   envAssignments?: boolean;
   singleStringArg?: boolean;
@@ -313,6 +312,13 @@ interface RunnerSpec {
 
 /** GNU timeout's accepted DURATION shape: bare/decimal/leading-dot seconds, optional sign, optional exponent, optional unit suffix. */
 const TIMEOUT_DURATION_SHAPE = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?[smhd]?$/;
+
+/** A token that cannot be a real command name: a `KEY=VALUE` assignment GNU env would accept, or a bare numeric/hex/inf/nan literal GNU timeout would accept as a duration. Judging either as a command name would fall through to `defaultDecision`, so callers must fail safe to `ask` instead. */
+const UNRESOLVABLE_INNER_TOKEN = /^[+-]?(0[xX][0-9a-fA-F]+|[\d.,]+([eE][+-]?\d+)?|inf(inity)?|nan)$/i;
+
+function isUnresolvableInnerToken(token: string): boolean {
+  return token.includes('=') || UNRESOLVABLE_INNER_TOKEN.test(token);
+}
 
 const RUNNER_SPECS: Record<string, RunnerSpec> = {
   command: {
@@ -331,7 +337,6 @@ const RUNNER_SPECS: Record<string, RunnerSpec> = {
   timeout: {
     withValue: new Set(['-s', '--signal', '-k', '--kill-after']),
     noValue: new Set(['--foreground', '--preserve-status', '-v', '--verbose']),
-    skipPositionals: 1,
     positionalShape: TIMEOUT_DURATION_SHAPE,
   },
   nohup: {
@@ -367,29 +372,48 @@ function extractInnerCommand(innerCommand: string, innerArgs: string[]): ParseRe
   return innerResult.parseError ? asParseResult(subcommand) : innerResult;
 }
 
+/** Build the fixed "could not be resolved safely" ask detail every unresolvable-inner branch returns. */
+function unresolvedAskDetail(command: string, args: string[], reasonPrefix: string): CommandEvalDetail {
+  return {
+    command, args,
+    decision: 'ask',
+    reason: `${reasonPrefix}: inner command could not be resolved safely`,
+    matchedRule: `${command}:subcommand`,
+  };
+}
+
+/** env -S/--split-string re-splits its value into argv itself; the value is not a single opaque token like -u's, so fail safe to ask rather than mis-resolve it. */
+function checkEnvSplitString(spec: RunnerSpec, command: string, args: string[]): CommandEvalDetail | null {
+  if (!spec.envAssignments) return null;
+  const first = args[0];
+  if (first === '-S' || first === '--split-string' || first?.startsWith('--split-string=')) {
+    return unresolvedAskDetail(command, args, 'env -S');
+  }
+  return null;
+}
+
+/** GNU nice's legacy bare-numeric adjustment form (`nice -10 cmd`), consumed once, before the flag walk. */
+function skipNiceBareAdjustment(spec: RunnerSpec, args: string[]): { walkArgs: string[]; skipped: number } {
+  if (spec === RUNNER_SPECS.nice && /^-\d+$/.test(args[0] ?? '')) {
+    return { walkArgs: args.slice(1), skipped: 1 };
+  }
+  return { walkArgs: args, skipped: 0 };
+}
+
+/** Skip the runner's single DURATION-shaped positional (timeout only); any other spec has none to skip. */
+function skipDurationPositional(spec: RunnerSpec, args: string[], index: number): number {
+  if (!spec.positionalShape) return index;
+  const positional = args[index];
+  return positional !== undefined && spec.positionalShape.test(positional) ? index + 1 : index;
+}
+
 function evaluateRunnerCommand(cmd: ParsedCommand, spec: RunnerSpec, config: WardenConfig, depth: number = 0, cwd?: string): CommandEvalDetail | null {
   const { command, args } = cmd;
 
-  // env -S/--split-string re-splits its value into argv itself; the value is not a
-  // single opaque token like -u's, so fail safe to ask rather than mis-resolve it.
-  if (spec.envAssignments) {
-    const first = args[0];
-    if (first === '-S' || first === '--split-string' || (first?.startsWith('--split-string='))) {
-      return {
-        command, args,
-        decision: 'ask',
-        reason: 'env -S: inner command could not be resolved safely',
-        matchedRule: 'env:subcommand',
-      };
-    }
-  }
+  const splitStringAsk = checkEnvSplitString(spec, command, args);
+  if (splitStringAsk) return splitStringAsk;
 
-  let walkArgs = args;
-  let niceAdjustmentSkipped = 0;
-  if (spec === RUNNER_SPECS.nice && /^-\d+$/.test(args[0] ?? '')) {
-    walkArgs = args.slice(1);
-    niceAdjustmentSkipped = 1;
-  }
+  const { walkArgs, skipped: niceAdjustmentSkipped } = skipNiceBareAdjustment(spec, args);
 
   const { index: walkIndex, unresolved } = skipLeadingFlags(walkArgs, {
     withValue: spec.withValue,
@@ -397,14 +421,7 @@ function evaluateRunnerCommand(cmd: ParsedCommand, spec: RunnerSpec, config: War
     strictUnknown: true,
   });
 
-  if (unresolved) {
-    return {
-      command, args,
-      decision: 'ask',
-      reason: `${command}: inner command could not be resolved safely`,
-      matchedRule: `${command}:subcommand`,
-    };
-  }
+  if (unresolved) return unresolvedAskDetail(command, args, command);
 
   let index = walkIndex + niceAdjustmentSkipped;
 
@@ -418,14 +435,10 @@ function evaluateRunnerCommand(cmd: ParsedCommand, spec: RunnerSpec, config: War
     ? args.slice(0, index).some(a => a === '-x' || a === '--exec')
     : false;
 
-  if (spec.skipPositionals && spec.positionalShape) {
-    const positional = args[index];
-    if (positional !== undefined && spec.positionalShape.test(positional)) {
-      index++;
-    }
-  }
+  index = skipDurationPositional(spec, args, index);
 
   if (index >= args.length) return null;
+  if (isUnresolvableInnerToken(args[index])) return unresolvedAskDetail(command, args, command);
 
   let parsed: ParseResult;
   if (spec.singleStringArg && !execMode) {
