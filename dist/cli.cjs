@@ -15331,6 +15331,21 @@ function generateSubcommandSnippet(command, subcommand) {
 function escapeRegex(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
+function generateMultiSubcommandSnippet(command, subs) {
+  const lines = [
+    "rules:",
+    `  - command: "${command}"`,
+    "    default: ask",
+    "    argPatterns:"
+  ];
+  for (const sub of subs) {
+    lines.push("      - match:");
+    lines.push(`          anyArgMatches: ['^${escapeRegex(sub)}$']`);
+    lines.push("        decision: allow");
+    lines.push(`        description: Allow ${command} ${sub}`);
+  }
+  return lines.join("\n");
+}
 function isSuggestable(g) {
   if (g.decisionSample !== "ask") return false;
   return g.matchedRuleSample === void 0 || g.matchedRuleSample === "default" || g.matchedRuleSample === `${g.command}:default`;
@@ -15342,15 +15357,24 @@ function commandFragments(command, cGroups) {
   for (const g of cGroups) {
     if (g.argShape !== "" && !subs.includes(g.argShape)) subs.push(g.argShape);
   }
+  const bareComment = `# review manually: ${command} asked bare but is rule-gated`;
+  const subFragment = () => subs.length === 1 ? [generateSubcommandSnippet(command, subs[0])] : [generateMultiSubcommandSnippet(command, subs)];
   if (ruleBearing) {
-    if (subs.length >= 1) {
-      return { fragments: subs.map((sub) => generateSubcommandSnippet(command, sub)), comment: null };
+    if (subs.length === 0) {
+      return { fragments: [], comment: bareComment };
     }
-    return { fragments: [], comment: `# review manually: ${command} asked bare but is rule-gated` };
+    return { fragments: subFragment(), comment: hasBare ? bareComment : null };
   }
-  if (hasBare) return { fragments: [generateFullAllowSnippet(command)], comment: null };
-  if (subs.length === 1) return { fragments: [generateSubcommandSnippet(command, subs[0])], comment: null };
-  return { fragments: [generateFullAllowSnippet(command)], comment: null };
+  if (hasBare && subs.length === 0) {
+    return { fragments: [generateFullAllowSnippet(command)], comment: null };
+  }
+  if (hasBare && subs.length > 0) {
+    return {
+      fragments: subFragment(),
+      comment: `# review manually: ${command} asked bare AND with subcommands (${subs.join(", ")}) - no blanket allow emitted`
+    };
+  }
+  return { fragments: subFragment(), comment: null };
 }
 function buildAllowlistSnippet(groups) {
   const commentLines = [];
@@ -15407,10 +15431,10 @@ function formatSuggestionReport(groups, opts) {
   lines.push(`Warden suggest \u2014 ${from} .. ${to}`);
   lines.push(`${totalAskDeny} recurring ask/deny occurrences across ${distinctGroups} commands`);
   lines.push("");
-  lines.push("Top repeated asks:");
+  lines.push("Top repeated ask/deny entries:");
   for (const g of topGroups) {
     const argPart = g.argShape ? ` ${g.argShape}` : "";
-    lines.push(`  ${g.count}x  ${g.command}${argPart}   (${g.sampleReason})`);
+    lines.push(`  ${g.count}x  ${g.command}${argPart}   [${g.decisionSample}] (${g.sampleReason})`);
   }
   lines.push("");
   lines.push("Suggested warden.yaml additions:");
@@ -16134,12 +16158,20 @@ function runSuggest(argv) {
   let since;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "--cwd" && argv[i + 1]) {
+    if (arg === "--cwd") {
+      if (!argv[i + 1]) {
+        process.stderr.write("Error: --cwd requires a value\n");
+        process.exit(1);
+      }
       cwd = argv[i + 1];
       i++;
     } else if (arg === "--json") {
       json = true;
-    } else if (arg === "--top" && argv[i + 1]) {
+    } else if (arg === "--top") {
+      if (!argv[i + 1]) {
+        process.stderr.write("Error: --top requires a value\n");
+        process.exit(1);
+      }
       const raw = argv[i + 1];
       const parsed = parseInt(raw, 10);
       if (!/^\d+$/.test(raw) || parsed <= 0) {
@@ -16148,7 +16180,11 @@ function runSuggest(argv) {
       }
       top = parsed;
       i++;
-    } else if (arg === "--since" && argv[i + 1]) {
+    } else if (arg === "--since") {
+      if (!argv[i + 1]) {
+        process.stderr.write("Error: --since requires a value\n");
+        process.exit(1);
+      }
       since = argv[i + 1];
       i++;
     } else if (arg === "-h" || arg === "--help") {
