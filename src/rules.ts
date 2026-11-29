@@ -315,16 +315,24 @@ const LEGACY_REMOTE_MAP: Record<string, RemoteContext> = {
 
 
 function mergeNonLayerFields(config: WardenConfig, raw: Record<string, unknown>, isProject: boolean): void {
-  // Unified trustedRemotes
+  // trustedRemotes — unified key, gated
   if (Array.isArray(raw.trustedRemotes)) {
-    config.trustedRemotes = [...config.trustedRemotes, ...parseTrustedRemotes(raw.trustedRemotes)];
+    if (isProject) {
+      // still parse (so unknown-key/context scanning still runs and reports),
+      // but never append.
+      parseTrustedRemotes(raw.trustedRemotes);
+    } else {
+      config.trustedRemotes = [...config.trustedRemotes, ...parseTrustedRemotes(raw.trustedRemotes)];
+    }
   }
-  // Legacy keys → convert to trustedRemotes with context
+  // trustedRemotes — legacy keys, gated (deprecation warning still fires)
   for (const [key, context] of Object.entries(LEGACY_REMOTE_MAP)) {
     if (Array.isArray(raw[key])) {
       report(key, `${key} is deprecated, use trustedRemotes with context: "${context}" instead`);
       const targets = parseTrustedList(raw[key] as unknown[], key);
-      config.trustedRemotes = [...config.trustedRemotes, ...targets.map(t => ({ ...t, context }))];
+      if (!isProject) {
+        config.trustedRemotes = [...config.trustedRemotes, ...targets.map(t => ({ ...t, context }))];
+      }
     }
   }
   if (Array.isArray(raw.targetPolicies)) {
