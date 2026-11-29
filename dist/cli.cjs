@@ -12781,6 +12781,35 @@ function skipLeadingFlags(args, spec) {
   }
   return { index: i, unresolved: false };
 }
+function canonicalCaptureKey(flag, groups) {
+  for (const group of groups ?? []) {
+    if (group.has(flag)) return [...group][0];
+  }
+  return flag;
+}
+function consumeFlagToken(args, i, spec, captured, matchedStopToken) {
+  const arg = args[i];
+  const capturable = (flag) => spec.captureFlags?.has(flag) || matchedStopToken !== null && spec.captureFlagsAfter?.has(flag);
+  if (spec.inlineEquals === "generic" && arg.startsWith("--") && arg.includes("=")) {
+    const eq = arg.indexOf("=");
+    const flag = arg.slice(0, eq);
+    if (!spec.inlineEqualsFlags || spec.inlineEqualsFlags.has(flag)) {
+      if (capturable(flag)) {
+        const rawValue = arg.slice(eq + 1);
+        const value = spec.inlineEqualsLossy ? rawValue.split("=")[0] : rawValue;
+        captured.set(canonicalCaptureKey(flag, spec.captureAliasGroups), value);
+      }
+      return i + 1;
+    }
+  }
+  if (spec.withValue.has(arg) || spec.captureFlags?.has(arg) || spec.captureFlagsAfter?.has(arg)) {
+    if (i + 1 < args.length && capturable(arg)) {
+      captured.set(canonicalCaptureKey(arg, spec.captureAliasGroups), args[i + 1]);
+    }
+    return i + 2;
+  }
+  return i + 1;
+}
 function walkToTarget(args, spec) {
   let found = !spec.stopTokens;
   let prefixSeen = !spec.prefixToken;
@@ -12788,7 +12817,6 @@ function walkToTarget(args, spec) {
   let matchedStopToken = null;
   const captured = /* @__PURE__ */ new Map();
   let remaining = [];
-  const capturable = (flag) => spec.captureFlags?.has(flag) || matchedStopToken !== null && spec.captureFlagsAfter?.has(flag);
   let i = 0;
   while (i < args.length) {
     const arg = args[i];
@@ -12797,18 +12825,7 @@ function walkToTarget(args, spec) {
       break;
     }
     if (arg.startsWith("-")) {
-      if (spec.inlineEquals === "generic" && arg.startsWith("--") && arg.includes("=")) {
-        const flag = arg.slice(0, arg.indexOf("="));
-        if (capturable(flag)) captured.set(flag, arg.slice(flag.length + 1));
-        i++;
-        continue;
-      }
-      if (spec.withValue.has(arg) || spec.captureFlags?.has(arg) || spec.captureFlagsAfter?.has(arg)) {
-        if (i + 1 < args.length && capturable(arg)) captured.set(arg, args[i + 1]);
-        i += 2;
-        continue;
-      }
-      i++;
+      i = consumeFlagToken(args, i, spec, captured, matchedStopToken);
       continue;
     }
     if (!found) {
@@ -12818,7 +12835,7 @@ function walkToTarget(args, spec) {
         found = true;
         matchedStopToken = arg;
       } else if (spec.bailOnUnmatchedPositional) {
-        return { found: false, firstPositional: null, matchedStopToken: null, captured: /* @__PURE__ */ new Map(), remaining: [] };
+        return { found: false, bailed: true, firstPositional: null, matchedStopToken: null, captured: /* @__PURE__ */ new Map(), remaining: [] };
       }
       i++;
       continue;
@@ -12830,7 +12847,7 @@ function walkToTarget(args, spec) {
     }
     i++;
   }
-  return { found, firstPositional, matchedStopToken, captured, remaining };
+  return { found, bailed: false, firstPositional, matchedStopToken, captured, remaining };
 }
 
 // src/private-paths.ts
@@ -13946,6 +13963,7 @@ function parseKubectlExecArgs(args) {
   const result = walkToTarget(args, {
     withValue: KUBECTL_FLAGS_WITH_VALUE,
     inlineEquals: "generic",
+    inlineEqualsLossy: true,
     stopAtFirstPositional: false,
     respectDoubleDash: true,
     captureFlags: /* @__PURE__ */ new Set(["--context"])
@@ -13982,14 +14000,16 @@ function parseSpriteExecArgs(args) {
   const result = walkToTarget(args, {
     withValue: SPRITE_FLAGS_WITH_VALUE,
     inlineEquals: "generic",
+    inlineEqualsLossy: true,
     stopTokens: /* @__PURE__ */ new Set(["exec", "x", "console", "c"]),
     bailOnUnmatchedPositional: true,
     stopAtFirstPositional: true,
     respectDoubleDash: false,
-    captureFlags: /* @__PURE__ */ new Set(["-s", "--sprite"])
+    captureFlags: /* @__PURE__ */ new Set(["-s", "--sprite"]),
+    captureAliasGroups: [/* @__PURE__ */ new Set(["-s", "--sprite"])]
   });
   return {
-    spriteName: result.found ? result.captured.get("-s") ?? result.captured.get("--sprite") ?? null : null,
+    spriteName: result.found || !result.bailed ? result.captured.get("-s") ?? null : null,
     remoteArgs: result.remaining
   };
 }
@@ -14022,31 +14042,25 @@ var FLY_SSH_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set([
   "--address"
 ]);
 function parseFlySSHArgs(args) {
-  const expanded = [];
-  for (const arg of args) {
-    if (arg.startsWith("--app=")) {
-      expanded.push("--app", arg.slice(6));
-    } else {
-      expanded.push(arg);
-    }
-  }
-  const result = walkToTarget(expanded, {
+  const result = walkToTarget(args, {
     withValue: FLY_SSH_FLAGS_WITH_VALUE,
-    inlineEquals: "none",
+    inlineEquals: "generic",
+    inlineEqualsFlags: /* @__PURE__ */ new Set(["--app"]),
     prefixToken: "ssh",
     stopTokens: /* @__PURE__ */ new Set(["console", "sftp"]),
     bailOnUnmatchedPositional: false,
     stopAtFirstPositional: false,
     respectDoubleDash: true,
     captureFlags: /* @__PURE__ */ new Set(["-a", "--app"]),
-    captureFlagsAfter: /* @__PURE__ */ new Set(["-C", "--command"])
+    captureFlagsAfter: /* @__PURE__ */ new Set(["-C", "--command"]),
+    captureAliasGroups: [/* @__PURE__ */ new Set(["-a", "--app"]), /* @__PURE__ */ new Set(["-C", "--command"])]
   });
   const isSSH = result.found;
   return {
-    app: isSSH ? result.captured.get("-a") ?? result.captured.get("--app") ?? null : null,
+    app: isSSH ? result.captured.get("-a") ?? null : null,
     remoteArgs: result.remaining,
     isSSH,
-    flyCommand: isSSH ? result.captured.get("-C") ?? result.captured.get("--command") ?? null : null
+    flyCommand: isSSH ? result.captured.get("-C") ?? null : null
   };
 }
 function evaluateFlyRemoteCommand(cmdValue, config, target, depth) {
