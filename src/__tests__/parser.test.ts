@@ -953,3 +953,59 @@ describe('sh -c envPrefixes propagation', () => {
     expect(node!.envPrefixes).toContain('LD_PRELOAD=/a.so');
   });
 });
+
+describe('records input redirect targets', () => {
+  it('lists the < target of a command', () => {
+    expect(parseCommand('sort < input.txt').commands[0].readRedirects).toEqual(['input.txt']);
+    expect(parseCommand('wc -l < /etc/hosts').commands[0].readRedirects).toEqual(['/etc/hosts']);
+  });
+
+  it('lists every < target in source order', () => {
+    const result = parseCommand('cat < first.txt < second.txt');
+    expect(result.commands[0].readRedirects).toEqual(['first.txt', 'second.txt']);
+  });
+
+  it('lists a <> target in both readRedirects and writeRedirects', () => {
+    const cmd = parseCommand('cat <> rw.txt').commands[0];
+    expect(cmd.readRedirects).toEqual(['rw.txt']);
+    expect(cmd.writeRedirects).toEqual(['rw.txt']);
+  });
+
+  it('keeps read and write targets apart on the same command', () => {
+    const cmd = parseCommand('sort < in.txt > out.txt').commands[0];
+    expect(cmd.readRedirects).toEqual(['in.txt']);
+    expect(cmd.writeRedirects).toEqual(['out.txt']);
+  });
+
+  it('leaves readRedirects absent when the command has only write redirects', () => {
+    const cmd = parseCommand('echo hi > out.txt').commands[0];
+    expect(cmd.readRedirects).toBeUndefined();
+    expect(cmd.writeRedirects).toEqual(['out.txt']);
+  });
+
+  it('leaves readRedirects absent when the command has no redirects', () => {
+    expect(parseCommand('ls -la').commands[0].readRedirects).toBeUndefined();
+    expect(parseCommand('').commands).toHaveLength(0);
+  });
+
+  it('does not treat heredoc, herestring or fd duplication as read targets', () => {
+    expect(parseCommand('cat <<EOF\nin.txt\nEOF').commands[0].readRedirects).toBeUndefined();
+    expect(parseCommand('cat <<< in.txt').commands[0].readRedirects).toBeUndefined();
+    expect(parseCommand('cat <&3').commands[0].readRedirects).toBeUndefined();
+  });
+
+  it('assigns each pipeline stage only its own read targets', () => {
+    const result = parseCommand('sort < a.txt | uniq | grep x < b.txt');
+    expect(result.commands.map(c => c.command)).toEqual(['sort', 'uniq', 'grep']);
+    expect(result.commands[0].readRedirects).toEqual(['a.txt']);
+    expect(result.commands[1].readRedirects).toBeUndefined();
+    expect(result.commands[2].readRedirects).toEqual(['b.txt']);
+  });
+
+  it('records the read target of a command inside sh -c', () => {
+    const result = parseCommand('sh -c "sort < inner.txt"');
+    const sort = result.commands.find(c => c.command === 'sort');
+    expect(sort).toBeDefined();
+    expect(sort!.readRedirects).toEqual(['inner.txt']);
+  });
+});
