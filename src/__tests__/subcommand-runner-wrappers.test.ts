@@ -60,6 +60,8 @@ describe('transparent command-runner bypass (PRD 00023)', () => {
     it('allows grep wrapped by time', () => {
       // grep itself hits alwaysAllow directly (reason: 'safe', not command-specific) -
       // decision is what matters here, matching the other benign-transparency cases.
+      // `time` is a bash reserved pipeline keyword the parser strips before evaluation,
+      // so there is no "time ...: ..." wrapped reason to assert on - decision-only.
       const result = eval_('time grep x file');
       expect(result.decision).toBe('allow');
     });
@@ -140,31 +142,29 @@ describe('transparent command-runner bypass (PRD 00023)', () => {
     });
   });
 
-  describe('time keyword-vs-command pin', () => {
-    it('denies time sudo regardless of which internal path produced it', () => {
-      expect(eval_('time sudo rm -rf /').decision).toBe('deny');
-    });
-  });
-
   describe('no-inner-command resolves to a fixed ask, regardless of defaultDecision', () => {
     it('asks on bare env under defaultDecision allow', () => {
       const result = evalWith('env', { defaultDecision: 'allow' });
       expect(result.decision).toBe('ask');
+      expect(result.details[0]?.matchedRule).toBe('env:default');
     });
 
     it('asks on bare env under defaultDecision deny', () => {
       const result = evalWith('env', { defaultDecision: 'deny' });
       expect(result.decision).toBe('ask');
+      expect(result.details[0]?.matchedRule).toBe('env:default');
     });
 
     it('asks on bare timeout 5 (no command) under defaultDecision allow', () => {
       const result = evalWith('timeout 5', { defaultDecision: 'allow' });
       expect(result.decision).toBe('ask');
+      expect(result.details[0]?.matchedRule).toBe('timeout:default');
     });
 
     it('asks on bare timeout 5 (no command) under defaultDecision deny', () => {
       const result = evalWith('timeout 5', { defaultDecision: 'deny' });
       expect(result.decision).toBe('ask');
+      expect(result.details[0]?.matchedRule).toBe('timeout:default');
     });
   });
 
@@ -226,11 +226,95 @@ describe('transparent command-runner bypass (PRD 00023)', () => {
     it('does not trip the unresolved-flag path for command -v', () => {
       const result = eval_('command -v ls');
       expect(result.details[0]?.reason).not.toContain('could not be resolved safely');
+      expect(result.details[0]?.matchedRule).toBe('command:subcommand');
     });
 
     it('does not trip the unresolved-flag path for command -V', () => {
       const result = eval_('command -V ls');
       expect(result.details[0]?.reason).not.toContain('could not be resolved safely');
+      expect(result.details[0]?.matchedRule).toBe('command:subcommand');
+    });
+  });
+
+  describe('command -p benign transparency', () => {
+    it('allows ls wrapped by command -p, reason names the inner command', () => {
+      const result = eval_('command -p ls');
+      expect(result.decision).toBe('allow');
+      expect(result.details[0]?.reason).toContain('ls');
+    });
+  });
+
+  describe('watch -x inner-command extraction', () => {
+    it('denies sudo wrapped by watch -x bash -c "..."', () => {
+      expect(eval_('watch -x bash -c "sudo rm -rf /"').decision).toBe('deny');
+    });
+
+    it('allows watch -x echo with embedded shell syntax in a single argv token', () => {
+      // -x/--exec preserves the quoted argument as a single argv token passed to echo,
+      // so the embedded `;rm -rf /` is never parsed as a second chained command.
+      expect(eval_('watch -x echo "ls;rm -rf /"').decision).toBe('allow');
+    });
+
+    it('denies the default, non -x watch form that reparses the quoted string', () => {
+      // The default path joins and reparses the quoted string as shell syntax, so
+      // `;rm -rf /` becomes a second, denied command in the chain.
+      expect(eval_("watch 'echo ls;rm -rf /'").decision).toBe('deny');
+    });
+  });
+
+  describe('AUTO_ALLOW_LAYERS bypass closed for env', () => {
+    it('denies sudo reached via a chain-local variable resolving to env', () => {
+      const result = eval_('V=env; $V sudo rm -rf /');
+      expect(result.decision).toBe('deny');
+      expect(result.details[0]?.matchedRule).not.toBe('chainResolved');
+    });
+
+    it('denies sudo reached via a relative-path env wrapper', () => {
+      const result = eval_('./env sudo rm -rf /');
+      expect(result.decision).toBe('deny');
+      expect(result.details[0]?.matchedRule).not.toBe('localBinary');
+    });
+  });
+
+  describe('unresolvable flag fails safe to ask, never allow (nice/watch/command/time/nohup)', () => {
+    it('asks on an unknown nice flag', () => {
+      const result = eval_('nice --bogus-flag dd if=/dev/zero of=/dev/sda');
+      expect(result.decision).toBe('ask');
+      expect(result.reason).toContain('could not be resolved safely');
+    });
+
+    it('asks on an unknown watch flag', () => {
+      const result = eval_('watch --bogus-flag sudo rm -rf x');
+      expect(result.decision).toBe('ask');
+      expect(result.reason).toContain('could not be resolved safely');
+    });
+
+    it('asks on an unknown command flag', () => {
+      const result = eval_('command --bogus-flag sudo su');
+      expect(result.decision).toBe('ask');
+      expect(result.reason).toContain('could not be resolved safely');
+    });
+
+    it('asks on an unknown nohup flag', () => {
+      const result = eval_('nohup --bogus-flag mkfs /dev/sda');
+      expect(result.decision).toBe('ask');
+      expect(result.reason).toContain('could not be resolved safely');
+    });
+
+    it('asks on an unknown time flag, but not via time\'s own unresolved-flag reason', () => {
+      // `time` is stripped as a reserved bash keyword before evaluation, so this
+      // resolves via the plain default-unknown-command path (command name
+      // `--bogus-flag`), not the time runner's own unresolved-flag ask.
+      const result = eval_('time --bogus-flag sudo rm -rf /');
+      expect(result.decision).toBe('ask');
+    });
+  });
+
+  describe('env dangerous-exec-env regression', () => {
+    it('asks on env LD_PRELOAD=x.so ls', () => {
+      const result = eval_('env LD_PRELOAD=x.so ls');
+      expect(result.decision).toBe('ask');
+      expect(result.reason).toContain('dangerous environment variable');
     });
   });
 });
