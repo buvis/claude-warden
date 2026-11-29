@@ -4,9 +4,7 @@ import { isInside } from './private-paths';
 import type { ParsedCommand } from './types';
 
 export interface ProjectCliMatch {
-  /** Final resolved real path of the binary (symlinks followed). */
   realPath: string;
-  /** The project root it was found contained in. */
   projectRoot: string;
 }
 
