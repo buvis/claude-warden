@@ -289,6 +289,25 @@ When multiple policies match, the most restrictive wins (deny > ask > allow).
 | `commands` | `[string]` | all | Restrict policy to specific commands |
 | `reason` | string | | Shown to user on deny |
 
+## Private paths
+
+```yaml
+privatePaths:
+  roots:
+    - ~/vault
+  commands:
+    - command: bim
+      allowSubcommands: [create]
+      valueFlags: [--config]
+```
+
+Asks (or, on Codex and in unattended runs, denies) before any tool - Bash,
+`Read`/`Edit`/`Write`/`MultiEdit`/`NotebookEdit`, `Grep`/`Glob`, or an
+MCP tool's structured args - reads inside a configured private root.
+**User-scope only**: setting `privatePaths` in a project config is ignored
+with a warning. See [Private Paths](private-paths.md) for the full field
+reference, coverage, and known gaps.
+
 ## Complete example
 
 ```yaml

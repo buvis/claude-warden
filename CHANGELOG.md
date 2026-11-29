@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **private-paths**: ask before any tool reads a configured private root
+
 ### Fixed
 
 - **diagnose**: `audit-writable` now validates the resolved audit target file itself, not just its parent directory — an unwritable or non-regular-file audit target now fails instead of passing

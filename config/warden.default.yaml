@@ -135,6 +135,20 @@ notifyOnDeny: true
 #     pattern: "https://*.prod.*"
 #     decision: deny
 
+# Private paths (user-scope only - ignored with a warning in a project
+# config). Asks (or, on Codex and in unattended runs, denies) before any
+# tool - Bash, Read/Edit/Write/MultiEdit/NotebookEdit, Grep/Glob, or an MCP
+# tool's structured args - reads inside a configured private root.
+# See docs/guide/private-paths.md for coverage and known gaps.
+#
+# privatePaths:
+#   roots:
+#     - ~/vault
+#   commands:
+#     - command: bim
+#       allowSubcommands: [create]
+#       valueFlags: [--config]
+
 # Command-specific rules (override built-in rules by command name).
 # The first scope (project > user > default) with a rule for a given command wins.
 #

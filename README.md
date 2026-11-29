@@ -21,6 +21,10 @@ Hooks into Claude Code's `PreToolUse` event. Parses every command through [unbas
 | `sudo rm -rf /` | Prompted | Auto-denied (sudo is blocked) |
 | `ssh devserver cat /etc/hosts` | Prompted | Auto-allowed (trusted host + safe cmd) |
 
+Also asks before any tool - Bash, `Read`/`Edit`/`Write`/`Grep`/`Glob`, or an
+MCP tool - reads a configured private-paths root (a notes vault, secrets
+directory). See [Private Paths](docs/guide/private-paths.md).
+
 ## Install
 
 Two commands inside Claude Code:
