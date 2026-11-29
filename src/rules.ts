@@ -419,7 +419,8 @@ function mergeNonLayerFields(config: WardenConfig, raw: Record<string, unknown>,
   }
   if (raw.trustedContextOverrides && typeof raw.trustedContextOverrides === 'object') {
     const overrides = raw.trustedContextOverrides as Record<string, unknown>;
-    const layer = extractLayer(overrides, 'trustedContextOverrides');
+    const extracted = extractLayer(overrides, 'trustedContextOverrides');
+    const layer = isProject ? filterProjectLayer(extracted) : extracted;
     // Merge with existing overrides (later config wins by prepending)
     if (config.trustedContextOverrides) {
       config.trustedContextOverrides = {
