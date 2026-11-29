@@ -165,10 +165,10 @@ describe('mergeNonLayerFields: project-config gating', () => {
       expect(config[field]).toBe(false);
     });
 
-    it('project false with no user value has zero effect and stays at the false default', () => {
+    it('project false with no user value has zero effect and stays at the (true) default', () => {
       writeProject(`${field}: false\n`);
       const config: WardenConfig = loadConfig(projDir);
-      expect(config[field]).toBe(false);
+      expect(config[field]).toBe(true);
     });
   });
 });
