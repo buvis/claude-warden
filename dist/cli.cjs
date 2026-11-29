@@ -3917,6 +3917,13 @@ function scanWordPart(part, result) {
       if (part.replace?.replacement) collectExpansionsFromWord(part.replace.replacement, result);
       break;
     case "ArithmeticExpansion":
+      if (/\$\((?!\()|`/.test(part.text)) {
+        result.incomplete = true;
+        result.incompleteNodeTypes ??= [];
+        if (!result.incompleteNodeTypes.includes("ArithmeticExpansion")) {
+          result.incompleteNodeTypes.push("ArithmeticExpansion");
+        }
+      }
       break;
   }
 }
@@ -14378,6 +14385,10 @@ function evaluatePkgRunnerSubcommand(cmd, config, depth, cwd) {
   };
 }
 var TIMEOUT_DURATION_SHAPE = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?[smhd]?$/;
+var UNRESOLVABLE_INNER_TOKEN = /^[+-]?(0[xX][0-9a-fA-F]+|[\d.,]+([eE][+-]?\d+)?|inf(inity)?|nan)$/i;
+function isUnresolvableInnerToken(token) {
+  return token.includes("=") || UNRESOLVABLE_INNER_TOKEN.test(token);
+}
 var RUNNER_SPECS = {
   command: {
     withValue: /* @__PURE__ */ new Set(),
@@ -14395,7 +14406,6 @@ var RUNNER_SPECS = {
   timeout: {
     withValue: /* @__PURE__ */ new Set(["-s", "--signal", "-k", "--kill-after"]),
     noValue: /* @__PURE__ */ new Set(["--foreground", "--preserve-status", "-v", "--verbose"]),
-    skipPositionals: 1,
     positionalShape: TIMEOUT_DURATION_SHAPE
   },
   nohup: {
@@ -14438,40 +14448,45 @@ function extractInnerCommand(innerCommand, innerArgs) {
   const innerResult = parseCommand(subcommand.args[1]);
   return innerResult.parseError ? asParseResult(subcommand) : innerResult;
 }
+function unresolvedAskDetail(command, args, reasonPrefix) {
+  return {
+    command,
+    args,
+    decision: "ask",
+    reason: `${reasonPrefix}: inner command could not be resolved safely`,
+    matchedRule: `${command}:subcommand`
+  };
+}
+function checkEnvSplitString(spec, command, args) {
+  if (!spec.envAssignments) return null;
+  const first = args[0];
+  if (first === "-S" || first === "--split-string" || first?.startsWith("--split-string=")) {
+    return unresolvedAskDetail(command, args, "env -S");
+  }
+  return null;
+}
+function skipNiceBareAdjustment(spec, args) {
+  if (spec === RUNNER_SPECS.nice && /^-\d+$/.test(args[0] ?? "")) {
+    return { walkArgs: args.slice(1), skipped: 1 };
+  }
+  return { walkArgs: args, skipped: 0 };
+}
+function skipDurationPositional(spec, args, index) {
+  if (!spec.positionalShape) return index;
+  const positional = args[index];
+  return positional !== void 0 && spec.positionalShape.test(positional) ? index + 1 : index;
+}
 function evaluateRunnerCommand(cmd, spec, config, depth = 0, cwd) {
   const { command, args } = cmd;
-  if (spec.envAssignments) {
-    const first = args[0];
-    if (first === "-S" || first === "--split-string" || first?.startsWith("--split-string=")) {
-      return {
-        command,
-        args,
-        decision: "ask",
-        reason: "env -S: inner command could not be resolved safely",
-        matchedRule: "env:subcommand"
-      };
-    }
-  }
-  let walkArgs = args;
-  let niceAdjustmentSkipped = 0;
-  if (spec === RUNNER_SPECS.nice && /^-\d+$/.test(args[0] ?? "")) {
-    walkArgs = args.slice(1);
-    niceAdjustmentSkipped = 1;
-  }
+  const splitStringAsk = checkEnvSplitString(spec, command, args);
+  if (splitStringAsk) return splitStringAsk;
+  const { walkArgs, skipped: niceAdjustmentSkipped } = skipNiceBareAdjustment(spec, args);
   const { index: walkIndex, unresolved } = skipLeadingFlags(walkArgs, {
     withValue: spec.withValue,
     noValue: spec.noValue,
     strictUnknown: true
   });
-  if (unresolved) {
-    return {
-      command,
-      args,
-      decision: "ask",
-      reason: `${command}: inner command could not be resolved safely`,
-      matchedRule: `${command}:subcommand`
-    };
-  }
+  if (unresolved) return unresolvedAskDetail(command, args, command);
   let index = walkIndex + niceAdjustmentSkipped;
   if (spec.envAssignments) {
     while (index < args.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(args[index])) {
@@ -14479,13 +14494,9 @@ function evaluateRunnerCommand(cmd, spec, config, depth = 0, cwd) {
     }
   }
   const execMode = spec.singleStringArg ? args.slice(0, index).some((a) => a === "-x" || a === "--exec") : false;
-  if (spec.skipPositionals && spec.positionalShape) {
-    const positional = args[index];
-    if (positional !== void 0 && spec.positionalShape.test(positional)) {
-      index++;
-    }
-  }
+  index = skipDurationPositional(spec, args, index);
   if (index >= args.length) return null;
+  if (isUnresolvableInnerToken(args[index])) return unresolvedAskDetail(command, args, command);
   let parsed;
   if (spec.singleStringArg && !execMode) {
     const joined = args.slice(index).join(" ");
