@@ -146,6 +146,7 @@ export interface WardenConfig {
    * scripts to. Defaults to `/tmp`. Only used when `sessionGuidance` is unset.
    */
   tempScriptDir?: string;
+  privatePaths?: import('./private-paths').PrivatePathsConfig;
   warnings?: ConfigWarning[];
 }
 
@@ -182,6 +183,10 @@ export interface HookInput {
     | 'bypassPermissions';
   /** SessionStart-only: reason the session is (re)starting. */
   source?: 'startup' | 'resume' | 'clear' | 'compact';
+  /** PreToolUse-only; identifies the call for audit `call`. */
+  tool_use_id?: string;
+  /** Present only on a Codex payload; its presence is the host discriminator. */
+  turn_id?: string;
 }
 
 export interface HookOutput {

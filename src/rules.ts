@@ -15,6 +15,7 @@ import {
   KNOWN_ENDPOINT_POLICY_KEYS, KNOWN_TOP_LEVEL_KEYS,
   nearestKey,
 } from './config-schema';
+import { parsePrivatePaths } from './private-paths';
 
 const VALID_DECISIONS = new Set(['allow', 'deny', 'ask']);
 function isValidDecision(value: string): value is 'allow' | 'deny' | 'ask' {
@@ -100,12 +101,12 @@ export function loadConfig(cwd?: string): WardenConfig {
     if (userResult) {
       currentFile = userResult.path;
       scanKeys(userResult.raw, KNOWN_TOP_LEVEL_KEYS, '');
-      mergeNonLayerFields(config, userResult.raw);
+      mergeNonLayerFields(config, userResult.raw, false);
     }
     if (workspaceResult) {
       currentFile = workspaceResult.path;
       scanKeys(workspaceResult.raw, KNOWN_TOP_LEVEL_KEYS, '');
-      mergeNonLayerFields(config, workspaceResult.raw);
+      mergeNonLayerFields(config, workspaceResult.raw, true);
     }
 
     config.warnings = warnings;
@@ -305,7 +306,7 @@ const LEGACY_REMOTE_MAP: Record<string, RemoteContext> = {
 };
 
 
-function mergeNonLayerFields(config: WardenConfig, raw: Record<string, unknown>): void {
+function mergeNonLayerFields(config: WardenConfig, raw: Record<string, unknown>, isProject: boolean): void {
   // Unified trustedRemotes
   if (Array.isArray(raw.trustedRemotes)) {
     config.trustedRemotes = [...config.trustedRemotes, ...parseTrustedRemotes(raw.trustedRemotes)];
@@ -355,6 +356,15 @@ function mergeNonLayerFields(config: WardenConfig, raw: Record<string, unknown>)
   }
   if (typeof raw.auditAllowDecisions === 'boolean') {
     config.auditAllowDecisions = raw.auditAllowDecisions;
+  }
+  if ('privatePaths' in raw) {
+    if (isProject) {
+      report('privatePaths', 'privatePaths is user-scope only; ignored in project config');
+    } else {
+      const { config: privatePaths, warnings } = parsePrivatePaths(raw.privatePaths, process.env);
+      config.privatePaths = privatePaths;
+      for (const w of warnings) report('privatePaths', w);
+    }
   }
   if (raw.trustedContextOverrides && typeof raw.trustedContextOverrides === 'object') {
     const overrides = raw.trustedContextOverrides as Record<string, unknown>;

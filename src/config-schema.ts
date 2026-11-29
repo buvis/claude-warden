@@ -137,6 +137,7 @@ export const WARDEN_CONFIG_FIELD_ORIGIN: Record<keyof WardenConfig, 'raw' | 'lay
   auditAllowDecisions: 'raw',
   sessionGuidance: 'raw',
   tempScriptDir: 'raw',
+  privatePaths: 'raw',
 };
 
 const RAW_KEYS = new Set(
