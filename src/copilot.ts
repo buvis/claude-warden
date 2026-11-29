@@ -1,6 +1,13 @@
-import { wardenEval } from './core';
+import { wardenEvalWithConfig } from './core';
+import { loadConfig } from './rules';
 import { readStdin } from './stdin';
+import { parseCommand } from './parser';
+import { commandPrivateHit, privateDecision } from './private-paths';
+import type { PrivatePathsConfig } from './private-paths';
+import { logPrivateDecision } from './audit';
 import type { Decision } from './types';
+
+const EMPTY_PRIVATE_PATHS: PrivatePathsConfig = { roots: [], rootsReal: [], commands: [] };
 
 interface CopilotHookInput {
   timestamp: number;
@@ -50,7 +57,26 @@ async function main() {
     process.exit(0);
   }
 
-  const result = wardenEval(command, { cwd: input.cwd });
+  const config = loadConfig(input.cwd);
+
+  const parsed = parseCommand(command);
+  const privateHit = parsed.parseError
+    ? true
+    : commandPrivateHit(parsed, input.cwd, config.privatePaths ?? EMPTY_PRIVATE_PATHS, process.env);
+  if (privateHit) {
+    const decision = privateDecision('copilot', process.env);
+    logPrivateDecision(config, {
+      sid: 'copilot',
+      host: 'copilot',
+      tool: 'bash',
+      call: null,
+      decision,
+    });
+    output(decision, '[warden] private-path: bash touches a private root');
+    process.exit(0);
+  }
+
+  const result = wardenEvalWithConfig(command, config, input.cwd);
 
   output(result.decision, `[warden] ${result.reason}`);
   process.exit(0);

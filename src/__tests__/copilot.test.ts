@@ -1,13 +1,20 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { execFileSync } from 'child_process';
-import { resolve } from 'path';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'fs';
+import { tmpdir } from 'os';
+import { join, resolve } from 'path';
 
 const COPILOT_BIN = resolve(__dirname, '../../dist/copilot.cjs');
 
-function copilot(toolName: string, command: string): { stdout: string; exitCode: number } {
+function copilot(
+  toolName: string,
+  command: string,
+  cwd: string = process.cwd(),
+  env: NodeJS.ProcessEnv = {},
+): { stdout: string; exitCode: number } {
   const input = JSON.stringify({
     timestamp: Date.now(),
-    cwd: process.cwd(),
+    cwd,
     toolName,
     toolArgs: JSON.stringify({ command }),
   });
@@ -16,6 +23,9 @@ function copilot(toolName: string, command: string): { stdout: string; exitCode:
       input,
       encoding: 'utf-8',
       timeout: 5000,
+      // Never let an ambient WARDEN_UNATTENDED (e.g. this very autopilot
+      // loop session) skew the expected ask/deny outcome.
+      env: { ...process.env, WARDEN_UNATTENDED: '', ...env },
     });
     return { stdout, exitCode: 0 };
   } catch (err: any) {
@@ -64,5 +74,78 @@ describe('Copilot CLI adapter', () => {
     expect(output.hookSpecificOutput).toBeUndefined();
     expect(output.permissionDecision).toBeDefined();
     expect(output.permissionDecisionReason).toBeDefined();
+  });
+});
+
+describe('Copilot CLI adapter: private-paths gate', () => {
+  let vaultDir: string;
+  let projectDir: string;
+  let auditPath: string;
+
+  beforeEach(() => {
+    vaultDir = mkdtempSync(join(tmpdir(), 'warden-pp-copilot-vault-'));
+    projectDir = mkdtempSync(join(tmpdir(), 'warden-pp-copilot-project-'));
+    auditPath = join(mkdtempSync(join(tmpdir(), 'warden-pp-copilot-audit-')), 'audit.jsonl');
+
+    // privatePaths is user-scope only (rules.ts): <HOME>/.claude/warden.yaml.
+    const userConfigDir = join(process.env.HOME!, '.claude');
+    mkdirSync(userConfigDir, { recursive: true });
+    writeFileSync(
+      join(userConfigDir, 'warden.yaml'),
+      `audit: true\nauditPath: ${JSON.stringify(auditPath)}\nprivatePaths:\n  roots:\n    - ${JSON.stringify(vaultDir)}\n`,
+    );
+  });
+
+  afterEach(() => {
+    rmSync(vaultDir, { recursive: true, force: true });
+    rmSync(projectDir, { recursive: true, force: true });
+    rmSync(join(process.env.HOME!, '.claude', 'warden.yaml'), { force: true });
+  });
+
+  function readAuditLines(): Array<Record<string, unknown>> {
+    if (!existsSync(auditPath)) return [];
+    return readFileSync(auditPath, 'utf-8')
+      .split('\n')
+      .filter(Boolean)
+      .map(line => JSON.parse(line));
+  }
+
+  it('asks on a private-path hit (attended)', () => {
+    const { stdout, exitCode } = copilot('bash', `cat ${vaultDir}/secret.md`, projectDir);
+    expect(exitCode).toBe(0);
+    const output = parseCopilotOutput(stdout);
+    expect(output.permissionDecision).toBe('ask');
+    expect(output.permissionDecisionReason).toContain('private-path');
+  });
+
+  it('denies a private-path hit when unattended', () => {
+    const { stdout, exitCode } = copilot('bash', `cat ${vaultDir}/secret.md`, projectDir, {
+      WARDEN_UNATTENDED: '1',
+    });
+    expect(exitCode).toBe(0);
+    const output = parseCopilotOutput(stdout);
+    expect(output.permissionDecision).toBe('deny');
+  });
+
+  it('writes a private-path audit line with host copilot and call null', () => {
+    copilot('bash', `cat ${vaultDir}/secret.md`, projectDir);
+    const lines = readAuditLines();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({
+      host: 'copilot',
+      tool: 'bash',
+      call: null,
+      decision: 'ask',
+      reason: 'private-path',
+    });
+  });
+
+  it('leaves a non-hitting command to the normal rules pipeline (no private audit line)', () => {
+    const { stdout, exitCode } = copilot('bash', 'ls -la', projectDir);
+    expect(exitCode).toBe(0);
+    const output = parseCopilotOutput(stdout);
+    expect(output.permissionDecision).toBe('allow');
+    expect(output.permissionDecisionReason).not.toContain('private-path');
+    expect(readAuditLines()).toHaveLength(0);
   });
 });
