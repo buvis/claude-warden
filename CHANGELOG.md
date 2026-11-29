@@ -7,6 +7,10 @@
 - **private-paths**: ask before any tool reads a configured private root
 - **ci**: fail CI when the committed `dist/` bundles are stale relative to a fresh `pnpm run build`
 
+### Changed
+
+- **remote-exec**: ssh, docker exec, kubectl exec, sprite exec, and fly ssh console now share one target-walking primitive (`walkToTarget`) instead of five hand-written argv loops; no behavior change
+
 ### Fixed
 
 - **parser**: recognize `-c` bundled into a short flag group (`bash -lc`, `sh -ec`) or appearing after a leading long flag (`bash --norc -c`), recursing into the real inner command instead of misreading it as a nonexistent script path
