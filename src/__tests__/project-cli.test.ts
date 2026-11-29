@@ -71,6 +71,8 @@ describe('findProjectRoot', () => {
     const worktree = repo(join(base, 'worktree'), 'file');
     mkdirSync(join(clone, 'src', 'deep'), { recursive: true });
     mkdirSync(join(worktree, 'pkg'), { recursive: true });
+    mkdirSync(join(clone, 'a', 'b', 'c', 'd'), { recursive: true });
+    expect(findProjectRoot(join(clone, 'a', 'b', 'c', 'd'))).toBe(clone);
     expect(findProjectRoot(join(clone, 'src', 'deep'))).toBe(clone);
     expect(findProjectRoot(clone)).toBe(clone);
     expect(findProjectRoot(join(worktree, 'pkg'))).toBe(worktree);
@@ -110,6 +112,9 @@ describe('findProjectRoot', () => {
     writeFileSync(join(plain, '.gitmodules'), '');
     expect(findProjectRoot(plain)).toBeNull();
     expect(findProjectRoot(base)).toBeNull();
+    // A cwd that does not exist is null, not a throw.
+    expect(existsSync(join(base, 'missing'))).toBe(false);
+    expect(findProjectRoot(join(base, 'missing'))).toBeNull();
     // Same shape, one level up gains a real .git: now it is found.
     mkdirSync(join(base, 'plain', '.git'));
     expect(findProjectRoot(plain)).toBe(join(base, 'plain'));
@@ -186,7 +191,15 @@ describe('resolveProjectCli: PATH search order', () => {
     exe(join(noExec, 'arm'), 0o644);
     const fileEntry = exe(join(base, 'not-a-dir'));
     const missing = join(base, 'no', 'such', 'dir');
-    const env = pathEnv(missing, fileEntry, noExec, inBin);
+    // A directory named arm has x bits but is not an executable file.
+    const dirMatch = join(base, 'dirs');
+    mkdirSync(join(dirMatch, 'arm'), { recursive: true });
+    chmodSync(join(dirMatch, 'arm'), 0o755);
+    // A dangling arm symlink is skipped, not a throw.
+    const dangling = join(base, 'dangling');
+    link(join(base, 'nowhere', 'arm'), join(dangling, 'arm'));
+    expect(existsSync(join(dangling, 'arm'))).toBe(false);
+    const env = pathEnv(missing, fileEntry, noExec, dirMatch, dangling, inBin);
     expect(resolveProjectCli(cmdOf('arm'), proj, env)).toEqual({ realPath: inside, projectRoot: proj });
   });
 
@@ -194,11 +207,20 @@ describe('resolveProjectCli: PATH search order', () => {
     makeBase();
     const proj = repo(join(base, 'proj'));
     const bin = join(proj, '.venv', 'bin');
-    const otherOnly = exe(join(bin, 'arm'), 0o604);
+    const env = pathEnv(bin);
+    const classified = {
+      arm: exe(join(bin, 'arm'), 0o601), // other only
+      own: exe(join(bin, 'own'), 0o700), // owner only
+      grp: exe(join(bin, 'grp'), 0o710), // group only
+      og: exe(join(bin, 'og'), 0o750), // owner and group, no other
+    };
     exe(join(bin, 'zed'), 0o644);
-    expect(resolveProjectCli(cmdOf('arm'), proj, pathEnv(bin)))
-      .toEqual({ realPath: otherOnly, projectRoot: proj });
-    expect(resolveProjectCli(cmdOf('zed'), proj, pathEnv(bin))).toBeNull();
+    exe(join(bin, 'nil'), 0o600);
+    for (const [name, realPath] of Object.entries(classified)) {
+      expect(resolveProjectCli(cmdOf(name), proj, env)).toEqual({ realPath, projectRoot: proj });
+    }
+    expect(resolveProjectCli(cmdOf('zed'), proj, env)).toBeNull();
+    expect(resolveProjectCli(cmdOf('nil'), proj, env)).toBeNull();
   });
 
   it('returns null when PATH is empty, unset, or has no match', () => {
@@ -238,6 +260,10 @@ describe('resolveProjectCli: symlink resolution', () => {
     link(realInside, join(bin, 'arm'));
     expect(resolveProjectCli(cmdOf('arm'), proj, pathEnv(bin)))
       .toEqual({ realPath: realInside, projectRoot: proj });
+    // Contained link to a non-executable target: the target's mode decides, not the link's.
+    const plainTarget = exe(join(proj, 'tools', 'plain'), 0o644);
+    link(plainTarget, join(bin, 'plain'));
+    expect(resolveProjectCli(cmdOf('plain'), proj, pathEnv(bin))).toBeNull();
   });
 
   it('follows every hop of a symlink chain before the containment check', () => {
@@ -270,6 +296,10 @@ describe('resolveProjectCli: symlink resolution', () => {
     link('../../proj/target/debug/arm', join(base, 'home', 'rel', 'arm'));
     expect(resolveProjectCli(cmdOf('arm'), proj, pathEnv(join(base, 'home', 'rel'))))
       .toEqual({ realPath: target, projectRoot: proj });
+    // A shim to a non-executable project file does not classify.
+    const plain = exe(join(proj, 'target', 'debug', 'plain'), 0o644);
+    link(plain, join(shims, 'plain'));
+    expect(resolveProjectCli(cmdOf('plain'), proj, pathEnv(shims))).toBeNull();
   });
 });
 
@@ -285,6 +315,7 @@ describe('resolveProjectCli: project root and invocation form', () => {
     const arm = exe(join(bin, 'arm'));
     expect(findProjectRoot(noRepo)).toBeNull();
     expect(resolveProjectCli(cmdOf('arm'), noRepo, pathEnv(bin))).toBeNull();
+    expect(resolveProjectCli(cmdOf('arm'), join(base, 'missing'), pathEnv(bin))).toBeNull();
     expect(resolveProjectCli(cmdOf('arm'), projB, pathEnv(bin))).toBeNull();
     expect(resolveProjectCli(cmdOf('arm'), projA, pathEnv(bin)))
       .toEqual({ realPath: arm, projectRoot: projA });
