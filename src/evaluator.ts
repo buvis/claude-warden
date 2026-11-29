@@ -12,6 +12,7 @@ import { matchesDangerousEnv } from './env-danger';
 import { trySubcommandRunner } from './subcommand-runner';
 import { tryScriptEval } from './script-eval';
 import { writeScopeState, writeScopeBreach } from './write-scope';
+import { resolveProjectCli } from './project-cli';
 
 /** Safely test a regex pattern, returning false on invalid patterns. */
 function safeRegexTest(pattern: string, input: string): boolean {
@@ -208,6 +209,19 @@ const commandRulesLayer: DecisionLayer = ({ cmd, config }) => {
   return merged ? evaluateRule(cmd, merged) : null;
 };
 
+// Last rung before the configured default: an otherwise-unknown bare command whose
+// PATH-resolved executable lies inside the cwd's project root. Never allows under
+// defaultDecision 'deny'; with no cwd it defers (no process.cwd() fallback).
+const projectCliLayer: DecisionLayer = ({ cmd, config, cwd }) => {
+  if (!cwd) return null;
+  const match = resolveProjectCli(cmd, cwd, process.env);
+  if (!match) return null;
+  if (config.projectCliDefault === 'allow' && config.defaultDecision !== 'deny') {
+    return { command: cmd.command, args: cmd.args, decision: 'allow', reason: 'project-cli', matchedRule: 'project-cli' };
+  }
+  return { command: cmd.command, args: cmd.args, decision: 'ask', reason: `project CLI: ${match.realPath} (repo-built tool)`, matchedRule: 'project-cli' };
+};
+
 // Explicit user policy is always evaluated first.
 const PRE_LAYERS: DecisionLayer[] = [scopedAlwaysPolicy, targetPolicyLayer];
 
@@ -224,7 +238,7 @@ export function evaluateCommand(cmd: ParsedCommand, config: WardenConfig, depth:
 
   const autoAllow = config.defaultDecision === 'deny' ? [] : AUTO_ALLOW_LAYERS;
   let result: CommandEvalDetail | null = null;
-  for (const layer of [...PRE_LAYERS, ...autoAllow, ...RESOLVE_LAYERS]) {
+  for (const layer of [...PRE_LAYERS, ...autoAllow, ...RESOLVE_LAYERS, projectCliLayer]) {
     const r = layer(ctx);
     if (r) {
       result = r;

@@ -329,6 +329,11 @@ function mergeNonLayerFields(config: WardenConfig, raw: Record<string, unknown>,
       report('defaultDecision', `invalid defaultDecision "${raw.defaultDecision}", ignoring`);
     }
   }
+  if (raw.projectCliDefault === 'ask' || raw.projectCliDefault === 'allow') {
+    config.projectCliDefault = raw.projectCliDefault;
+  } else if (raw.projectCliDefault !== undefined) {
+    report('projectCliDefault', `invalid projectCliDefault ${JSON.stringify(raw.projectCliDefault)} (expected "ask" or "allow"), ignoring`);
+  }
   if (typeof raw.askOnSubshell === 'boolean') {
     config.askOnSubshell = raw.askOnSubshell;
   }

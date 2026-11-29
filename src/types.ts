@@ -128,6 +128,12 @@ export interface WardenConfig {
   targetPolicies: TargetPolicy[];
   trustedContextOverrides?: ConfigLayer;
   defaultDecision: Decision;
+  /**
+   * Decision for an unknown bare command whose PATH-resolved executable lies
+   * inside the cwd's project root. `allow` never applies under
+   * `defaultDecision: 'deny'` (it asks instead). Unset behaves as `ask`.
+   */
+  projectCliDefault?: 'ask' | 'allow';
   askOnSubshell: boolean;
   notifyOnAsk: boolean;
   notifyOnDeny: boolean;

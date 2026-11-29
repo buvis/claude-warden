@@ -129,6 +129,7 @@ export const WARDEN_CONFIG_FIELD_ORIGIN: Record<keyof WardenConfig, 'raw' | 'lay
   targetPolicies: 'raw',
   trustedContextOverrides: 'raw',
   defaultDecision: 'raw',
+  projectCliDefault: 'raw',
   askOnSubshell: 'raw',
   notifyOnAsk: 'raw',
   notifyOnDeny: 'raw',

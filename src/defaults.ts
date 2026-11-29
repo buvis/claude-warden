@@ -124,6 +124,7 @@ export const DEFAULT_SESSION_GUIDANCE = buildDefaultSessionGuidance(DEFAULT_TEMP
 
 export const DEFAULT_CONFIG: WardenConfig = {
   defaultDecision: 'ask',
+  projectCliDefault: 'ask',
   askOnSubshell: true,
   notifyOnAsk: true,
   notifyOnDeny: true,
