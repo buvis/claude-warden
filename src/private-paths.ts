@@ -1,5 +1,5 @@
 import { realpathSync, statSync } from 'fs';
-import { basename, dirname, isAbsolute, join, resolve } from 'path';
+import { basename, isAbsolute, resolve } from 'path';
 import { skipLeadingFlags } from './args';
 import { parseCommand } from './parser';
 import type { ParsedCommand, ParseResult } from './types';
@@ -25,22 +25,6 @@ function expandHome(root: string, home: string | undefined): string {
   return root.replace(HOME_PREFIX, `${home}/`);
 }
 
-// Real path of the deepest existing ancestor, plus the missing tail.
-function realpathLenient(p: string): string {
-  let head = p;
-  const tail: string[] = [];
-  for (;;) {
-    try {
-      return join(realpathSync(head), ...tail);
-    } catch {
-      const parent = dirname(head);
-      if (parent === head) return p;
-      tail.unshift(basename(head));
-      head = parent;
-    }
-  }
-}
-
 /** Parse `raw.privatePaths`; returns the config plus any warnings (empty roots/commands is a no-op config). */
 export function parsePrivatePaths(
   raw: unknown,
@@ -64,7 +48,7 @@ export function parsePrivatePaths(
     }
     const root = resolve(expanded);
     config.roots.push(root);
-    config.rootsReal.push(realpathLenient(root));
+    config.rootsReal.push(realpathFollow(root));
   });
 
   const commands = Array.isArray(obj.commands) ? obj.commands : [];
@@ -83,11 +67,17 @@ export function parsePrivatePaths(
 }
 
 export const RECURSIVE_COMMANDS: ReadonlySet<string> = new Set(['rg', 'fd', 'find', 'tree']);
-export const MCP_WALK_MAX_DEPTH = 6;
 
 /** Component-wise containment: `path` is `root` or lives below it. */
 function isInside(path: string, root: string): boolean {
   return path === root || path.startsWith(root.endsWith('/') ? root : root + '/');
+}
+
+// Join without lexically collapsing `..` or `.`, so a `..` that follows a
+// symlink component still reaches the real filesystem resolver below.
+function joinLiteral(cwd: string, p: string): string {
+  if (isAbsolute(p)) return p;
+  return cwd.endsWith('/') ? cwd + p : `${cwd}/${p}`;
 }
 
 /** 'inside' | 'above' | 'outside'. '~user' (unresolvable) counts as 'inside'. */
@@ -101,7 +91,17 @@ export function classifyPath(
   const expanded = expandHome(candidate, env.HOME);
   if (expanded.startsWith('~')) return 'inside';
   const abs = resolve(cwd, expanded);
-  const forms = [abs, realpathFollow(abs)];
+  const litAbs = joinLiteral(cwd, expanded);
+  let real: string;
+  try {
+    // Native realpath resolves symlinks and `..` against the actual
+    // filesystem, honoring a `..` that follows a symlink component -
+    // `resolve()` above would have collapsed it away lexically first.
+    real = realpathSync.native(litAbs);
+  } catch {
+    real = realpathFollow(abs);
+  }
+  const forms = [abs, real];
   const roots = [...config.roots, ...config.rootsReal];
   if (forms.some(p => roots.some(r => isInside(p, r)))) return 'inside';
   if (forms.some(p => roots.some(r => isInside(r, p)))) return 'above';
@@ -110,14 +110,13 @@ export function classifyPath(
 
 const PATH_LIKE = /^(\/|~|\$HOME|\$\{HOME\}|file:\/\/)/;
 
-function mcpHit(value: unknown, depth: number, hit: (p: string) => boolean): boolean {
-  if (depth > MCP_WALK_MAX_DEPTH) return false;
+function mcpHit(value: unknown, hit: (p: string) => boolean): boolean {
   if (typeof value === 'string') {
     if (!PATH_LIKE.test(value)) return false;
     return hit(value.startsWith('file://') ? value.slice('file://'.length) : value);
   }
   if (value && typeof value === 'object') {
-    return Object.values(value).some(v => mcpHit(v, depth + 1, hit));
+    return Object.values(value).some(v => mcpHit(v, hit));
   }
   return false;
 }
@@ -147,11 +146,13 @@ export function toolPrivateHit(
       const pattern = toolInput.pattern;
       if (toolName !== 'Glob' || typeof pattern !== 'string') return false;
       if (!/^(\/|~|\$HOME|\$\{HOME\})/.test(pattern)) return false;
-      return reaches(pattern.split(/[*?[{]/)[0]);
+      // Expand the home token before splitting on glob metacharacters - the
+      // `{` in `${HOME}` would otherwise be mistaken for a brace-glob start.
+      return reaches(expandHome(pattern, env.HOME).split(/[*?[{]/)[0]);
     }
   }
   if (!toolName.startsWith('mcp__')) return false;
-  return mcpHit(toolInput, 0, p => cls(p) === 'inside');
+  return mcpHit(toolInput, p => cls(p) === 'inside');
 }
 
 function isRecursive(cmd: ParsedCommand): boolean {
@@ -164,6 +165,27 @@ function isRecursive(cmd: ParsedCommand): boolean {
   }
   if (name === 'ls') return cmd.args.some(a => a === '--recursive' || cluster(a, /R/));
   return false;
+}
+
+// The path operands of a recursive-search command, excluding its search
+// pattern/expression - so a pattern that happens to name an existing sibling
+// file is never mistaken for an explicit search root.
+function recursiveSearchOperands(cmd: ParsedCommand): string[] {
+  const name = basename(cmd.command);
+  if (name === 'find') {
+    // find [path...] [expression...] - expression flags start with '-'.
+    const paths: string[] = [];
+    for (const a of cmd.args) {
+      if (a.startsWith('-')) break;
+      paths.push(a);
+    }
+    return paths;
+  }
+  if (name === 'tree' || name === 'ls') {
+    return cmd.args.filter(a => !a.startsWith('-'));
+  }
+  // rg, fd: PATTERN [path...] - the first non-flag operand is the pattern.
+  return cmd.args.filter(a => !a.startsWith('-')).slice(1);
 }
 
 function exists(p: string): boolean {
@@ -195,7 +217,7 @@ function singleCommandHit(
 
   if (isRecursive(cmd)) {
     if (cmd.args.some(a => cls(a) === 'above')) return true;
-    const hasPathArg = cmd.args.some(a => exists(resolve(cwd, expandHome(a, env.HOME))));
+    const hasPathArg = recursiveSearchOperands(cmd).some(a => exists(resolve(cwd, expandHome(a, env.HOME))));
     if (!hasPathArg && cls(cwd) !== 'outside') return true;
   }
 

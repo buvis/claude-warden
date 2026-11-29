@@ -18,7 +18,6 @@ import {
   commandPrivateHit,
   privateDecision,
   RECURSIVE_COMMANDS,
-  MCP_WALK_MAX_DEPTH,
   type PrivatePathsConfig,
 } from '../private-paths';
 import type { ParsedCommand, ParseResult } from '../types';
@@ -431,6 +430,16 @@ describe('privatePaths: matching', () => {
       expect(bash('cat link-pub/notes.txt', fx.home)).toBe(false);
     });
 
+    it('resolves a `..` that follows a symlink against the real filesystem', () => {
+      // root-link2 is a symlink whose real target (real-root2) has a
+      // different parent (elsewhere) than the link's own lexical parent
+      // (base). Collapsing `..` lexically before resolving the symlink
+      // would land on the non-existent base/real-root2 and miss the root.
+      // Built by string concatenation, not `join()`/`resolve()` - both
+      // would collapse the `..` before classifyPath ever saw it.
+      expect(cls(`${fx.rootLink2}/../real-root2`)).toBe('inside');
+    });
+
     it('flags a missing leaf under a private root', () => {
       expect(cls(join(fx.privA, 'no', 'such', 'file'))).toBe('inside');
       expect(cls(join(fx.linkIn, 'gone', 'leaf'))).toBe('inside');
@@ -491,6 +500,10 @@ describe('privatePaths: matching', () => {
       expect(g(`${fx.privB}/[ab].txt`)).toBe(true);
       expect(g(`${fx.privB}/{a,b}.txt`)).toBe(true);
       expect(g(`${fx.home}/**/secret.txt`)).toBe(true);
+      // The literal `{` in the `${HOME}` token itself must not be mistaken
+      // for a brace-glob start before the token is expanded.
+      expect(g('${HOME}/private/{a,b}.txt')).toBe(true);
+      expect(g('${HOME}/private/{a,b}.txt', fx.env2)).toBe(false);
       expect(g('~/private/*.txt', fx.env)).toBe(true);
       expect(g('~/private/*.txt', fx.env2)).toBe(false);
       expect(g(`${fx.pub}/**/*.md`)).toBe(false);
@@ -502,7 +515,6 @@ describe('privatePaths: matching', () => {
     });
 
     it('flags a nested MCP path argument', () => {
-      expect(MCP_WALK_MAX_DEPTH).toBe(6);
       const m = (input: Record<string, unknown>, name = 'mcp__fs__read', cwd = fx.pub) =>
         tool(name, input, cwd);
       const secret = join(fx.privA, 'secret.txt');
@@ -522,6 +534,10 @@ describe('privatePaths: matching', () => {
       for (const name of ['mcp_fs_read', 'mcpx__fs', 'WebFetch']) {
         expect(m({ path: secret }, name), name).toBe(false);
       }
+      // A path nested past the old 6-level depth cap must still be walked;
+      // the spec requires catching a hit at any depth.
+      const deep = { a1: { a2: { a3: { a4: { a5: { a6: { a7: secret } } } } } } };
+      expect(m(deep)).toBe(true);
     });
   });
 
@@ -592,6 +608,13 @@ describe('privatePaths: matching', () => {
         'rg foo no-such-dir', 'rg foo private',
       ];
       for (const cmd of hits) expect(bash(cmd, fx.home), cmd).toBe(true);
+    });
+
+    it('does not suppress the ancestor check when the search pattern matches a sibling filename', () => {
+      // 'public' is a real, non-private directory under home. Naming it as
+      // rg's search PATTERN (no explicit path operand) must not be mistaken
+      // for an explicit search root that narrows the walk away from privA.
+      expect(bash('rg public', fx.home)).toBe(true);
     });
 
     it('flags a private command except an allowed subcommand', () => {

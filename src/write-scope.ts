@@ -109,11 +109,16 @@ function expandHome(p: string, env: NodeJS.ProcessEnv): string {
  * appended literally). Node's fs.realpathSync throws on a missing or dangling
  * path, which would hand a symlinked escape back as an in-scope literal.
  */
-export function realpathLenient(p: string, seen: Set<string> = new Set()): string {
+export function realpathLenient(p: string, hops = 0): string {
+  if (hops > 40) return resolve(p); // symlink loop: stop, mirror realpath's ELOOP give-up
   const abs = resolve(p);
   const parent = dirname(abs);
   const base = basename(abs);
-  const realParent = parent === abs ? abs : realpathLenient(parent, seen);
+  // `hops` tracks only actual symlink dereferences below, not ancestor-directory
+  // recursion depth - a `seen`-path set would wrongly treat the second, unrelated
+  // resolution of the same ancestor symlink (once for the original path, once
+  // more after following a sibling symlink target under it) as a cycle.
+  const realParent = parent === abs ? abs : realpathLenient(parent, hops);
   const full = join(realParent, base);
   let link: string;
   try {
@@ -122,10 +127,8 @@ export function realpathLenient(p: string, seen: Set<string> = new Set()): strin
   } catch {
     return full; // missing component: append literally, like os.path.realpath
   }
-  if (seen.has(full)) return full; // symlink loop: stop, mirror realpath's give-up
-  seen.add(full);
   const target = isAbsolute(link) ? link : join(realParent, link);
-  return realpathLenient(target, seen);
+  return realpathLenient(target, hops + 1);
 }
 
 function isDir(p: string): boolean {
