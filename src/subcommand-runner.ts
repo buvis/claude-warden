@@ -299,10 +299,159 @@ function evaluatePkgRunnerSubcommand(cmd: ParsedCommand, config: WardenConfig, d
   };
 }
 
+// ─── Transparent command-runner recursive evaluation (command/env/time/timeout/nohup/nice/watch) ───
+
+/** Per-runner flag grammar + argument-shape for the generic wrapper evaluator. */
+interface RunnerSpec {
+  withValue: Set<string>;
+  noValue: Set<string>;
+  skipPositionals?: number;
+  positionalShape?: RegExp;
+  envAssignments?: boolean;
+  singleStringArg?: boolean;
+}
+
+/** GNU timeout's accepted DURATION shape: bare/decimal/leading-dot seconds, optional sign, optional exponent, optional unit suffix. */
+const TIMEOUT_DURATION_SHAPE = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?[smhd]?$/;
+
+const RUNNER_SPECS: Record<string, RunnerSpec> = {
+  command: {
+    withValue: new Set(),
+    noValue: new Set(['-p', '-v', '-V']),
+  },
+  env: {
+    withValue: new Set(['-u', '-C', '-a', '--argv0']),
+    noValue: new Set(['-i', '-0', '-v', '--verbose']),
+    envAssignments: true,
+  },
+  time: {
+    withValue: new Set(['-f', '-o', '--format', '--output']),
+    noValue: new Set(['-p', '-a', '-v', '--verbose', '--append', '--portability']),
+  },
+  timeout: {
+    withValue: new Set(['-s', '--signal', '-k', '--kill-after']),
+    noValue: new Set(['--foreground', '--preserve-status', '-v', '--verbose']),
+    skipPositionals: 1,
+    positionalShape: TIMEOUT_DURATION_SHAPE,
+  },
+  nohup: {
+    withValue: new Set(),
+    noValue: new Set(),
+  },
+  nice: {
+    withValue: new Set(['-n', '--adjustment']),
+    noValue: new Set(),
+  },
+  watch: {
+    withValue: new Set(['-n', '--interval']),
+    noValue: new Set([
+      '-d', '--differences', '-t', '--no-title', '-b', '--beep',
+      '-e', '--errexit', '-g', '--chgexit', '-c', '--color',
+      '-p', '--precise', '-w', '--no-wrap', '-x', '--exec',
+    ]),
+    singleStringArg: true,
+  },
+};
+
+/** Build the ParsedCommand + ParseResult for the extracted inner command, unwrapping a shell -c body exactly like evaluateXargsCommand. */
+function extractInnerCommand(innerCommand: string, innerArgs: string[]): ParseResult {
+  const subcommand = makeCommand(innerCommand, innerArgs);
+  const isShellExec =
+    SHELL_INTERPRETERS.has(subcommand.command) &&
+    subcommand.args.length >= 2 &&
+    subcommand.args[0] === '-c';
+
+  if (!isShellExec) return asParseResult(subcommand);
+
+  const innerResult = parseCommand(subcommand.args[1]);
+  return innerResult.parseError ? asParseResult(subcommand) : innerResult;
+}
+
+function evaluateRunnerCommand(cmd: ParsedCommand, spec: RunnerSpec, config: WardenConfig, depth: number = 0, cwd?: string): CommandEvalDetail | null {
+  const { command, args } = cmd;
+
+  // env -S/--split-string re-splits its value into argv itself; the value is not a
+  // single opaque token like -u's, so fail safe to ask rather than mis-resolve it.
+  if (spec.envAssignments) {
+    const first = args[0];
+    if (first === '-S' || first === '--split-string' || (first?.startsWith('--split-string='))) {
+      return {
+        command, args,
+        decision: 'ask',
+        reason: 'env -S: inner command could not be resolved safely',
+        matchedRule: 'env:subcommand',
+      };
+    }
+  }
+
+  let walkArgs = args;
+  let niceAdjustmentSkipped = 0;
+  if (spec === RUNNER_SPECS.nice && /^-\d+$/.test(args[0] ?? '')) {
+    walkArgs = args.slice(1);
+    niceAdjustmentSkipped = 1;
+  }
+
+  const { index: walkIndex, unresolved } = skipLeadingFlags(walkArgs, {
+    withValue: spec.withValue,
+    noValue: spec.noValue,
+    strictUnknown: true,
+  });
+
+  if (unresolved) {
+    return {
+      command, args,
+      decision: 'ask',
+      reason: `${command}: inner command could not be resolved safely`,
+      matchedRule: `${command}:subcommand`,
+    };
+  }
+
+  let index = walkIndex + niceAdjustmentSkipped;
+
+  if (spec.envAssignments) {
+    while (index < args.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(args[index])) {
+      index++;
+    }
+  }
+
+  const execMode = spec.singleStringArg
+    ? args.slice(0, index).some(a => a === '-x' || a === '--exec')
+    : false;
+
+  if (spec.skipPositionals && spec.positionalShape) {
+    const positional = args[index];
+    if (positional !== undefined && spec.positionalShape.test(positional)) {
+      index++;
+    }
+  }
+
+  if (index >= args.length) return null;
+
+  let parsed: ParseResult;
+  if (spec.singleStringArg && !execMode) {
+    const joined = args.slice(index).join(' ');
+    const parseResult = parseCommand(joined);
+    parsed = parseResult.parseError ? asParseResult(makeCommand(args[index], args.slice(index + 1))) : parseResult;
+  } else {
+    parsed = extractInnerCommand(args[index], args.slice(index + 1));
+  }
+
+  const result = evaluate(parsed, config, depth + 1, cwd);
+  const innerName = parsed.commands[0]?.command ?? args[index];
+
+  return {
+    command, args,
+    decision: result.decision,
+    reason: `${command} "${innerName}": ${result.reason}`,
+    matchedRule: `${command}:subcommand`,
+  };
+}
+
 // ─── Dispatch ───
 
 /**
- * Route a command to its subcommand-runner evaluator (uv run, xargs, find, npx/bunx/pnpx).
+ * Route a command to its subcommand-runner evaluator (uv run, xargs, find, npx/bunx/pnpx,
+ * and the seven transparent runners: command/env/time/timeout/nohup/nice/watch).
  * Returns null when the command is not a runner or the runner defers to normal rules.
  */
 export function trySubcommandRunner(cmd: ParsedCommand, config: WardenConfig, depth: number, cwd?: string): CommandEvalDetail | null {
@@ -313,6 +462,13 @@ export function trySubcommandRunner(cmd: ParsedCommand, config: WardenConfig, de
     case 'npx':
     case 'bunx':
     case 'pnpx': return evaluatePkgRunnerSubcommand(cmd, config, depth, cwd);
+    case 'command':
+    case 'env':
+    case 'time':
+    case 'timeout':
+    case 'nohup':
+    case 'nice':
+    case 'watch': return evaluateRunnerCommand(cmd, RUNNER_SPECS[cmd.command], config, depth, cwd);
   }
   return null;
 }
