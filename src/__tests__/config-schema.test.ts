@@ -199,6 +199,7 @@ describe('KNOWN_TOP_LEVEL_KEYS is the union of layer + raw + legacy keys', () =>
     expect(KNOWN_TOP_LEVEL_KEYS.has('trustedProjects')).toBe(true);
     expect(KNOWN_TOP_LEVEL_KEYS.has('trustedProject')).toBe(false);
     expect(KNOWN_TOP_LEVEL_KEYS.has('trustedProjectsExtra')).toBe(false);
+    expect(KNOWN_TOP_LEVEL_KEYS.has('TrustedProjects')).toBe(false);
     expect(nearestKey('trustedProject', KNOWN_TOP_LEVEL_KEYS)).toBe('trustedProjects');
   });
 });
@@ -230,8 +231,9 @@ describe('KNOWN_TRUSTED_PROJECT_ENTRY_KEYS lists only the hatchable entry fields
   });
 
   it('rejects near-miss and top-level-only keys', () => {
-    for (const key of ['paths', 'Path', 'alwaysDeny', 'privatePaths', 'projectCliDefault',
-      'trustedProjects', 'trustedSSHHosts', '']) {
+    for (const key of ['paths', 'Path', 'DefaultDecision', 'alwaysDeny', 'privatePaths',
+      'projectCliDefault', 'trustedProjects', 'trustedSSHHosts', 'name', 'context',
+      'allowAll', 'overrides', '']) {
       expect(KNOWN_TRUSTED_PROJECT_ENTRY_KEYS.has(key)).toBe(false);
     }
   });
