@@ -8,7 +8,7 @@
 
 ### Fixed
 
-- **warden**: close `alwaysDeny` bypass via transparent command runners (`command`, `env`, `time`, `timeout`, `nohup`, `nice`, `watch`) — wrapping `sudo`/`dd`/other always-denied commands behind these runners now resolves by the wrapped command's own verdict instead of a blanket allow
+- **warden**: close `alwaysDeny` bypass via transparent command runners (`command`, `env`, `time`, `timeout`, `nohup`, `nice`, `watch`). Wrapping `sudo`/`dd`/other always-denied commands behind these runners now resolves by the wrapped command's own verdict instead of a blanket allow
 - **cli**: `warden suggest` now reports a clear error when `--top`, `--since`, or `--cwd` is given as the last argument with no value, instead of silently ignoring the flag
 - **review-decisions**: `/review-decisions`'s allow-danger scan now reads the configured `auditPath` and its rotated `.1` log instead of the hardcoded default path
 - **suggest**: now emits per-subcommand snippets instead of an over-broad command-level allow for mixed bare/subcommand histories, and keeps the bare rule-gated manual-review comment alongside subcommand fragments
