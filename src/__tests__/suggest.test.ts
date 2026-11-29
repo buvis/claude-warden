@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { parse } from 'yaml';
-import { generateAllowSnippet, generateFullAllowSnippet, generateSubcommandSnippet, formatSystemMessage, formatSuggestionReport } from '../suggest';
+import { generateAllowSnippet, generateFullAllowSnippet, generateSubcommandSnippet, generateMultiSubcommandSnippet, formatSystemMessage, formatSuggestionReport } from '../suggest';
 import type { CommandEvalDetail } from '../types';
 import type { AskGroup } from '../audit-analyze';
 
@@ -97,6 +97,36 @@ describe('generateSubcommandSnippet', () => {
   it('escapes regex special characters in sub-command', () => {
     const snippet = generateSubcommandSnippet('npm', 'some.pkg');
     expect(snippet).toContain("anyArgMatches: ['^some\\.pkg$']");
+  });
+});
+
+describe('generateMultiSubcommandSnippet', () => {
+  it('generates one rule entry with an argPatterns branch per subcommand, in order', () => {
+    const snippet = generateMultiSubcommandSnippet('poetry', ['install', 'build']);
+    expect(snippet).toContain('command: "poetry"');
+    expect(snippet).toContain('default: ask');
+    const installIdx = snippet.indexOf("anyArgMatches: ['^install$']");
+    const buildIdx = snippet.indexOf("anyArgMatches: ['^build$']");
+    expect(installIdx).toBeGreaterThan(-1);
+    expect(buildIdx).toBeGreaterThan(-1);
+    expect(installIdx).toBeLessThan(buildIdx);
+  });
+
+  it('emits exactly one command entry even with 3 subcommands', () => {
+    const snippet = generateMultiSubcommandSnippet('npm', ['install', 'test', 'build']);
+    const matches = snippet.match(/- command: "npm"/g);
+    expect(matches).toHaveLength(1);
+  });
+
+  it('only includes patterns for the given subcommands, not unrelated ones', () => {
+    const snippet = generateMultiSubcommandSnippet('npm', ['install', 'build']);
+    expect(snippet).not.toContain("anyArgMatches: ['^test$']");
+  });
+
+  it('escapes regex special characters per subcommand', () => {
+    const snippet = generateMultiSubcommandSnippet('npm', ['some.pkg', 'other']);
+    expect(snippet).toContain("anyArgMatches: ['^some\\.pkg$']");
+    expect(snippet).toContain("anyArgMatches: ['^other$']");
   });
 });
 
@@ -226,6 +256,7 @@ describe('formatSuggestionReport', () => {
     // Single non-empty subcommand -> should NOT produce blanket default: allow
     // Blanket would appear as default: allow without argPatterns following it
     const blanketMatch = /command: "poetry"[^-]*default: allow/.test(data.snippet);
+    expect(blanketMatch).toBe(false);
     const hasArgPatterns = data.snippet.includes('argPatterns:');
     expect(hasArgPatterns).toBe(true);
     // Not a blanket (which would have default: allow without argPatterns inside poetry's rule)
@@ -422,5 +453,66 @@ describe('formatSuggestionReport', () => {
     expect(data.snippet).toContain('# review manually');
     expect(data.snippet).not.toContain('command: "psql"');
     expect(data.snippet).not.toContain('default: allow');
+  });
+
+  // Row 2: rule-gated command with BOTH a bare group and a subcommand group ->
+  // subcommand fragment present AND the bare manual-review comment kept alongside it.
+  it('keeps the bare manual-review comment alongside the subcommand fragment for a rule-gated command seen both bare and with a subcommand', () => {
+    const groups: AskGroup[] = [
+      makeGroup({ command: 'rgtool', argShape: '', count: 3, matchedRuleSample: 'rgtool:default' }),
+      makeGroup({ command: 'rgtool', argShape: 'build', count: 9, matchedRuleSample: 'rgtool:default' }),
+    ];
+    const result = formatSuggestionReport(groups, { json: true });
+    const data = JSON.parse(result);
+    expect(data.snippet).toContain('# review manually: rgtool asked bare but is rule-gated');
+    expect(data.snippet).toContain('command: "rgtool"');
+    expect(data.snippet).toContain("anyArgMatches: ['^build$']");
+    expect(data.snippet).toContain('decision: allow');
+  });
+
+  // Row 4: NOT rule-gated, both bare and subcommand groups observed ->
+  // subcommand fragment PLUS a bare/subcommand manual-review comment, never the blanket allow shape.
+  it('flags a mixed bare-and-subcommand history with a manual-review comment instead of a blanket allow', () => {
+    const groups: AskGroup[] = [
+      makeGroup({ command: 'mixedtool', argShape: '', count: 4, matchedRuleSample: 'default' }),
+      makeGroup({ command: 'mixedtool', argShape: 'deploy', count: 11, matchedRuleSample: 'default' }),
+    ];
+    const result = formatSuggestionReport(groups, { json: true });
+    const data = JSON.parse(result);
+    expect(data.snippet).toMatch(/# review manually: mixedtool asked bare AND with subcommands/);
+    expect(data.snippet).toContain('command: "mixedtool"');
+    expect(data.snippet).toContain("anyArgMatches: ['^deploy$']");
+    // Never the row-3 blanket default: allow shape for mixedtool.
+    expect(data.snippet).not.toContain('default: allow');
+  });
+
+  // Row 6: NOT rule-gated, only subcommand groups (no bare), 2+ distinct subcommands ->
+  // exactly one `- command:` occurrence covering every observed subcommand.
+  it('emits exactly one command entry covering 2+ distinct subcommands when no bare occurrence is observed', () => {
+    const groups: AskGroup[] = [
+      makeGroup({ command: 'multisub', argShape: 'build', count: 6, matchedRuleSample: 'default' }),
+      makeGroup({ command: 'multisub', argShape: 'test', count: 4, matchedRuleSample: 'default' }),
+    ];
+    const result = formatSuggestionReport(groups, { json: true });
+    const data = JSON.parse(result);
+    const commandOccurrences = data.snippet.match(/- command: "multisub"/g);
+    expect(commandOccurrences).toHaveLength(1);
+    expect(data.snippet).toContain("anyArgMatches: ['^build$']");
+    expect(data.snippet).toContain("anyArgMatches: ['^test$']");
+    expect(data.snippet).not.toContain('default: allow');
+  });
+
+  // Heading fix: text mode heading reflects both ask and deny entries, and each
+  // listed row shows its own decisionSample bracketed before the reason.
+  it('labels the top-rows heading for both asks and denies, and shows each row decision sample', () => {
+    const groups: AskGroup[] = [
+      makeGroup({ command: 'mkdocs', argShape: 'build', count: 12, matchedRuleSample: 'default', decisionSample: 'ask', sampleReason: 'needs review' }),
+      makeGroup({ command: 'sudo', argShape: '', count: 2, decisionSample: 'deny', matchedRuleSample: 'alwaysDeny', sampleReason: 'blocked by policy' }),
+    ];
+    const result = formatSuggestionReport(groups);
+    expect(result).toContain('Top repeated ask/deny entries:');
+    expect(result).not.toContain('Top repeated asks:');
+    expect(result).toMatch(/12x\s+mkdocs build\s+\[ask\]\s+\(needs review\)/);
+    expect(result).toMatch(/2x\s+sudo\s+\[deny\]\s+\(blocked by policy\)/);
   });
 });
