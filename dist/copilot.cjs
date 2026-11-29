@@ -3784,6 +3784,24 @@ var init_shells = __esm({
 });
 
 // src/parser.ts
+function findShellCFlagIndex(args) {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "-c") return i;
+    if (arg.length > 2 && arg[0] === "-" && arg[1] !== "-" && arg[arg.length - 1] === "c") {
+      return i;
+    }
+    if (arg.startsWith("--")) {
+      if (KNOWN_VALUELESS_LONG_FLAGS.has(arg)) continue;
+      return -1;
+    }
+    if (arg.startsWith("-")) {
+      continue;
+    }
+    return -1;
+  }
+  return -1;
+}
 function resolveVarRef(text, chainAssignments) {
   const m = text.match(VAR_REF_REGEX);
   if (!m) return null;
@@ -4103,8 +4121,9 @@ function walkNode(node, result) {
         }
         break;
       }
-      if (SHELL_INTERPRETERS.has(parsed.command) && parsed.args.length >= 2 && parsed.args[0] === "-c") {
-        const innerResult = parseCommand(parsed.args[1]);
+      const cFlagIndex = SHELL_INTERPRETERS.has(parsed.command) ? findShellCFlagIndex(parsed.args) : -1;
+      if (cFlagIndex !== -1 && parsed.args.length > cFlagIndex + 1) {
+        const innerResult = parseCommand(parsed.args[cFlagIndex + 1]);
         if (innerResult.parseError) {
           result.commands.push(parsed);
         } else if (innerResult.commands.length === 0 && parsed.envPrefixes.length > 0) {
@@ -4336,7 +4355,7 @@ function parseCommand(input) {
     incompleteNodeTypes: result.incompleteNodeTypes
   };
 }
-var import_path, import_os, NO_COMMAND_NODE_TYPES, VAR_REF_REGEX, WRITE_REDIRECT_OPERATORS, BARE_REDIRECT_RE, READ_REDIRECT_OPERATORS;
+var import_path, import_os, NO_COMMAND_NODE_TYPES, VAR_REF_REGEX, KNOWN_VALUELESS_LONG_FLAGS, WRITE_REDIRECT_OPERATORS, BARE_REDIRECT_RE, READ_REDIRECT_OPERATORS;
 var init_parser2 = __esm({
   "src/parser.ts"() {
     "use strict";
@@ -4346,6 +4365,7 @@ var init_parser2 = __esm({
     init_shells();
     NO_COMMAND_NODE_TYPES = /* @__PURE__ */ new Set([]);
     VAR_REF_REGEX = /^\$\{?(\w+)\}?$/;
+    KNOWN_VALUELESS_LONG_FLAGS = /* @__PURE__ */ new Set(["--norc", "--noprofile", "--login"]);
     WRITE_REDIRECT_OPERATORS = /* @__PURE__ */ new Set([">", ">>", ">|", "&>", "&>>", "<>", ">&"]);
     BARE_REDIRECT_RE = /(?:\d+|&)?(?:>>|>\||&>>|&>|<>|>&|>)\s*("[^"]*"|'[^']*'|[^\s;&|<>]+)/g;
     READ_REDIRECT_OPERATORS = /* @__PURE__ */ new Set(["<", "<>"]);
