@@ -12,18 +12,24 @@ import type { HookInput, HookOutput } from '../types';
 
 const HOOK_BIN = resolve(__dirname, '../../dist/index.cjs');
 
+let homeDir: string;
 let vaultDir: string;
 let projectDir: string;
 let auditPath: string;
 
 beforeEach(() => {
+  // A dedicated temp HOME per test: the real $HOME/.claude/warden.yaml must
+  // never be read or overwritten, so a direct test run can't destroy the
+  // user's own config, and parallel workers sharing a real HOME can't
+  // clobber each other's fixtures.
+  homeDir = mkdtempSync(join(tmpdir(), 'warden-pp-home-'));
   vaultDir = mkdtempSync(join(tmpdir(), 'warden-pp-vault-'));
   projectDir = mkdtempSync(join(tmpdir(), 'warden-pp-project-'));
   auditPath = join(mkdtempSync(join(tmpdir(), 'warden-pp-audit-')), 'audit.jsonl');
 
   // privatePaths is user-scope only (rules.ts), so it must live in
   // <HOME>/.claude/warden.yaml, not the project config.
-  const userConfigDir = join(process.env.HOME!, '.claude');
+  const userConfigDir = join(homeDir, '.claude');
   mkdirSync(userConfigDir, { recursive: true });
   writeFileSync(
     join(userConfigDir, 'warden.yaml'),
@@ -32,9 +38,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  rmSync(homeDir, { recursive: true, force: true });
   rmSync(vaultDir, { recursive: true, force: true });
   rmSync(projectDir, { recursive: true, force: true });
-  rmSync(join(process.env.HOME!, '.claude', 'warden.yaml'), { force: true });
 });
 
 function runHook(
@@ -56,8 +62,9 @@ function runHook(
       timeout: 5000,
       stdio: ['pipe', 'pipe', 'pipe'],
       // Never let an ambient WARDEN_UNATTENDED/WARDEN_YOLO (e.g. this very
-      // autopilot loop session) skew the expected ask/deny outcome.
-      env: { ...process.env, WARDEN_UNATTENDED: '', WARDEN_YOLO: '', ...env },
+      // autopilot loop session) skew the expected ask/deny outcome, and
+      // never read the real $HOME config - each test gets its own HOME.
+      env: { ...process.env, HOME: homeDir, WARDEN_UNATTENDED: '', WARDEN_YOLO: '', ...env },
     });
     return { stdout, stderr: '', exitCode: 0 };
   } catch (err: any) {
@@ -167,6 +174,29 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
     expect(exitCode).toBe(0);
     expect(stdout).toBe('');
     expect(readAuditLines()).toHaveLength(0);
+  });
+
+  it('is a no-op for an unparseable command when no privatePaths is configured', () => {
+    // No privatePaths root configured at all - the private-path gate must
+    // stay a no-op even for a command the parser cannot handle. The generic
+    // evaluator's own "unparseable command" ask (not a private-path one) is
+    // what should decide this, not a fail-closed privatePaths hit.
+    const bareHomeDir = mkdtempSync(join(tmpdir(), 'warden-pp-bare-home-'));
+    mkdirSync(join(bareHomeDir, '.claude'), { recursive: true });
+    writeFileSync(join(bareHomeDir, '.claude', 'warden.yaml'), 'audit: false\n');
+
+    const { stdout, exitCode } = runHook({
+      tool_name: 'Bash',
+      tool_input: { command: 'echo "unterminated' },
+    }, { HOME: bareHomeDir });
+
+    rmSync(bareHomeDir, { recursive: true, force: true });
+
+    expect(exitCode).toBe(0);
+    const output = parseOutput(stdout);
+    expect(output.hookSpecificOutput.permissionDecision).toBe('ask');
+    expect(output.hookSpecificOutput.permissionDecisionReason).not.toContain('private-path');
+    expect(output.hookSpecificOutput.permissionDecisionReason).toContain('unparseable command');
   });
 
   it('leaves bim create to the existing rules', () => {
