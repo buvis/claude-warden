@@ -88,6 +88,7 @@ describe('walkToTarget - ssh-like spec (ungated, stop at first positional)', () 
     expect(r.found).toBe(true);
     expect(r.firstPositional).toBeNull();
     expect(r.remaining).toEqual([]);
+    expect(walk(['-p'], SSH).firstPositional).toBeNull();
   });
 
   it('is found with empty results for empty input', () => {
@@ -107,12 +108,14 @@ describe('walkToTarget - kubectl-like spec (capture, inline equals, double dash)
     expect(r.captured.get('--context')).toBe('b');
     expect(r.firstPositional).toBe('pod1');
     expect(r.remaining).toEqual([]);
+    expect(walk(['--context=a=b', 'pod1'], KUBECTL).captured.get('--context')).toBe('a=b');
   });
 
   it('captures the separate-token form of a capture flag', () => {
     const r = walk(['--context', 'prod-ctx', 'pod2'], KUBECTL);
     expect(r.captured.get('--context')).toBe('prod-ctx');
     expect(r.firstPositional).toBe('pod2');
+    expect(walk(['--context'], KUBECTL).captured.has('--context')).toBe(false);
   });
 
   it('tracks the first positional, not the last', () => {
@@ -183,6 +186,7 @@ describe('walkToTarget - sprite-like spec (gated, bail on unmatched positional)'
     expect(r.firstPositional).toBeNull();
     expect(r.matchedStopToken).toBeNull();
     expect(r.remaining).toEqual([]);
+    expect(r.captured.size).toBe(0);
     const target = r.found ? r.captured.get('-s') : null;
     expect(target).toBeNull();
   });
@@ -222,7 +226,9 @@ describe('walkToTarget - sprite-like spec (gated, bail on unmatched positional)'
   });
 
   it('is not found for empty input or flags only', () => {
-    expect(walk([], SPRITE).found).toBe(false);
+    const empty = walk([], SPRITE);
+    expect(empty.found).toBe(false);
+    expect(empty.captured.size).toBe(0);
     const r = walk(['-s', 'myname'], SPRITE);
     expect(r.found).toBe(false);
     expect(r.matchedStopToken).toBeNull();
@@ -284,12 +290,26 @@ describe('walkToTarget - fly-like spec (prefix token, gated capture)', () => {
     expect(r.matchedStopToken).toBeNull();
     const near = walk(['sshd', 'console', 'app1'], FLY);
     expect(near.found).toBe(false);
+    expect(walk(['console', 'ssh', 'app1'], FLY).found).toBe(false);
+  });
+
+  it('matches stop tokens exactly, not by prefix', () => {
+    expect(walk(['ssh', 'consoler', 'app1'], FLY).found).toBe(false);
   });
 
   it('starts remaining at -- and leaves it empty without --', () => {
     const r = walk(['ssh', 'console', 'app1', '--', 'echo', 'hi'], FLY);
     expect(r.remaining).toEqual(['echo', 'hi']);
     expect(walk(['ssh', 'console', 'app1'], FLY).remaining).toEqual([]);
+    const tail = walk(['ssh', 'console', 'app1', '--', '-C', 'x'], FLY);
+    expect(tail.remaining).toEqual(['-C', 'x']);
+    expect(tail.captured.has('-C')).toBe(false);
+  });
+
+  it('ends the walk at -- before the prefix and stop tokens are seen', () => {
+    const r = walk(['--', 'ssh', 'console', 'app1'], FLY);
+    expect(r.found).toBe(false);
+    expect(r.remaining).toEqual(['ssh', 'console', 'app1']);
   });
 
   it('does not capture --app=value because inlineEquals is unset', () => {
