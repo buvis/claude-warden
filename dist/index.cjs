@@ -13421,8 +13421,8 @@ var PROJECT_CONFIG_NAMES = [
 function filterProjectLayer(layer) {
   const rules = [];
   for (const rule of layer.rules) {
-    if (rule.default === "allow") continue;
-    const argPatterns = rule.argPatterns?.filter((p) => p.decision !== "allow");
+    if (rule.default !== "deny" && rule.default !== "ask") continue;
+    const argPatterns = rule.argPatterns?.filter((p) => p.decision === "deny" || p.decision === "ask");
     rules.push({ ...rule, argPatterns, override: false });
   }
   return { alwaysAllow: [], alwaysDeny: layer.alwaysDeny, rules };
@@ -13696,7 +13696,7 @@ var LEGACY_REMOTE_MAP = {
   trustedSprites: "sprite",
   trustedFlyApps: "fly"
 };
-function mergeNonLayerFields(config, raw, isProject) {
+function mergeTrustedRemotesFields(config, raw, isProject) {
   if (Array.isArray(raw.trustedRemotes)) {
     if (isProject) {
       parseTrustedRemotes(raw.trustedRemotes);
@@ -13713,10 +13713,14 @@ function mergeNonLayerFields(config, raw, isProject) {
       }
     }
   }
+}
+function mergeTargetPoliciesField(config, raw, isProject) {
   if (Array.isArray(raw.targetPolicies)) {
     const parsed = parseTargetPolicies(raw.targetPolicies, "targetPolicies");
     config.targetPolicies = [...config.targetPolicies, ...isProject ? filterProjectTargetPolicies(parsed) : parsed];
   }
+}
+function mergeGatedScalarFields(config, raw, isProject) {
   if (!isProject && typeof raw.defaultDecision === "string") {
     if (isValidDecision(raw.defaultDecision)) {
       config.defaultDecision = raw.defaultDecision;
@@ -13742,27 +13746,30 @@ function mergeNonLayerFields(config, raw, isProject) {
   if (typeof raw.notifyOnDeny === "boolean" && (!isProject || raw.notifyOnDeny === true)) {
     config.notifyOnDeny = raw.notifyOnDeny;
   }
-  if (!isProject) {
-    if (typeof raw.sessionGuidance === "string" || raw.sessionGuidance === false) {
-      config.sessionGuidance = raw.sessionGuidance;
-    } else if (raw.sessionGuidance !== void 0) {
-      report("sessionGuidance", `invalid sessionGuidance (expected string or false), ignoring`);
-    }
-    if (typeof raw.tempScriptDir === "string" && raw.tempScriptDir.length > 0) {
-      config.tempScriptDir = raw.tempScriptDir;
-    } else if (raw.tempScriptDir !== void 0) {
-      report("tempScriptDir", `invalid tempScriptDir (expected non-empty string), ignoring`);
-    }
-    if (typeof raw.audit === "boolean") {
-      config.audit = raw.audit;
-    }
-    if (typeof raw.auditPath === "string") {
-      config.auditPath = raw.auditPath;
-    }
-    if (typeof raw.auditAllowDecisions === "boolean") {
-      config.auditAllowDecisions = raw.auditAllowDecisions;
-    }
+}
+function mergeUserOnlyFields(config, raw, isProject) {
+  if (isProject) return;
+  if (typeof raw.sessionGuidance === "string" || raw.sessionGuidance === false) {
+    config.sessionGuidance = raw.sessionGuidance;
+  } else if (raw.sessionGuidance !== void 0) {
+    report("sessionGuidance", `invalid sessionGuidance (expected string or false), ignoring`);
   }
+  if (typeof raw.tempScriptDir === "string" && raw.tempScriptDir.length > 0) {
+    config.tempScriptDir = raw.tempScriptDir;
+  } else if (raw.tempScriptDir !== void 0) {
+    report("tempScriptDir", `invalid tempScriptDir (expected non-empty string), ignoring`);
+  }
+  if (typeof raw.audit === "boolean") {
+    config.audit = raw.audit;
+  }
+  if (typeof raw.auditPath === "string") {
+    config.auditPath = raw.auditPath;
+  }
+  if (typeof raw.auditAllowDecisions === "boolean") {
+    config.auditAllowDecisions = raw.auditAllowDecisions;
+  }
+}
+function mergePrivateAndOverrideFields(config, raw, isProject) {
   if ("trustedProjects" in raw && isProject) {
     report("trustedProjects", "trustedProjects is user-scope only; ignored in project config");
   }
@@ -13789,6 +13796,13 @@ function mergeNonLayerFields(config, raw, isProject) {
       config.trustedContextOverrides = layer;
     }
   }
+}
+function mergeNonLayerFields(config, raw, isProject) {
+  mergeTrustedRemotesFields(config, raw, isProject);
+  mergeTargetPoliciesField(config, raw, isProject);
+  mergeGatedScalarFields(config, raw, isProject);
+  mergeUserOnlyFields(config, raw, isProject);
+  mergePrivateAndOverrideFields(config, raw, isProject);
 }
 
 // src/targets.ts
