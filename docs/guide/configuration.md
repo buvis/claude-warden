@@ -39,7 +39,8 @@ For each command in a pipeline or chain:
 10. Package runner evaluation (npx/bunx/pnpx subcommand, uv run)
 11. Script safety scanning (Python, Node, Perl content analysis)
 12. Command-specific rules with argPattern matching
-13. `defaultDecision` (fallback for unknown commands)
+13. Project-CLI classification (PATH-resolved, repo-contained binaries; see `projectCliDefault` below)
+14. `defaultDecision` (fallback for unknown commands)
 
 Steps 5-8 are automatic safety upgrades - they convert the default "ask" to "allow" for commands that can be verified as safe. All four are disabled when `defaultDecision: deny` and none can override `alwaysDeny` or user-configured restrictions.
 
@@ -50,6 +51,12 @@ For pipelines and chains, per-command results are combined: any deny makes the w
 ```yaml
 # Default decision for commands not covered by any rule
 defaultDecision: ask          # allow | deny | ask
+
+# Decision for a command classified as project-owned (a PATH-resolved, bare
+# command whose real path is contained inside the current project's VCS
+# root, with no other matching rule). "allow" is user-scope only - a
+# project's own .claude/warden.yaml cannot widen this for its own binaries.
+projectCliDefault: ask         # ask | allow
 
 # Trigger "ask" for commands containing $() or backticks
 askOnSubshell: true

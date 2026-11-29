@@ -6,6 +6,7 @@
 
 - **private-paths**: ask before any tool reads a configured private root
 - **ci**: fail CI when the committed `dist/` bundles are stale relative to a fresh `pnpm run build`
+- **project-cli**: classify a bare, PATH-resolved command as project-owned when its real path is contained inside the current project's VCS root; ask by default, or auto-allow with `projectCliDefault: allow` (user-scope only); `warden suggest` groups recurring project-cli asks into one aggregate hint instead of per-command snippets
 
 ### Changed
 

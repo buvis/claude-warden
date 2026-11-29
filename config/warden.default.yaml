@@ -10,6 +10,12 @@
 # Default decision for commands not covered by any rule: allow | deny | ask
 defaultDecision: ask
 
+# Decision for a bare command classified as project-owned (PATH-resolved,
+# real path contained inside the current project's VCS root, no other
+# matching rule): ask | allow. "allow" is user-scope only - a project's own
+# .claude/warden.yaml cannot set this to "allow" for its own binaries.
+projectCliDefault: ask
+
 # If true, commands containing $() or backticks trigger "ask"
 askOnSubshell: true
 
