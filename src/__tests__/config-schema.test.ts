@@ -160,6 +160,7 @@ describe('WARDEN_CONFIG_FIELD_ORIGIN classifies every WardenConfig field', () =>
       targetPolicies: 'raw',
       trustedContextOverrides: 'raw',
       defaultDecision: 'raw',
+      projectCliDefault: 'raw',
       askOnSubshell: 'raw',
       notifyOnAsk: 'raw',
       notifyOnDeny: 'raw',
@@ -185,7 +186,7 @@ describe('KNOWN_TOP_LEVEL_KEYS is the union of layer + raw + legacy keys', () =>
   it('matches the concrete full list', () => {
     expectSetEquals(KNOWN_TOP_LEVEL_KEYS, [
       'alwaysAllow', 'alwaysDeny', 'rules', 'trustedRemotes', 'targetPolicies',
-      'trustedContextOverrides', 'defaultDecision', 'askOnSubshell', 'notifyOnAsk',
+      'trustedContextOverrides', 'defaultDecision', 'projectCliDefault', 'askOnSubshell', 'notifyOnAsk',
       'notifyOnDeny', 'audit', 'auditPath', 'auditAllowDecisions', 'sessionGuidance',
       'tempScriptDir', 'privatePaths', 'trustedSSHHosts', 'trustedDockerContainers',
       'trustedKubectlContexts', 'trustedSprites', 'trustedFlyApps',
@@ -356,5 +357,81 @@ privatePathsExtra:
 
     expect(userScopeWarnings(config.warnings)).toEqual([]);
     expect(config.privatePaths?.roots ?? []).toEqual([]);
+  });
+});
+
+describe('projectCliDefault loading', () => {
+  const fs = require('fs');
+  const userClaudeDir = '/tmp/warden-cfgschema-home/.claude';
+  const projDir = '/tmp/warden-cfgschema-pclidefault-proj';
+
+  function writeUser(yaml: string) {
+    fs.mkdirSync(userClaudeDir, { recursive: true });
+    fs.writeFileSync(`${userClaudeDir}/warden.yaml`, yaml);
+  }
+  function writeProject(yaml: string) {
+    fs.mkdirSync(`${projDir}/.claude`, { recursive: true });
+    fs.writeFileSync(`${projDir}/.claude/warden.yaml`, yaml);
+  }
+  function keyWarnings(warnings: ConfigWarning[] | undefined) {
+    return (warnings ?? []).filter(w => w.message.includes('projectCliDefault'));
+  }
+
+  beforeEach(() => setQuiet(true));
+  afterEach(() => {
+    setQuiet(true);
+    fs.rmSync(userClaudeDir, { recursive: true, force: true });
+    fs.rmSync(projDir, { recursive: true, force: true });
+  });
+
+  it('defaults to ask when no config sets it', () => {
+    writeProject('askOnSubshell: true\n');
+    const config = loadConfig(projDir);
+    expect(config.projectCliDefault).toBe('ask');
+    expect(keyWarnings(config.warnings)).toEqual([]);
+  });
+
+  it('accepts allow from the project config without warnings', () => {
+    writeProject('projectCliDefault: allow\n');
+    const config = loadConfig(projDir);
+    expect(config.projectCliDefault).toBe('allow');
+    expect(keyWarnings(config.warnings)).toEqual([]);
+  });
+
+  it('accepts allow from the user config without warnings', () => {
+    writeUser('projectCliDefault: allow\n');
+    writeProject('defaultDecision: ask\n');
+    const config = loadConfig(projDir);
+    expect(config.projectCliDefault).toBe('allow');
+    expect(keyWarnings(config.warnings)).toEqual([]);
+  });
+
+  it('project ask overrides user allow', () => {
+    writeUser('projectCliDefault: allow\n');
+    writeProject('projectCliDefault: ask\n');
+    const config = loadConfig(projDir);
+    expect(config.projectCliDefault).toBe('ask');
+    expect(keyWarnings(config.warnings)).toEqual([]);
+  });
+
+  it('warns and keeps ask for each invalid project value', () => {
+    for (const bad of ['deny', 'Allow', 'allowed', 'al', 'true', '""', '[allow]']) {
+      writeProject(`projectCliDefault: ${bad}\n`);
+      const config = loadConfig(projDir);
+      expect(config.projectCliDefault).toBe('ask');
+      const hits = keyWarnings(config.warnings);
+      expect(hits).toHaveLength(1);
+      expect(hits[0].file).toContain(projDir);
+    }
+  });
+
+  it('warns and keeps ask for an invalid user value', () => {
+    writeUser('projectCliDefault: deny\n');
+    writeProject('defaultDecision: ask\n');
+    const config = loadConfig(projDir);
+    expect(config.projectCliDefault).toBe('ask');
+    const hits = keyWarnings(config.warnings);
+    expect(hits).toHaveLength(1);
+    expect(hits[0].file).toContain(userClaudeDir);
   });
 });
