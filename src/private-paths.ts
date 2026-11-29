@@ -69,7 +69,7 @@ export function parsePrivatePaths(
 export const RECURSIVE_COMMANDS: ReadonlySet<string> = new Set(['rg', 'fd', 'find', 'tree']);
 
 /** Component-wise containment: `path` is `root` or lives below it. */
-function isInside(path: string, root: string): boolean {
+export function isInside(path: string, root: string): boolean {
   return path === root || path.startsWith(root.endsWith('/') ? root : root + '/');
 }
 
