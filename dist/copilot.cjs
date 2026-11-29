@@ -11947,6 +11947,7 @@ function buildDefaultSessionGuidance(tempScriptDir) {
 var DEFAULT_SESSION_GUIDANCE = buildDefaultSessionGuidance(DEFAULT_TEMP_SCRIPT_DIR);
 var DEFAULT_CONFIG = {
   defaultDecision: "ask",
+  projectCliDefault: "ask",
   askOnSubshell: true,
   notifyOnAsk: true,
   notifyOnDeny: true,
@@ -12716,6 +12717,7 @@ var WARDEN_CONFIG_FIELD_ORIGIN = {
   targetPolicies: "raw",
   trustedContextOverrides: "raw",
   defaultDecision: "raw",
+  projectCliDefault: "raw",
   askOnSubshell: "raw",
   notifyOnAsk: "raw",
   notifyOnDeny: "raw",
@@ -13554,6 +13556,15 @@ function mergeNonLayerFields(config, raw, isProject) {
     } else {
       report("defaultDecision", `invalid defaultDecision "${raw.defaultDecision}", ignoring`);
     }
+  }
+  if (raw.projectCliDefault === "ask" || raw.projectCliDefault === "allow") {
+    if (raw.projectCliDefault === "allow" && isProject) {
+      report("projectCliDefault", "projectCliDefault: allow is user-scope only; ignored in project config");
+    } else {
+      config.projectCliDefault = raw.projectCliDefault;
+    }
+  } else if (raw.projectCliDefault !== void 0) {
+    report("projectCliDefault", `invalid projectCliDefault ${JSON.stringify(raw.projectCliDefault)} (expected "ask" or "allow"), ignoring`);
   }
   if (typeof raw.askOnSubshell === "boolean") {
     config.askOnSubshell = raw.askOnSubshell;
@@ -15056,6 +15067,56 @@ function tryScriptEval(cmd, config, cwd) {
   return null;
 }
 
+// src/project-cli.ts
+var import_fs5 = require("fs");
+var import_path8 = require("path");
+function findProjectRoot(cwd) {
+  let dir = realpathLenient(cwd);
+  if (!(0, import_fs5.existsSync)(dir)) return null;
+  for (; (0, import_path8.dirname)(dir) !== dir; dir = (0, import_path8.dirname)(dir)) {
+    if ((0, import_fs5.existsSync)((0, import_path8.join)(dir, ".git"))) return dir;
+  }
+  return null;
+}
+function isExecutableForUser(st) {
+  if (typeof process.getuid !== "function") return (st.mode & 73) !== 0;
+  const uid = process.getuid();
+  if (uid === 0) return (st.mode & 73) !== 0;
+  if (st.uid === uid) return (st.mode & 64) !== 0;
+  if (typeof process.getgid === "function" && st.gid === process.getgid()) return (st.mode & 8) !== 0;
+  return (st.mode & 1) !== 0;
+}
+function isExecutableFile(candidate) {
+  let st;
+  try {
+    st = (0, import_fs5.statSync)(candidate);
+  } catch {
+    return false;
+  }
+  return st.isFile() && isExecutableForUser(st);
+}
+function classify(candidate, projectRoot) {
+  const realPath = realpathLenient(candidate);
+  return isInside2(realPath, projectRoot) ? { realPath, projectRoot } : null;
+}
+function resolveProjectCli(cmd, cwd, env) {
+  const projectRoot = findProjectRoot(cwd);
+  if (!projectRoot) return null;
+  if (cmd.originalPath?.includes("/")) {
+    if ((0, import_path8.isAbsolute)(cmd.originalPath)) return null;
+    const candidate = (0, import_path8.resolve)(cwd, cmd.originalPath);
+    return isExecutableFile(candidate) ? classify(candidate, projectRoot) : null;
+  }
+  for (const dir of (env.PATH ?? "").split(":")) {
+    if (!dir) continue;
+    const resolvedDir = (0, import_path8.isAbsolute)(dir) ? dir : (0, import_path8.resolve)(cwd, dir);
+    const candidate = (0, import_path8.join)(resolvedDir, cmd.command);
+    if (!isExecutableFile(candidate)) continue;
+    return classify(candidate, projectRoot);
+  }
+  return null;
+}
+
 // src/evaluator.ts
 function safeRegexTest(pattern, input) {
   try {
@@ -15181,9 +15242,18 @@ var commandRulesLayer = ({ cmd, config }) => {
   const merged = collectMergedRule(cmd, config);
   return merged ? evaluateRule(cmd, merged) : null;
 };
+var projectCliLayer = ({ cmd, config, cwd }) => {
+  if (!cwd) return null;
+  const match = resolveProjectCli(cmd, cwd, process.env);
+  if (!match) return null;
+  if (config.projectCliDefault === "allow" && config.defaultDecision !== "deny") {
+    return { command: cmd.command, args: cmd.args, decision: "allow", reason: "project-cli", matchedRule: "project-cli", realPath: match.realPath };
+  }
+  return { command: cmd.command, args: cmd.args, decision: "ask", reason: `project CLI: ${match.realPath} (repo-built tool)`, matchedRule: "project-cli", realPath: match.realPath };
+};
 var PRE_LAYERS = [scopedAlwaysPolicy, targetPolicyLayer];
 var AUTO_ALLOW_LAYERS = [chainResolvedBinary, localBinary, tempDirRmLayer, chainLocalRmLayer];
-var RESOLVE_LAYERS = [specializedLayer, commandRulesLayer];
+var RESOLVE_LAYERS = [specializedLayer, commandRulesLayer, projectCliLayer];
 function evaluateCommand(cmd, config, depth = 0, chainAssignments, cwd) {
   const ctx = { cmd, config, depth, chain: chainAssignments, cwd };
   const autoAllow = config.defaultDecision === "deny" ? [] : AUTO_ALLOW_LAYERS;
@@ -15378,7 +15448,7 @@ async function readStdin(maxSize) {
 init_parser2();
 
 // src/audit.ts
-var import_fs5 = require("fs");
+var import_fs6 = require("fs");
 var MAX_LOG_SIZE = 5 * 1024 * 1024;
 function logPrivateDecision(config, entry) {
   if (!config.audit) return;
@@ -15393,15 +15463,15 @@ function logPrivateDecision(config, entry) {
   };
   try {
     rotateIfNeeded(config.auditPath);
-    (0, import_fs5.appendFileSync)(config.auditPath, JSON.stringify(line) + "\n");
+    (0, import_fs6.appendFileSync)(config.auditPath, JSON.stringify(line) + "\n");
   } catch {
   }
 }
 function rotateIfNeeded(logPath) {
   try {
-    const stat = (0, import_fs5.statSync)(logPath);
+    const stat = (0, import_fs6.statSync)(logPath);
     if (stat.size >= MAX_LOG_SIZE) {
-      (0, import_fs5.renameSync)(logPath, logPath + ".1");
+      (0, import_fs6.renameSync)(logPath, logPath + ".1");
     }
   } catch {
   }

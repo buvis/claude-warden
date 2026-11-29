@@ -11947,6 +11947,7 @@ function buildDefaultSessionGuidance(tempScriptDir) {
 var DEFAULT_SESSION_GUIDANCE = buildDefaultSessionGuidance(DEFAULT_TEMP_SCRIPT_DIR);
 var DEFAULT_CONFIG = {
   defaultDecision: "ask",
+  projectCliDefault: "ask",
   askOnSubshell: true,
   notifyOnAsk: true,
   notifyOnDeny: true,
@@ -12716,6 +12717,7 @@ var WARDEN_CONFIG_FIELD_ORIGIN = {
   targetPolicies: "raw",
   trustedContextOverrides: "raw",
   defaultDecision: "raw",
+  projectCliDefault: "raw",
   askOnSubshell: "raw",
   notifyOnAsk: "raw",
   notifyOnDeny: "raw",
@@ -13209,6 +13211,9 @@ function parsePrivatePaths(raw, env) {
   }
   return { config, warnings };
 }
+function isInside2(path, root) {
+  return path === root || path.startsWith(root.endsWith("/") ? root : root + "/");
+}
 
 // src/rules.ts
 var VALID_DECISIONS = /* @__PURE__ */ new Set(["allow", "deny", "ask"]);
@@ -13463,6 +13468,15 @@ function mergeNonLayerFields(config, raw, isProject) {
     } else {
       report("defaultDecision", `invalid defaultDecision "${raw.defaultDecision}", ignoring`);
     }
+  }
+  if (raw.projectCliDefault === "ask" || raw.projectCliDefault === "allow") {
+    if (raw.projectCliDefault === "allow" && isProject) {
+      report("projectCliDefault", "projectCliDefault: allow is user-scope only; ignored in project config");
+    } else {
+      config.projectCliDefault = raw.projectCliDefault;
+    }
+  } else if (raw.projectCliDefault !== void 0) {
+    report("projectCliDefault", `invalid projectCliDefault ${JSON.stringify(raw.projectCliDefault)} (expected "ask" or "allow"), ignoring`);
   }
   if (typeof raw.askOnSubshell === "boolean") {
     config.askOnSubshell = raw.askOnSubshell;
@@ -14965,6 +14979,56 @@ function tryScriptEval(cmd, config, cwd) {
   return null;
 }
 
+// src/project-cli.ts
+var import_fs4 = require("fs");
+var import_path8 = require("path");
+function findProjectRoot(cwd) {
+  let dir = realpathLenient(cwd);
+  if (!(0, import_fs4.existsSync)(dir)) return null;
+  for (; (0, import_path8.dirname)(dir) !== dir; dir = (0, import_path8.dirname)(dir)) {
+    if ((0, import_fs4.existsSync)((0, import_path8.join)(dir, ".git"))) return dir;
+  }
+  return null;
+}
+function isExecutableForUser(st) {
+  if (typeof process.getuid !== "function") return (st.mode & 73) !== 0;
+  const uid = process.getuid();
+  if (uid === 0) return (st.mode & 73) !== 0;
+  if (st.uid === uid) return (st.mode & 64) !== 0;
+  if (typeof process.getgid === "function" && st.gid === process.getgid()) return (st.mode & 8) !== 0;
+  return (st.mode & 1) !== 0;
+}
+function isExecutableFile(candidate) {
+  let st;
+  try {
+    st = (0, import_fs4.statSync)(candidate);
+  } catch {
+    return false;
+  }
+  return st.isFile() && isExecutableForUser(st);
+}
+function classify(candidate, projectRoot) {
+  const realPath = realpathLenient(candidate);
+  return isInside2(realPath, projectRoot) ? { realPath, projectRoot } : null;
+}
+function resolveProjectCli(cmd, cwd, env) {
+  const projectRoot = findProjectRoot(cwd);
+  if (!projectRoot) return null;
+  if (cmd.originalPath?.includes("/")) {
+    if ((0, import_path8.isAbsolute)(cmd.originalPath)) return null;
+    const candidate = (0, import_path8.resolve)(cwd, cmd.originalPath);
+    return isExecutableFile(candidate) ? classify(candidate, projectRoot) : null;
+  }
+  for (const dir of (env.PATH ?? "").split(":")) {
+    if (!dir) continue;
+    const resolvedDir = (0, import_path8.isAbsolute)(dir) ? dir : (0, import_path8.resolve)(cwd, dir);
+    const candidate = (0, import_path8.join)(resolvedDir, cmd.command);
+    if (!isExecutableFile(candidate)) continue;
+    return classify(candidate, projectRoot);
+  }
+  return null;
+}
+
 // src/evaluator.ts
 function safeRegexTest(pattern, input) {
   try {
@@ -15090,9 +15154,18 @@ var commandRulesLayer = ({ cmd, config }) => {
   const merged = collectMergedRule(cmd, config);
   return merged ? evaluateRule(cmd, merged) : null;
 };
+var projectCliLayer = ({ cmd, config, cwd }) => {
+  if (!cwd) return null;
+  const match = resolveProjectCli(cmd, cwd, process.env);
+  if (!match) return null;
+  if (config.projectCliDefault === "allow" && config.defaultDecision !== "deny") {
+    return { command: cmd.command, args: cmd.args, decision: "allow", reason: "project-cli", matchedRule: "project-cli", realPath: match.realPath };
+  }
+  return { command: cmd.command, args: cmd.args, decision: "ask", reason: `project CLI: ${match.realPath} (repo-built tool)`, matchedRule: "project-cli", realPath: match.realPath };
+};
 var PRE_LAYERS = [scopedAlwaysPolicy, targetPolicyLayer];
 var AUTO_ALLOW_LAYERS = [chainResolvedBinary, localBinary, tempDirRmLayer, chainLocalRmLayer];
-var RESOLVE_LAYERS = [specializedLayer, commandRulesLayer];
+var RESOLVE_LAYERS = [specializedLayer, commandRulesLayer, projectCliLayer];
 function evaluateCommand(cmd, config, depth = 0, chainAssignments, cwd) {
   const ctx = { cmd, config, depth, chain: chainAssignments, cwd };
   const autoAllow = config.defaultDecision === "deny" ? [] : AUTO_ALLOW_LAYERS;
@@ -15278,14 +15351,14 @@ function wardenEvalWithConfig(command, config, cwd) {
 }
 
 // src/audit-analyze.ts
-var import_fs4 = require("fs");
+var import_fs5 = require("fs");
 var VALID_DECISIONS2 = /* @__PURE__ */ new Set(["allow", "deny", "ask"]);
 function readAuditLog(auditPath, opts) {
   const entries = [];
   const files = [auditPath + ".1", auditPath];
   for (const filePath of files) {
-    if (!(0, import_fs4.existsSync)(filePath)) continue;
-    const raw = (0, import_fs4.readFileSync)(filePath, "utf-8");
+    if (!(0, import_fs5.existsSync)(filePath)) continue;
+    const raw = (0, import_fs5.readFileSync)(filePath, "utf-8");
     for (const line of raw.split("\n")) {
       if (line.trim() === "") continue;
       let obj;
@@ -15512,11 +15585,26 @@ function commandFragments(command, cGroups) {
   }
   return { fragments: subFragment(), comment: null };
 }
-function buildAllowlistSnippet(groups) {
+function projectCliHint(groups) {
+  const pcGroups = groups.filter((g) => g.matchedRuleSample === "project-cli");
+  if (pcGroups.length === 0) return null;
+  const commands = [];
+  for (const g of pcGroups) {
+    if (!commands.includes(g.command)) commands.push(g.command);
+  }
+  return [
+    `# ${pcGroups.length} command(s) classified project-cli (${commands.join(", ")}):`,
+    "# set projectCliDefault: allow in ~/.claude/warden.yaml or .claude/warden.yaml",
+    "# to stop asking for repo-built tools instead of adding per-name rules."
+  ].join("\n");
+}
+function buildAllowlistSnippet(groups, hint) {
   const commentLines = [];
   const allowFragments = [];
+  if (hint !== null) commentLines.push(hint);
+  const nonProjectCliGroups = groups.filter((g) => g.matchedRuleSample !== "project-cli");
   const suggestableByCommand = /* @__PURE__ */ new Map();
-  for (const g of groups) {
+  for (const g of nonProjectCliGroups) {
     if (!isSuggestable(g)) {
       const argPart = g.argShape ? ` ${g.argShape}` : "";
       commentLines.push(`# review manually: ${g.command}${argPart} (${g.sampleReason})`);
@@ -15559,7 +15647,8 @@ function formatSuggestionReport(groups, opts) {
     if (to === null || Date.parse(g.lastSeen) > Date.parse(to)) to = g.lastSeen;
   }
   const distinctGroups = groups.length;
-  const snippet = buildAllowlistSnippet(topGroups);
+  const hint = projectCliHint(groups);
+  const snippet = buildAllowlistSnippet(topGroups, hint);
   if (opts?.json) {
     return JSON.stringify({ period: { from, to }, totalAskDeny, distinctGroups, top: topGroups, snippet });
   }
@@ -15579,8 +15668,8 @@ function formatSuggestionReport(groups, opts) {
 }
 
 // src/diagnose.ts
-var import_fs5 = require("fs");
-var import_path8 = require("path");
+var import_fs6 = require("fs");
+var import_path9 = require("path");
 var import_os7 = __toESM(require("os"), 1);
 function extractVersionField(obj) {
   if (obj && typeof obj === "object") {
@@ -15604,10 +15693,10 @@ function extractMarketplaceWardenVersion(obj) {
   return void 0;
 }
 function readStamp(root, relPath, extract, stamps, unparseable, invalid) {
-  const fullPath = (0, import_path8.join)(root, relPath);
-  if (!(0, import_fs5.existsSync)(fullPath)) return;
+  const fullPath = (0, import_path9.join)(root, relPath);
+  if (!(0, import_fs6.existsSync)(fullPath)) return;
   try {
-    const raw = (0, import_fs5.readFileSync)(fullPath, "utf-8");
+    const raw = (0, import_fs6.readFileSync)(fullPath, "utf-8");
     const parsed = JSON.parse(raw);
     const value = extract(parsed);
     if (value !== void 0) {
@@ -15630,7 +15719,7 @@ function collectBashEntries(entries, path) {
 }
 function scanSettingsFile(path, denyBash, askBash, allowBash) {
   try {
-    const raw = (0, import_fs5.readFileSync)(path, "utf-8");
+    const raw = (0, import_fs6.readFileSync)(path, "utf-8");
     const parsed = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null) return "ok";
     const obj = parsed;
@@ -15645,9 +15734,9 @@ function scanSettingsFile(path, denyBash, askBash, allowBash) {
   }
 }
 function readHooksJson(root) {
-  const hooksJsonPath = (0, import_path8.join)(root, "hooks", "hooks.json");
+  const hooksJsonPath = (0, import_path9.join)(root, "hooks", "hooks.json");
   try {
-    const raw = (0, import_fs5.readFileSync)(hooksJsonPath, "utf-8");
+    const raw = (0, import_fs6.readFileSync)(hooksJsonPath, "utf-8");
     return [JSON.parse(raw), null];
   } catch {
     return [null, hooksJsonPath];
@@ -15679,9 +15768,9 @@ function hasBashHookForDist(hooksData) {
   return false;
 }
 function lookupInstalledPlugin(pluginsJsonPath, repoRoot2) {
-  if (!(0, import_fs5.existsSync)(pluginsJsonPath)) return null;
+  if (!(0, import_fs6.existsSync)(pluginsJsonPath)) return null;
   try {
-    const raw = (0, import_fs5.readFileSync)(pluginsJsonPath, "utf-8");
+    const raw = (0, import_fs6.readFileSync)(pluginsJsonPath, "utf-8");
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === "object") {
       const plugins = parsed.plugins;
@@ -15692,7 +15781,7 @@ function lookupInstalledPlugin(pluginsJsonPath, repoRoot2) {
             if (Array.isArray(entries) && entries.length > 0) {
               const first = entries[0];
               const installPath = first.installPath;
-              if (installPath && (0, import_fs5.existsSync)(installPath)) {
+              if (installPath && (0, import_fs6.existsSync)(installPath)) {
                 return { mode: "installed", root: installPath, installPath };
               }
             }
@@ -15712,10 +15801,10 @@ function lookupInstalledPlugin(pluginsJsonPath, repoRoot2) {
   return null;
 }
 function isWardenSourceTree(repoRoot2) {
-  const pkgPath = (0, import_path8.join)(repoRoot2, "package.json");
+  const pkgPath = (0, import_path9.join)(repoRoot2, "package.json");
   try {
-    if ((0, import_fs5.existsSync)(pkgPath)) {
-      const raw = (0, import_fs5.readFileSync)(pkgPath, "utf-8");
+    if ((0, import_fs6.existsSync)(pkgPath)) {
+      const raw = (0, import_fs6.readFileSync)(pkgPath, "utf-8");
       const parsed = JSON.parse(raw);
       if (parsed.name === "@buvis/claude-warden") {
         return true;
@@ -15726,18 +15815,18 @@ function isWardenSourceTree(repoRoot2) {
   return false;
 }
 function resolvePluginRoot(env) {
-  const pluginsJsonPath = (0, import_path8.join)(env.home, ".claude", "plugins", "installed_plugins.json");
+  const pluginsJsonPath = (0, import_path9.join)(env.home, ".claude", "plugins", "installed_plugins.json");
   const installed = lookupInstalledPlugin(pluginsJsonPath, env.repoRoot);
   if (installed && installed.inspectError) return installed;
-  if (installed && (0, import_path8.resolve)(installed.installPath ?? "") === (0, import_path8.resolve)(env.repoRoot)) return installed;
+  if (installed && (0, import_path9.resolve)(installed.installPath ?? "") === (0, import_path9.resolve)(env.repoRoot)) return installed;
   if (isWardenSourceTree(env.repoRoot)) return { mode: "dev", root: env.repoRoot };
   if (installed) return installed;
   return { mode: "not-found", root: env.repoRoot };
 }
 var SETTINGS_FILES = [
-  (env) => (0, import_path8.join)(env.home, ".claude", "settings.json"),
-  (env) => (0, import_path8.join)(env.cwd, ".claude", "settings.json"),
-  (env) => (0, import_path8.join)(env.cwd, ".claude", "settings.local.json")
+  (env) => (0, import_path9.join)(env.home, ".claude", "settings.json"),
+  (env) => (0, import_path9.join)(env.cwd, ".claude", "settings.json"),
+  (env) => (0, import_path9.join)(env.cwd, ".claude", "settings.local.json")
 ];
 function isBashEntry(entry) {
   return entry === "Bash" || entry.startsWith("Bash(");
@@ -15749,7 +15838,7 @@ function checkNativePermissions(env) {
   const allowBash = [];
   const unparseablePaths = [];
   for (const path of paths) {
-    if (!(0, import_fs5.existsSync)(path)) continue;
+    if (!(0, import_fs6.existsSync)(path)) continue;
     if (scanSettingsFile(path, denyBash, askBash, allowBash) === "unparseable") {
       unparseablePaths.push(path);
     }
@@ -15824,7 +15913,7 @@ function checkHookRegistration(env) {
   };
 }
 function classifyBinaryStat(binaryPath, rebuildFix) {
-  const st = (0, import_fs5.statSync)(binaryPath);
+  const st = (0, import_fs6.statSync)(binaryPath);
   if (!st.isFile()) {
     return { id: "binary", status: "fail", detail: `${binaryPath} exists but is not a regular file.`, fix: rebuildFix };
   }
@@ -15863,7 +15952,7 @@ function checkBinary(env) {
       fix: "Install or reinstall the Warden plugin."
     };
   }
-  const binaryPath = (0, import_path8.join)(pr.root, "dist", "index.cjs");
+  const binaryPath = (0, import_path9.join)(pr.root, "dist", "index.cjs");
   const rebuildFix = pr.mode === "dev" ? 'Run "pnpm run build" to compile the plugin.' : "Reinstall the plugin.";
   const permFix = pr.mode === "dev" ? 'Check permissions on dist/index.cjs, then run "pnpm run build".' : "Check permissions on the installed plugin binary or reinstall the plugin.";
   try {
@@ -15907,7 +15996,7 @@ function checkConfigHealth(env) {
 }
 function checkPathWritable(path, mode, notWritableDetail, notWritableFix, unknownFix) {
   try {
-    (0, import_fs5.accessSync)(path, mode);
+    (0, import_fs6.accessSync)(path, mode);
     return null;
   } catch (err) {
     const code = err?.code;
@@ -15925,9 +16014,9 @@ function checkPathWritable(path, mode, notWritableDetail, notWritableFix, unknow
 function checkAuditWritable(env) {
   setQuiet(true);
   const rawAuditPath = loadConfig(env.cwd).auditPath;
-  const auditPath = (0, import_path8.isAbsolute)(rawAuditPath) ? rawAuditPath : (0, import_path8.resolve)(env.cwd, rawAuditPath);
-  const auditDir = (0, import_path8.dirname)(auditPath);
-  if (!(0, import_fs5.existsSync)(auditDir)) {
+  const auditPath = (0, import_path9.isAbsolute)(rawAuditPath) ? rawAuditPath : (0, import_path9.resolve)(env.cwd, rawAuditPath);
+  const auditDir = (0, import_path9.dirname)(auditPath);
+  if (!(0, import_fs6.existsSync)(auditDir)) {
     return {
       id: "audit-writable",
       status: "fail",
@@ -15935,7 +16024,7 @@ function checkAuditWritable(env) {
       fix: `Create the directory (mkdir -p ${auditDir}) or fix auditPath in your config.`
     };
   }
-  if (!(0, import_fs5.statSync)(auditDir).isDirectory()) {
+  if (!(0, import_fs6.statSync)(auditDir).isDirectory()) {
     return {
       id: "audit-writable",
       status: "fail",
@@ -15945,14 +16034,14 @@ function checkAuditWritable(env) {
   }
   const dirResult = checkPathWritable(
     auditDir,
-    import_fs5.constants.W_OK | import_fs5.constants.X_OK,
+    import_fs6.constants.W_OK | import_fs6.constants.X_OK,
     `Audit directory ${auditDir} is not writable or not searchable \u2014 Warden silently drops audit entries it cannot write.`,
     `Make ${auditDir} writable and searchable (e.g. chmod u+wx ${auditDir}).`,
     "Check permissions or filesystem state for the audit directory."
   );
   if (dirResult) return dirResult;
-  if ((0, import_fs5.existsSync)(auditPath)) {
-    if (!(0, import_fs5.statSync)(auditPath).isFile()) {
+  if ((0, import_fs6.existsSync)(auditPath)) {
+    if (!(0, import_fs6.statSync)(auditPath).isFile()) {
       return {
         id: "audit-writable",
         status: "fail",
@@ -15962,7 +16051,7 @@ function checkAuditWritable(env) {
     }
     const fileResult = checkPathWritable(
       auditPath,
-      import_fs5.constants.W_OK,
+      import_fs6.constants.W_OK,
       `Audit file ${auditPath} is not writable \u2014 Warden silently drops audit entries it cannot write.`,
       `Make ${auditPath} writable (e.g. chmod u+w ${auditPath}).`,
       "Check permissions or filesystem state for the audit file."
@@ -16055,7 +16144,7 @@ function checkVersionSync(env) {
   }
   const root = pr.root;
   const isKnownWardenRoot = pr.mode === "installed" || pr.mode === "dev";
-  if (!isKnownWardenRoot && !(0, import_fs5.existsSync)((0, import_path8.join)(root, "package.json"))) {
+  if (!isKnownWardenRoot && !(0, import_fs6.existsSync)((0, import_path9.join)(root, "package.json"))) {
     return {
       id: "version-sync",
       status: "skip",
@@ -16077,7 +16166,7 @@ function runDiagnostics(env) {
   const resolved = {
     home: env?.home ?? import_os7.default.homedir(),
     cwd: env?.cwd ?? process.cwd(),
-    repoRoot: env?.repoRoot ?? (0, import_path8.resolve)(__dirname, "..")
+    repoRoot: env?.repoRoot ?? (0, import_path9.resolve)(__dirname, "..")
   };
   const checks = [
     { id: "native-permissions", fn: () => checkNativePermissions(resolved) },

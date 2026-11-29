@@ -11673,8 +11673,8 @@ var require_dist = __commonJS({
 });
 
 // src/codex-export.ts
-var import_fs4 = require("fs");
-var import_path8 = require("path");
+var import_fs5 = require("fs");
+var import_path9 = require("path");
 
 // src/core.ts
 init_parser2();
@@ -11951,6 +11951,7 @@ function buildDefaultSessionGuidance(tempScriptDir) {
 var DEFAULT_SESSION_GUIDANCE = buildDefaultSessionGuidance(DEFAULT_TEMP_SCRIPT_DIR);
 var DEFAULT_CONFIG = {
   defaultDecision: "ask",
+  projectCliDefault: "ask",
   askOnSubshell: true,
   notifyOnAsk: true,
   notifyOnDeny: true,
@@ -12720,6 +12721,7 @@ var WARDEN_CONFIG_FIELD_ORIGIN = {
   targetPolicies: "raw",
   trustedContextOverrides: "raw",
   defaultDecision: "raw",
+  projectCliDefault: "raw",
   askOnSubshell: "raw",
   notifyOnAsk: "raw",
   notifyOnDeny: "raw",
@@ -13213,6 +13215,9 @@ function parsePrivatePaths(raw, env) {
   }
   return { config, warnings };
 }
+function isInside2(path, root) {
+  return path === root || path.startsWith(root.endsWith("/") ? root : root + "/");
+}
 
 // src/rules.ts
 var VALID_DECISIONS = /* @__PURE__ */ new Set(["allow", "deny", "ask"]);
@@ -13467,6 +13472,15 @@ function mergeNonLayerFields(config, raw, isProject) {
     } else {
       report("defaultDecision", `invalid defaultDecision "${raw.defaultDecision}", ignoring`);
     }
+  }
+  if (raw.projectCliDefault === "ask" || raw.projectCliDefault === "allow") {
+    if (raw.projectCliDefault === "allow" && isProject) {
+      report("projectCliDefault", "projectCliDefault: allow is user-scope only; ignored in project config");
+    } else {
+      config.projectCliDefault = raw.projectCliDefault;
+    }
+  } else if (raw.projectCliDefault !== void 0) {
+    report("projectCliDefault", `invalid projectCliDefault ${JSON.stringify(raw.projectCliDefault)} (expected "ask" or "allow"), ignoring`);
   }
   if (typeof raw.askOnSubshell === "boolean") {
     config.askOnSubshell = raw.askOnSubshell;
@@ -14969,6 +14983,56 @@ function tryScriptEval(cmd, config, cwd) {
   return null;
 }
 
+// src/project-cli.ts
+var import_fs4 = require("fs");
+var import_path8 = require("path");
+function findProjectRoot(cwd) {
+  let dir = realpathLenient(cwd);
+  if (!(0, import_fs4.existsSync)(dir)) return null;
+  for (; (0, import_path8.dirname)(dir) !== dir; dir = (0, import_path8.dirname)(dir)) {
+    if ((0, import_fs4.existsSync)((0, import_path8.join)(dir, ".git"))) return dir;
+  }
+  return null;
+}
+function isExecutableForUser(st) {
+  if (typeof process.getuid !== "function") return (st.mode & 73) !== 0;
+  const uid = process.getuid();
+  if (uid === 0) return (st.mode & 73) !== 0;
+  if (st.uid === uid) return (st.mode & 64) !== 0;
+  if (typeof process.getgid === "function" && st.gid === process.getgid()) return (st.mode & 8) !== 0;
+  return (st.mode & 1) !== 0;
+}
+function isExecutableFile(candidate) {
+  let st;
+  try {
+    st = (0, import_fs4.statSync)(candidate);
+  } catch {
+    return false;
+  }
+  return st.isFile() && isExecutableForUser(st);
+}
+function classify(candidate, projectRoot) {
+  const realPath = realpathLenient(candidate);
+  return isInside2(realPath, projectRoot) ? { realPath, projectRoot } : null;
+}
+function resolveProjectCli(cmd, cwd, env) {
+  const projectRoot = findProjectRoot(cwd);
+  if (!projectRoot) return null;
+  if (cmd.originalPath?.includes("/")) {
+    if ((0, import_path8.isAbsolute)(cmd.originalPath)) return null;
+    const candidate = (0, import_path8.resolve)(cwd, cmd.originalPath);
+    return isExecutableFile(candidate) ? classify(candidate, projectRoot) : null;
+  }
+  for (const dir of (env.PATH ?? "").split(":")) {
+    if (!dir) continue;
+    const resolvedDir = (0, import_path8.isAbsolute)(dir) ? dir : (0, import_path8.resolve)(cwd, dir);
+    const candidate = (0, import_path8.join)(resolvedDir, cmd.command);
+    if (!isExecutableFile(candidate)) continue;
+    return classify(candidate, projectRoot);
+  }
+  return null;
+}
+
 // src/evaluator.ts
 function safeRegexTest(pattern, input) {
   try {
@@ -15094,9 +15158,18 @@ var commandRulesLayer = ({ cmd, config }) => {
   const merged = collectMergedRule(cmd, config);
   return merged ? evaluateRule(cmd, merged) : null;
 };
+var projectCliLayer = ({ cmd, config, cwd }) => {
+  if (!cwd) return null;
+  const match = resolveProjectCli(cmd, cwd, process.env);
+  if (!match) return null;
+  if (config.projectCliDefault === "allow" && config.defaultDecision !== "deny") {
+    return { command: cmd.command, args: cmd.args, decision: "allow", reason: "project-cli", matchedRule: "project-cli", realPath: match.realPath };
+  }
+  return { command: cmd.command, args: cmd.args, decision: "ask", reason: `project CLI: ${match.realPath} (repo-built tool)`, matchedRule: "project-cli", realPath: match.realPath };
+};
 var PRE_LAYERS = [scopedAlwaysPolicy, targetPolicyLayer];
 var AUTO_ALLOW_LAYERS = [chainResolvedBinary, localBinary, tempDirRmLayer, chainLocalRmLayer];
-var RESOLVE_LAYERS = [specializedLayer, commandRulesLayer];
+var RESOLVE_LAYERS = [specializedLayer, commandRulesLayer, projectCliLayer];
 function evaluateCommand(cmd, config, depth = 0, chainAssignments, cwd) {
   const ctx = { cmd, config, depth, chain: chainAssignments, cwd };
   const autoAllow = config.defaultDecision === "deny" ? [] : AUTO_ALLOW_LAYERS;
@@ -15330,7 +15403,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--cwd" && argv[i + 1]) {
-      cwd = (0, import_path8.resolve)(argv[i + 1]);
+      cwd = (0, import_path9.resolve)(argv[i + 1]);
       i += 1;
       continue;
     }
@@ -15366,14 +15439,14 @@ function main() {
   const options = parseArgs(process.argv.slice(2));
   const config = loadConfig(options.cwd);
   const rules = generateCodexRules(config);
-  const target = options.outPath ?? (0, import_path8.join)(options.cwd, ".codex", "rules", "warden.rules");
+  const target = options.outPath ?? (0, import_path9.join)(options.cwd, ".codex", "rules", "warden.rules");
   if (target === "-") {
     process.stdout.write(rules);
     return;
   }
-  const resolvedTarget = (0, import_path8.isAbsolute)(target) ? target : (0, import_path8.resolve)(options.cwd, target);
-  (0, import_fs4.mkdirSync)((0, import_path8.dirname)(resolvedTarget), { recursive: true });
-  (0, import_fs4.writeFileSync)(resolvedTarget, rules, "utf-8");
+  const resolvedTarget = (0, import_path9.isAbsolute)(target) ? target : (0, import_path9.resolve)(options.cwd, target);
+  (0, import_fs5.mkdirSync)((0, import_path9.dirname)(resolvedTarget), { recursive: true });
+  (0, import_fs5.writeFileSync)(resolvedTarget, rules, "utf-8");
   process.stderr.write(`[warden] Wrote Codex rules to ${resolvedTarget}
 `);
 }
