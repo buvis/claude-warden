@@ -95,6 +95,18 @@ function pkgRunnerRule(command: string): CommandRule {
   };
 }
 
+/**
+ * Stub rule for a transparent command-runner (command/env/time/timeout/nohup/nice/watch).
+ * No argPatterns: the real judgment happens in trySubcommandRunner's evaluateRunnerCommand
+ * (PRD 00023), which runs before this rule in RESOLVE_LAYERS. This stub's own 'ask' default
+ * is reached only when that evaluator returns null (no inner command present) - it exists so
+ * collectMergedRule is non-null for these names, closing the AUTO_ALLOW_LAYERS bypass via
+ * chainResolvedBinary/localBinary that a bare alwaysAllow removal would otherwise reopen.
+ */
+function transparentRunnerRule(command: string): CommandRule {
+  return { command, default: 'ask' };
+}
+
 export const DEFAULT_TEMP_SCRIPT_DIR = '/tmp';
 
 export function buildDefaultSessionGuidance(tempScriptDir: string): string {
@@ -134,7 +146,7 @@ export const DEFAULT_CONFIG: WardenConfig = {
       'column', 'rev', 'tac', 'nl', 'od', 'xxd', 'file', 'stat',
       // Search/find
       'grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack', 'fd', 'fzf',
-      'locate', 'which', 'whereis', 'type', 'command',
+      'locate', 'which', 'whereis', 'type',
       // Directory listing
       'ls', 'dir', 'tree', 'exa', 'eza', 'lsd',
       // Path/string utilities
@@ -143,7 +155,7 @@ export const DEFAULT_CONFIG: WardenConfig = {
       // Date/time
       'date', 'cal',
       // Environment info
-      'env', 'printenv', 'uname', 'hostname', 'whoami', 'id', 'pwd',
+      'printenv', 'uname', 'hostname', 'whoami', 'id', 'pwd',
       // Process viewing (read-only)
       'ps', 'top', 'htop', 'uptime', 'free', 'df', 'du', 'lsof',
       // Text processing
@@ -182,10 +194,9 @@ export const DEFAULT_CONFIG: WardenConfig = {
       'networkQuality',
       // Misc safe
       'cd', 'pushd', 'popd', 'dirs', 'hash', 'alias', 'set', 'unset',
-      'sleep', 'wait', 'time',
+      'sleep', 'wait',
       'md5', 'md5sum', 'sha256sum', 'shasum', 'cksum',
       'base64',
-      'watch', 'timeout', 'nohup', 'nice',
       'iconv', 'locale', 'localedef',
       'numfmt', 'factor', 'bc', 'dc',
     ],
@@ -280,6 +291,17 @@ export const DEFAULT_CONFIG: WardenConfig = {
       pkgRunnerRule('npx'),
       pkgRunnerRule('bunx'),
       pkgRunnerRule('pnpx'),
+      // Transparent command-runners (PRD 00023) - judged by their inner command via
+      // trySubcommandRunner, which runs before this rule's own default is ever reached.
+      // The stub exists so collectMergedRule is non-null, which stops chainResolvedBinary/
+      // localBinary from auto-allowing these names before the specialized evaluator runs.
+      transparentRunnerRule('command'),
+      transparentRunnerRule('env'),
+      transparentRunnerRule('time'),
+      transparentRunnerRule('timeout'),
+      transparentRunnerRule('nohup'),
+      transparentRunnerRule('nice'),
+      transparentRunnerRule('watch'),
       // npm / pnpm / yarn - package managers
       pkgManagerRule('npm', ['ci', 'search', 'explain', 'prefix', 'root', 'fund', 'doctor', 'diff', 'pkg', 'query', 'shrinkwrap']),
       pkgManagerRule('pnpm', ['store', 'fetch', 'doctor', 'patch', '--filter', '-F', '--recursive', '-r', '--workspace-root', '-w']),
