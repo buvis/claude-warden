@@ -132,7 +132,7 @@ describe('CLI: warden suggest', () => {
     writeFileSync(join(tmpDir, 'audit.jsonl'), lines.join('\n') + '\n');
     const { exitCode, stdout } = cli('suggest', '--cwd', tmpDir);
     expect(exitCode).toBe(0);
-    expect(stdout).toContain('Top repeated asks:');
+    expect(stdout).toContain('Top repeated ask/deny entries:');
     expect(stdout).toContain('mkdocs');
     expect(stdout).toContain('build');
     expect(stdout).toContain('3');

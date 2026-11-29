@@ -220,12 +220,20 @@ function runSuggest(argv: string[]): void {
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '--cwd' && argv[i + 1]) {
+    if (arg === '--cwd') {
+      if (!argv[i + 1]) {
+        process.stderr.write('Error: --cwd requires a value\n');
+        process.exit(1);
+      }
       cwd = argv[i + 1];
       i++;
     } else if (arg === '--json') {
       json = true;
-    } else if (arg === '--top' && argv[i + 1]) {
+    } else if (arg === '--top') {
+      if (!argv[i + 1]) {
+        process.stderr.write('Error: --top requires a value\n');
+        process.exit(1);
+      }
       const raw = argv[i + 1];
       const parsed = parseInt(raw, 10);
       if (!/^\d+$/.test(raw) || parsed <= 0) {
@@ -234,7 +242,11 @@ function runSuggest(argv: string[]): void {
       }
       top = parsed;
       i++;
-    } else if (arg === '--since' && argv[i + 1]) {
+    } else if (arg === '--since') {
+      if (!argv[i + 1]) {
+        process.stderr.write('Error: --since requires a value\n');
+        process.exit(1);
+      }
       since = argv[i + 1];
       i++;
     } else if (arg === '-h' || arg === '--help') {
