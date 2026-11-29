@@ -18,6 +18,11 @@ function mentionsIndex(warning: string, index: number): boolean {
   return new RegExp(`\\b${index}\\b`).test(warning);
 }
 
+// A bare index digit is not a usable warning: it must say it is about a root.
+function namesRoot(warning: string): boolean {
+  return /root/i.test(warning);
+}
+
 describe('privatePaths: parsePrivatePaths absent and empty input', () => {
   it('returns a no-op config with no warnings when the privatePaths key is absent', () => {
     const { config, warnings } = parsePrivatePaths(undefined, envA);
@@ -74,6 +79,7 @@ describe('privatePaths: parsePrivatePaths home expansion', () => {
     for (const idx of [1, 2, 3]) {
       expect(warnings.some(w => mentionsIndex(w, idx))).toBe(true);
     }
+    expect(warnings.every(namesRoot)).toBe(true);
   });
 });
 
@@ -89,6 +95,7 @@ describe('privatePaths: parsePrivatePaths root validation', () => {
     expect(mentionsIndex(warnings[0], 1)).toBe(true);
     expect(mentionsIndex(warnings[0], 0)).toBe(false);
     expect(mentionsIndex(warnings[0], 2)).toBe(false);
+    expect(namesRoot(warnings[0])).toBe(true);
   });
 
   it('rejects relative roots at first and last index, each with its own warning', () => {
@@ -101,6 +108,7 @@ describe('privatePaths: parsePrivatePaths root validation', () => {
     expect(warnings.some(w => mentionsIndex(w, 0))).toBe(true);
     expect(warnings.some(w => mentionsIndex(w, 2))).toBe(true);
     expect(warnings.some(w => mentionsIndex(w, 1))).toBe(false);
+    expect(warnings.every(namesRoot)).toBe(true);
   });
 
   it('rejects non-string roots with a warning naming each index', () => {
@@ -114,6 +122,13 @@ describe('privatePaths: parsePrivatePaths root validation', () => {
     expect(warnings.some(w => mentionsIndex(w, 1))).toBe(true);
     expect(warnings.some(w => mentionsIndex(w, 2))).toBe(true);
     expect(warnings.some(w => mentionsIndex(w, 3))).toBe(false);
+    expect(warnings.every(namesRoot)).toBe(true);
+  });
+
+  it('treats a non-array roots value as no roots, without throwing', () => {
+    const { config } = parsePrivatePaths({ roots: '/abs/one' }, envA);
+    expect(config.roots).toEqual([]);
+    expect(config.rootsReal).toEqual([]);
   });
 });
 
@@ -141,6 +156,26 @@ describe('privatePaths: parsePrivatePaths rootsReal', () => {
     expect(config.roots).toEqual([link, realB]);
     expect(config.rootsReal).toEqual([realpathSync(realA), realpathSync(realB)]);
     expect(config.rootsReal[0]).not.toBe(link);
+  });
+
+  it('rootsReal resolves a non-existent root leniently: real existing prefix plus the missing tail', () => {
+    tmp = mkdtempSync(join(tmpdir(), 'warden-pp-real-'));
+    const realA = join(tmp, 'real-a');
+    const link = join(tmp, 'link-to-a');
+    mkdirSync(realA);
+    symlinkSync(realA, link);
+    const missingUnderTmp = join(tmp, 'no-such-dir', 'deeper');
+    const missingUnderLink = join(link, 'gone', 'leaf');
+
+    const { config } = parsePrivatePaths(
+      { roots: [missingUnderTmp, missingUnderLink] },
+      envA,
+    );
+    expect(config.roots).toEqual([missingUnderTmp, missingUnderLink]);
+    expect(config.rootsReal).toEqual([
+      join(realpathSync(tmp), 'no-such-dir', 'deeper'),
+      join(realpathSync(realA), 'gone', 'leaf'),
+    ]);
   });
 });
 
@@ -173,5 +208,11 @@ describe('privatePaths: parsePrivatePaths commands', () => {
   it('returns empty commands when the commands key is absent', () => {
     const { config } = parsePrivatePaths({ roots: ['/abs/one'] }, envA);
     expect(config.commands).toEqual([]);
+  });
+
+  it('treats a non-array commands value as no commands, without throwing', () => {
+    const { config } = parsePrivatePaths({ roots: [], commands: {} }, envA);
+    expect(config.commands).toEqual([]);
+    expect(config.roots).toEqual([]);
   });
 });
