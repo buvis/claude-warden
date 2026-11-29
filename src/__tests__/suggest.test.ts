@@ -486,6 +486,25 @@ describe('formatSuggestionReport', () => {
     expect(data.snippet).not.toContain('default: allow');
   });
 
+  // Row 4 (bare + 2+ subs): NOT rule-gated, bare plus two distinct subcommands ->
+  // merged subcommand fragment (single command entry, both argPatterns) PLUS a
+  // bare/subcommand manual-review comment naming every sub, never a blanket allow.
+  it('flags a mixed bare-and-multi-subcommand history with a comment naming every sub, no blanket allow', () => {
+    const groups: AskGroup[] = [
+      makeGroup({ command: 'git', argShape: '', count: 2, matchedRuleSample: 'default' }),
+      makeGroup({ command: 'git', argShape: 'status', count: 8, matchedRuleSample: 'default' }),
+      makeGroup({ command: 'git', argShape: 'log', count: 5, matchedRuleSample: 'default' }),
+    ];
+    const result = formatSuggestionReport(groups, { json: true });
+    const data = JSON.parse(result);
+    expect(data.snippet).toMatch(/# review manually: git asked bare AND with subcommands \(status, log\)/);
+    const commandOccurrences = data.snippet.match(/- command: "git"/g);
+    expect(commandOccurrences).toHaveLength(1);
+    expect(data.snippet).toContain("anyArgMatches: ['^status$']");
+    expect(data.snippet).toContain("anyArgMatches: ['^log$']");
+    expect(data.snippet).not.toContain('default: allow');
+  });
+
   // Row 6: NOT rule-gated, only subcommand groups (no bare), 2+ distinct subcommands ->
   // exactly one `- command:` occurrence covering every observed subcommand.
   it('emits exactly one command entry covering 2+ distinct subcommands when no bare occurrence is observed', () => {
