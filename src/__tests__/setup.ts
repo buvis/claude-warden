@@ -14,6 +14,14 @@ const realHome = process.env.HOME || homedir();
 const sandboxHome = mkdtempSync(join(tmpdir(), 'warden-test-home-'));
 mkdirSync(join(sandboxHome, '.claude'), { recursive: true });
 
+// Session switches flip Warden's own decisions under test: an autopilot loop
+// exports WARDEN_UNATTENDED (ask -> deny) and CLAUDE_UNATTENDED (arms the
+// write-scope fence), which turned 13 tests red in every unattended run.
+// Tests that need one set it explicitly.
+for (const name of ['WARDEN_UNATTENDED', 'CLAUDE_UNATTENDED', '_AUTOPILOT_WRITE_SCOPE', '_AUTOPILOT_WRITE_SCOPE_EXTRA', 'WARDEN_YOLO']) {
+  delete process.env[name];
+}
+
 process.env.WARDEN_REAL_HOME = realHome; // stashed for the audit-leak guard test
 process.env.HOME = sandboxHome;
 process.env.USERPROFILE = sandboxHome; // Windows
