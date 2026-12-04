@@ -399,6 +399,25 @@ describe('checkHookRegistration', () => {
     expect(result.detail).not.toContain(pluginDir);
   });
 
+  it('labels an installed copy running from its registry installPath as installed, not a dev checkout', () => {
+    // The installed cache is a literal copy of the package (package.json included),
+    // so only the registry match tells it apart from a dev checkout.
+    const home = tmpRoot();
+    const installed = tmpRoot();
+    writeJson(installed, 'package.json', { name: '@buvis/claude-warden' });
+    writeJson(installed, join('hooks', 'hooks.json'), makeHooksJson('node "${CLAUDE_PLUGIN_ROOT}/dist/index.cjs"'));
+    writeJson(home, join('.claude', 'plugins', 'installed_plugins.json'), {
+      version: 2,
+      plugins: { 'warden@https://marketplace.example.com': [{ installPath: installed }] },
+    });
+    const env: DiagnoseEnv = { home, cwd: home, repoRoot: installed };
+
+    expect(checkHookRegistration(env).detail).toContain('installed plugin');
+    const binary = checkBinary(env); // no dist/index.cjs in the copy
+    expect(binary.status).toBe('fail');
+    expect(binary.fix).toBe('Reinstall the plugin.');
+  });
+
   it('returns unknown when registry has a stale warden entry (installPath does not exist)', () => {
     // Finding 4: a registry entry whose installPath is missing/nonexistent is stale.
     // The check must return unknown — even when repoRoot is a valid dev checkout
