@@ -4060,6 +4060,21 @@ function walkIfNode(ifNode, result) {
     }
   }
 }
+function hasArithmeticCommandSub(expr) {
+  if (!expr) return false;
+  switch (expr.type) {
+    case "ArithmeticWord":
+      return /\$\((?!\()|`/.test(expr.value);
+    case "ArithmeticBinary":
+      return hasArithmeticCommandSub(expr.left) || hasArithmeticCommandSub(expr.right);
+    case "ArithmeticUnary":
+      return hasArithmeticCommandSub(expr.operand);
+    case "ArithmeticGroup":
+      return hasArithmeticCommandSub(expr.expression);
+    case "ArithmeticTernary":
+      return hasArithmeticCommandSub(expr.test) || hasArithmeticCommandSub(expr.consequent) || hasArithmeticCommandSub(expr.alternate);
+  }
+}
 function walkNode(node, result) {
   switch (node.type) {
     case "Statement": {
@@ -4268,7 +4283,15 @@ function walkNode(node, result) {
       break;
     }
     case "ArithmeticFor": {
-      walkCompoundList(node.body, result);
+      const loop = node;
+      if ([loop.initialize, loop.test, loop.update].some(hasArithmeticCommandSub)) {
+        result.incomplete = true;
+        result.incompleteNodeTypes ??= [];
+        if (!result.incompleteNodeTypes.includes("ArithmeticFor")) {
+          result.incompleteNodeTypes.push("ArithmeticFor");
+        }
+      }
+      walkCompoundList(loop.body, result);
       break;
     }
     case "TestCommand": {
