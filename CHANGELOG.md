@@ -30,6 +30,7 @@
 - **diagnose**: `version-sync` now requires the package/plugin version stamps and classifies missing files or a non-string `version` field as `unknown` instead of silently omitting them
 - **diagnose**: `version-sync` now reports `unknown` (not `skip`) when a resolved installed plugin root is missing its `package.json` stamp, and still surfaces parse errors in the other stamp files instead of hiding them behind the early return
 - **diagnose**: `audit-writable` now also checks the audit directory's search (execute) permission, not just write permission, so a directory that is writable but not searchable now fails instead of silently reporting pass
+- **diagnose**: an installed plugin copy now reports itself as "installed plugin" and suggests reinstalling, instead of calling itself a dev checkout and suggesting `pnpm run build`
 
 ## [0.14.1] - 2026-10-12
 

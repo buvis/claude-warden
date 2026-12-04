@@ -62,7 +62,7 @@ In hook mode Warden is quiet, so an unparseable `warden.yaml` fails silently - t
 
 Warden silently drops audit entries it cannot write, so a misconfigured `auditPath` leaves you with no record of decisions.
 
-`warden diagnose` reports `audit-writable` as **fail** when the audit directory exists but is not writable, **warn** when it does not exist, and **unknown** when writability cannot be determined.
+`warden diagnose` reports `audit-writable` as **fail** when the audit directory does not exist, is not a directory, or is not writable and searchable, and when the audit file exists but is not a regular file or is not writable. It reports **unknown** when writability cannot be determined.
 
 **Fix:** make the directory writable, create it, or correct `auditPath` in your config. See [Notifications & Audit](notifications-audit.md).
 
@@ -78,7 +78,7 @@ An in-process probe runs a known-safe command (`echo ...`) against Warden's defa
 
 The version in `package.json`, `.claude-plugin/plugin.json`, and the marketplace repo can fall out of sync - usually a half-finished release.
 
-`warden diagnose` reports `version-sync` as **pass** when all reachable stamps agree (whether an installed plugin or a dev checkout), **warn** when they disagree, **unknown** when a stamp file is present but unparseable, and **skip** only when the resolved plugin root has no `package.json` (not a Warden tree at all). An installed plugin ships matching stamps, so on a user's machine this normally passes rather than skips.
+`warden diagnose` reports `version-sync` as **pass** when all reachable stamps agree (whether an installed plugin or a dev checkout), **warn** when they disagree, **unknown** when a stamp file is unparseable, lacks a string `version`, or a required stamp (`package.json`, `.claude-plugin/plugin.json`) is missing, or when `installed_plugins.json` has a stale Warden entry, and **skip** only when the plugin root is neither an installed plugin nor a dev checkout and has no `package.json` (not a Warden tree at all). An installed plugin ships matching stamps, so on a user's machine this normally passes rather than skips.
 
 **Fix:** resync the stamps. The release script `dev/bin/release` does this as part of cutting a release.
 
