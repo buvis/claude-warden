@@ -6,7 +6,7 @@ import type {
   Subshell, BraceGroup, CompoundList,
   Select, Coproc, ArithmeticFor,
   Word, WordPart, DoubleQuotedChild, CommandExpansionPart, Redirect,
-  TestCommand, ArithmeticCommand, TestExpression,
+  TestCommand, ArithmeticCommand, TestExpression, ArithmeticExpression,
 } from 'unbash';
 import { basename, resolve } from 'path';
 import { homedir } from 'os';
@@ -405,6 +405,20 @@ function walkIfNode(ifNode: If, result: WalkResult): void {
   }
 }
 
+/** True when any operand text in an arithmetic expression holds `$(` (not `$((`) or a backtick. */
+function hasArithmeticCommandSub(expr: ArithmeticExpression | undefined): boolean {
+  if (!expr) return false;
+  switch (expr.type) {
+    case 'ArithmeticWord': return /\$\((?!\()|`/.test(expr.value);
+    case 'ArithmeticBinary': return hasArithmeticCommandSub(expr.left) || hasArithmeticCommandSub(expr.right);
+    case 'ArithmeticUnary': return hasArithmeticCommandSub(expr.operand);
+    case 'ArithmeticGroup': return hasArithmeticCommandSub(expr.expression);
+    case 'ArithmeticTernary':
+      return hasArithmeticCommandSub(expr.test) || hasArithmeticCommandSub(expr.consequent)
+        || hasArithmeticCommandSub(expr.alternate);
+  }
+}
+
 export function walkNode(node: Node, result: WalkResult): void {
   switch (node.type) {
     case 'Statement': {
@@ -661,7 +675,18 @@ export function walkNode(node: Node, result: WalkResult): void {
     }
 
     case 'ArithmeticFor': {
-      walkCompoundList((node as ArithmeticFor).body, result);
+      const loop = node as ArithmeticFor;
+      // unbash keeps each header operand as raw text, so a command sub there
+      // (`for (( i=0; i<$(cmd); i++ ))`) cannot be extracted: mark incomplete -> ask,
+      // with the same test as the ArithmeticCommand case below.
+      if ([loop.initialize, loop.test, loop.update].some(hasArithmeticCommandSub)) {
+        result.incomplete = true;
+        result.incompleteNodeTypes ??= [];
+        if (!result.incompleteNodeTypes.includes('ArithmeticFor')) {
+          result.incompleteNodeTypes.push('ArithmeticFor');
+        }
+      }
+      walkCompoundList(loop.body, result);
       break;
     }
 

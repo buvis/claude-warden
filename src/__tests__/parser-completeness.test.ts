@@ -175,4 +175,9 @@ describe('parser completeness: documented arithmetic command-sub tradeoff', () =
     // Fail-safe (never a silent allow); pins the accepted tradeoff.
     expect(evaluate(parseCommand('(( $(echo 1) ))'), DEFAULT_CONFIG).decision).toBe('ask');
   });
+
+  it('asks (never allows) a command substitution hidden in a for-loop header', () => {
+    const cmd = 'for (( i=0; i<$(rm -rf ~/x); i++ )); do echo $i; done';
+    expect(evaluate(parseCommand(cmd), DEFAULT_CONFIG).decision).toBe('ask');
+  });
 });

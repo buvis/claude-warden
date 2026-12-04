@@ -980,6 +980,22 @@ describe('walkNode incomplete signal', () => {
     expect(result.incomplete).toBeFalsy();
   });
 
+  it('surfaces a command sub in an arithmetic for-loop header as incomplete', () => {
+    const result = parseCommand('for (( i=0; i<$(rm -rf ~/x); i++ )); do echo $i; done');
+    expect(result.incomplete).toBe(true);
+    expect(result.incompleteNodeTypes).toContain('ArithmeticFor');
+  });
+
+  it('surfaces a backtick command sub in an arithmetic for-loop header as incomplete', () => {
+    const result = parseCommand('for (( i=`id`; i<3; i++ )); do :; done');
+    expect(result.incomplete).toBe(true);
+  });
+
+  it('does not flag a nested benign arithmetic expansion in a for-loop header', () => {
+    const result = parseCommand('for (( i=$((1+2)); i<9; i++ )); do :; done');
+    expect(result.incomplete).toBeFalsy();
+  });
+
   it('does not false-positive on nested benign arithmetic expansions', () => {
     const result = parseCommand('x=$(( $((1+2)) ))');
     expect(result.incomplete).toBeFalsy();
