@@ -125,6 +125,7 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
       decision: 'deny',
       reason: denied.map(d => `${d.command}: ${d.reason}`).join('; '),
       details,
+      ...(denied.every(d => d.fromProjectConfig) && { fromProjectConfig: true }),
     };
   }
 
@@ -134,6 +135,7 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
       decision: 'ask',
       reason: asked.map(d => `${d.command}: ${d.reason}`).join('; '),
       details,
+      ...(asked.every(d => d.fromProjectConfig) && { fromProjectConfig: true }),
     };
   }
 

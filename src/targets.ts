@@ -235,5 +235,6 @@ export function evaluateTargetPolicies(
     reason: winningPolicy.reason ?? `target policy (${winningPolicy.type})`,
     matchedRule: `targetPolicy:${winningPolicy.type}`,
     resolvedFrom: cmd.resolvedFrom,
+    ...(winningPolicy.fromProject && { fromProjectConfig: true }),
   };
 }

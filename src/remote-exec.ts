@@ -183,6 +183,7 @@ function evaluateSSHCommand(cmd: ParsedCommand, config: WardenConfig, targets: T
     decision: result.decision,
     reason: `Trusted SSH host "${host}": ${result.reason}`,
     matchedRule: 'trustedRemotes:ssh',
+    ...(result.fromProjectConfig && { fromProjectConfig: true }),
   };
 }
 
@@ -223,6 +224,7 @@ function evaluateDockerExec(cmd: ParsedCommand, config: WardenConfig, targets: T
     decision: result.decision,
     reason: `Trusted Docker container "${containerName}" (${result.reason})`,
     matchedRule: 'trustedRemotes:docker',
+    ...(result.fromProjectConfig && { fromProjectConfig: true }),
   };
 }
 
@@ -267,6 +269,7 @@ function evaluateKubectlExec(cmd: ParsedCommand, config: WardenConfig, targets: 
     decision: result.decision,
     reason: `Trusted kubectl context "${context}"${pod ? `, pod "${pod}"` : ''} (${result.reason})`,
     matchedRule: 'trustedRemotes:kubectl',
+    ...(result.fromProjectConfig && { fromProjectConfig: true }),
   };
 }
 
@@ -310,6 +313,7 @@ function evaluateSpriteExec(cmd: ParsedCommand, config: WardenConfig, targets: T
     decision: result.decision,
     reason: `Trusted sprite "${spriteName}" (${result.reason})`,
     matchedRule: 'trustedRemotes:sprite',
+    ...(result.fromProjectConfig && { fromProjectConfig: true }),
   };
 }
 
@@ -400,6 +404,7 @@ function evaluateFlyCommand(cmd: ParsedCommand, config: WardenConfig, targets: T
     decision: result.decision,
     reason: `Trusted Fly app "${app}" (${result.reason})`,
     matchedRule: 'trustedRemotes:fly',
+    ...(result.fromProjectConfig && { fromProjectConfig: true }),
   };
 }
 

@@ -195,6 +195,10 @@ export interface EvalResult {
   decision: Decision;
   reason: string;
   details: CommandEvalDetail[];
+  /** Set when every detail contributing to `reason` is project-config-sourced
+   *  (see `CommandEvalDetail.fromProjectConfig`), so a wrapper that rebuilds
+   *  its own reason string around this result can propagate the flag. */
+  fromProjectConfig?: boolean;
 }
 
 export interface CommandEvalDetail {
