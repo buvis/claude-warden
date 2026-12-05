@@ -1,0 +1,130 @@
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+
+// A bare `cd` must take env.HOME, not the process owner's home directory.
+vi.mock('os', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('os')>();
+  return { ...actual, homedir: () => '/tmp/warden-cd-chain-os-home-should-not-be-used' };
+});
+
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { parseCommand } from '../parser';
+import { cdChainBases, writeScopeBreach } from '../write-scope';
+import type { ChainAssignment } from '../types';
+
+// cdChainBases reports the effective cwd in force BEFORE each command of a
+// chain, and `null` wherever it cannot follow the directory change.
+//
+// On-disk layout (all paths realpath'd):
+//   base/project/sub (the session cwd and a relative cd target)
+//   base/vault, base/link-to-vault -> base/vault
+//   base/link-to-project -> base/project
+//   base/home/vault-home (a home-relative cd target), base/home2 (a second HOME)
+interface Fixture {
+  base: string;
+  home: string;
+  home2: string;
+  homeVault: string;
+  project: string;
+  sub: string;
+  vault: string;
+  linkToProject: string;
+  linkToVault: string;
+  env: NodeJS.ProcessEnv;
+  env2: NodeJS.ProcessEnv;
+}
+
+function buildFixture(): Fixture {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'warden-cd-chain-')));
+  const home = join(base, 'home');
+  const home2 = join(base, 'home2');
+  const homeVault = join(home, 'vault-home');
+  const project = join(base, 'project');
+  const sub = join(project, 'sub');
+  const vault = join(base, 'vault');
+  const linkToProject = join(base, 'link-to-project');
+  const linkToVault = join(base, 'link-to-vault');
+  for (const d of [homeVault, home2, sub, vault]) mkdirSync(d, { recursive: true });
+  symlinkSync(project, linkToProject);
+  symlinkSync(vault, linkToVault);
+  return {
+    base, home, home2, homeVault, project, sub, vault, linkToProject, linkToVault,
+    env: { HOME: home } as NodeJS.ProcessEnv,
+    env2: { HOME: home2 } as NodeJS.ProcessEnv,
+  };
+}
+
+let fx: Fixture;
+
+const bases = (cmd: string, cwd = fx.project, env = fx.env): (string | null)[] => {
+  const parsed = parseCommand(cmd);
+  return cdChainBases(parsed.commands, cwd, env, parsed.chainAssignments);
+};
+
+const breachOf = (cmd: string, roots: string[] = []) =>
+  writeScopeBreach(parseCommand(cmd).commands, roots, fx.project);
+
+describe('cdChainBases', () => {
+  beforeAll(() => {
+    fx = buildFixture();
+  });
+  afterAll(() => {
+    if (fx) rmSync(fx.base, { recursive: true, force: true });
+  });
+
+  it('starts at the realpath of the session cwd and keeps it for non-cd commands', () => {
+    expect(bases('ls', fx.linkToProject)).toEqual([fx.project]);
+    expect(bases('ls && rg foo && wc -l x')).toEqual([fx.project, fx.project, fx.project]);
+    expect(cdChainBases([], fx.linkToProject, fx.env, new Map())).toEqual([]);
+  });
+
+  it('resolves a bare cd to the realpath of env.HOME', () => {
+    expect(bases('cd && ls')).toEqual([fx.project, fx.home]);
+    expect(bases('cd && ls', fx.project, fx.env2)).toEqual([fx.project, fx.home2]);
+  });
+
+  it('returns null for a directory change it cannot follow', () => {
+    for (const cmd of ['cd - && ls', 'pushd && ls', 'popd && ls', 'cd $UNSET_DIR && ls', 'cd ~someuser && ls']) {
+      expect(bases(cmd), cmd).toEqual([fx.project, null]);
+    }
+    // Once unknown, a later relative cd cannot recover the base.
+    expect(bases('cd - && cd sub && ls')).toEqual([fx.project, null, null]);
+  });
+
+  it('joins a relative operand onto the base and realpaths an absolute one', () => {
+    expect(bases('cd sub && ls')).toEqual([fx.project, fx.sub]);
+    expect(bases(`cd ${fx.linkToVault} && ls`)).toEqual([fx.project, fx.vault]);
+    expect(bases('cd ~/vault-home && ls')).toEqual([fx.project, fx.homeVault]);
+    expect(bases('cd $HOME/vault-home && ls')).toEqual([fx.project, fx.homeVault]);
+    expect(bases('cd ${HOME}/vault-home && ls')).toEqual([fx.project, fx.homeVault]);
+    expect(bases('cd ~/vault-home && ls', fx.project, fx.env2))
+      .toEqual([fx.project, join(fx.home2, 'vault-home')]);
+  });
+
+  it('reports the base BEFORE each command, so a cd carries its own pre-cd base', () => {
+    expect(bases('ls && cd sub && rg foo')).toEqual([fx.project, fx.project, fx.sub]);
+    expect(bases('cd sub && cd .. && rg foo')).toEqual([fx.project, fx.sub, fx.project]);
+  });
+
+  it('expands a cd operand from the assignments it is handed', () => {
+    const commands = parseCommand('cd $D && ls').commands;
+    const assigned = new Map<string, ChainAssignment>([['D', { value: fx.vault, isDynamic: false }]]);
+    const dynamic = new Map<string, ChainAssignment>([['D', { value: null, isDynamic: true }]]);
+    expect(cdChainBases(commands, fx.project, fx.env, assigned)).toEqual([fx.project, fx.vault]);
+    expect(cdChainBases(commands, fx.project, fx.env, dynamic)).toEqual([fx.project, null]);
+    expect(cdChainBases(commands, fx.project, fx.env, new Map())).toEqual([fx.project, null]);
+  });
+});
+
+describe('write-scope fence: a directory-change command owns no write target', () => {
+  it('never judges the redirect of cd, pushd or popd, while a real writer still breaches', () => {
+    // An empty root list rejects every judged write, so a null breach proves
+    // these commands' own redirects are never judged at all.
+    expect(breachOf('cd /x > out.txt')).toBeNull();
+    expect(breachOf('popd > log')).toBeNull();
+    expect(breachOf('pushd /x > log')).toBeNull();
+    // Same shape, a real writer: the fence does judge this one.
+    expect(breachOf('echo hi > out.txt')).toContain('no usable write scope');
+  });
+});

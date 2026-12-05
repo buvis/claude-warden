@@ -767,11 +767,11 @@ describe('privatePaths: matching', () => {
     });
 
     it('cd ~ && rg secret: a plain no-flag search is unaffected by the flag-aware walk', () => {
-      // '~' is not resolved by the parser's cd-chain tracking, so
-      // effectiveCwd falls back to the session cwd (fx.pub, outside all
-      // roots) here. This has no flags and is unaffected by this fix; it
-      // pins that the refactor leaves the plain no-operand case alone.
-      expect(bash('cd ~ && rg secret', fx.pub, fx.env)).toBe(false);
+      // The home-relative cd is followed, so the search runs from fx.home -
+      // an ancestor of the privA root - and must ask (R7/N1). This has no
+      // flags and is unaffected by the flag-aware walk; it pins that the
+      // refactor leaves the plain no-operand case alone.
+      expect(bash('cd ~ && rg secret', fx.pub, fx.env)).toBe(true);
       // From an ancestor cwd, the same no-flag search still reaches the
       // implicit-cwd fallback via a chained cd to an absolute path.
       expect(bash(`cd ${fx.home} && rg secret`, fx.pub, fx.env)).toBe(true);

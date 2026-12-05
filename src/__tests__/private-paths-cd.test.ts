@@ -1,0 +1,183 @@
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+
+// os.homedir must NOT be the source of the home token: a home-relative `cd`
+// is followed through the passed env.HOME.
+vi.mock('os', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('os')>();
+  return { ...actual, homedir: () => '/tmp/warden-pp-cd-os-home-should-not-be-used' };
+});
+
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { parseCommand } from '../parser';
+import {
+  parsePrivatePaths,
+  commandPrivateHit,
+  type PrivatePathsConfig,
+} from '../private-paths';
+
+// A command chain that changes directory before reading must be judged from
+// the directory in force at the read, not from the session cwd (R7/N1).
+//
+// On-disk layout (all paths realpath'd):
+//   base/home/{bim (the only root), bimx (prefix near-miss), outside-sibling, other}
+//   base/home2 (a second HOME that holds no root)
+//   base/project (the session cwd: outside every root)
+//   base/abs-outside/x.md (an absolute target outside every root)
+interface Fixture {
+  base: string;
+  home: string;
+  bim: string;
+  other: string;
+  project: string;
+  absOutside: string;
+  env: NodeJS.ProcessEnv;
+  env2: NodeJS.ProcessEnv;
+  config: PrivatePathsConfig;
+  commandOnly: PrivatePathsConfig;
+  unconfigured: PrivatePathsConfig;
+}
+
+function buildFixture(): Fixture {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'warden-pp-cd-')));
+  const home = join(base, 'home');
+  const home2 = join(base, 'home2');
+  const bim = join(home, 'bim');
+  const other = join(home, 'other');
+  const project = join(base, 'project');
+  const absOutside = join(base, 'abs-outside');
+  const dirs = [bim, join(home, 'bimx'), join(home, 'outside-sibling'), other, home2, project, absOutside];
+  for (const d of dirs) mkdirSync(d, { recursive: true });
+  writeFileSync(join(bim, 'secret.md'), 's');
+  writeFileSync(join(absOutside, 'x.md'), 'x');
+  const env = { HOME: home } as NodeJS.ProcessEnv;
+  const env2 = { HOME: home2 } as NodeJS.ProcessEnv;
+  // The root is written as a home token, so the config side of the expansion
+  // is under test too.
+  const { config } = parsePrivatePaths({ roots: ['$HOME/bim'] }, env);
+  const commandOnly = parsePrivatePaths({ roots: [], commands: [{ command: 'op' }] }, env).config;
+  const unconfigured = parsePrivatePaths(undefined, env).config;
+  return { base, home, bim, other, project, absOutside, env, env2, config, commandOnly, unconfigured };
+}
+
+let fx: Fixture;
+
+const hit = (cmd: string, cwd = fx.project, env = fx.env, config = fx.config) =>
+  commandPrivateHit(parseCommand(cmd), cwd, config, env);
+
+describe('privatePaths: a cd inside the chain moves the base', () => {
+  beforeAll(() => {
+    fx = buildFixture();
+  });
+  afterAll(() => {
+    if (fx) rmSync(fx.base, { recursive: true, force: true });
+  });
+
+  describe('a home-relative cd is followed', () => {
+    it('asks for a recursive search after a cd to home in every home form', () => {
+      for (const cmd of [
+        'cd ~ && rg secret',
+        'cd $HOME && rg secret',
+        'cd ${HOME} && rg secret',
+        'cd && rg x',
+      ]) {
+        expect(hit(cmd), cmd).toBe(true);
+        // The same chain under a HOME that holds no root never asks, so the
+        // passed env.HOME is what decides, not a fixed or an os home.
+        expect(hit(cmd, fx.project, fx.env2), cmd).toBe(false);
+      }
+    });
+
+    it('asks for every recursive-search command after cd ~', () => {
+      for (const cmd of [
+        'cd ~ && rg secret',
+        'cd ~ && grep -r foo',
+        'cd ~ && ls -R',
+        'cd ~ && fd',
+        'cd ~ && find',
+        'cd ~ && tree',
+      ]) {
+        expect(hit(cmd), cmd).toBe(true);
+      }
+      // Same shape, non-recursive command: home is only an ancestor of the
+      // root, never a read of it.
+      expect(hit('cd ~ && ls')).toBe(false);
+      expect(hit('cd ~ && grep foo')).toBe(false);
+    });
+
+    it('asks for a cd into the root and ignores one that lands outside every root', () => {
+      expect(hit('cd ~/bim && rg x')).toBe(true);
+      expect(hit(`cd ${fx.absOutside} && rg secret`)).toBe(false);
+      expect(hit('cd ~/outside-sibling && rg x')).toBe(false);
+      // Prefix near-miss: `bimx` is not `bim`.
+      expect(hit('cd ~/bimx && rg x')).toBe(false);
+    });
+
+    it('asks when a relative cd climbs above the root', () => {
+      // cwd is home/other, so `..` is home, the root's parent.
+      expect(hit('cd .. && rg x', fx.other)).toBe(true);
+      expect(hit('cd ../bimx && rg x', fx.other)).toBe(false);
+      expect(hit('rg x', fx.other)).toBe(false);
+    });
+
+    it('asks after an untaken cd branch the parser flattens (accepted limitation)', () => {
+      expect(hit('if false; then cd ~; fi; rg x')).toBe(true);
+    });
+  });
+
+  describe('an unresolvable cd fails closed, but only where it must', () => {
+    const unknown = ['cd -', 'cd $UNSET_VAR', 'popd', 'pushd'];
+
+    it('asks for a recursive search under an unknown base', () => {
+      for (const pre of unknown) {
+        for (const cmd of ['rg x', 'fd', 'find', 'tree', 'grep -r foo', 'ls -R']) {
+          expect(hit(`${pre} && ${cmd}`), `${pre} && ${cmd}`).toBe(true);
+        }
+      }
+      // `rg` is recursive by name, so the unknown base decides before its
+      // absolute outside operand is ever looked at.
+      expect(hit(`cd - && rg secret ${fx.absOutside}`)).toBe(true);
+    });
+
+    it('asks for a path-shaped relative operand under an unknown base', () => {
+      expect(hit('cd - && wc -l notes/x.md')).toBe(true);
+      expect(hit('popd && cat sub/dir/notes.md')).toBe(true);
+      // A relative redirect target asks unconditionally, slash or not.
+      expect(hit('cd - && echo hi > out.txt')).toBe(true);
+      expect(hit('cd - && wc -l < notes/x.md')).toBe(true);
+    });
+
+    it('does not ask for a bare word under an unknown base', () => {
+      for (const cmd of ['cd - && echo hi', 'cd - && git status', 'popd && npm test']) {
+        expect(hit(cmd), cmd).toBe(false);
+      }
+      // A slash-bearing URL is not a relative path.
+      expect(hit('cd - && wc -l https://example.com/a/b')).toBe(false);
+    });
+
+    it('classifies an absolute or ~ operand against the roots, never the unknown cwd', () => {
+      expect(hit(`cd - && wc -l ${join(fx.absOutside, 'x.md')}`)).toBe(false);
+      expect(hit(`cd - && wc -l ${join(fx.bim, 'secret.md')}`)).toBe(true);
+      expect(hit('cd - && wc -l ~/bim/secret.md')).toBe(true);
+      expect(hit('cd - && wc -l ~/bimx/secret.md')).toBe(false);
+      expect(hit(`cd - && echo hi > ${join(fx.absOutside, 'out.txt')}`)).toBe(false);
+    });
+
+    it('is a complete no-op when no root is configured', () => {
+      for (const cmd of ['cd - && rg x', 'cd - && wc -l notes/x.md', 'cd ~ && rg secret']) {
+        expect(hit(cmd, fx.project, fx.env, fx.commandOnly), cmd).toBe(false);
+        expect(hit(cmd, fx.project, fx.env, fx.unconfigured), cmd).toBe(false);
+      }
+      // The command-rule config is live, not inert: its own rule still fires.
+      expect(hit('op read item', fx.project, fx.env, fx.commandOnly)).toBe(true);
+      // An unconfigured session short-circuits even on a parse error.
+      expect(hit('wc -l "unterminated', fx.project, fx.env, fx.unconfigured)).toBe(false);
+    });
+
+    it('fails closed when the command cannot be parsed', () => {
+      expect(hit('wc -l "unterminated')).toBe(true);
+      expect(hit('wc -l notes/x.md')).toBe(false);
+    });
+  });
+});

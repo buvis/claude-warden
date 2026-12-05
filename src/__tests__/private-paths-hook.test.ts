@@ -400,4 +400,44 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
     const output = parseOutput(stdout);
     expect(output.hookSpecificOutput.permissionDecisionReason).not.toContain('private-path');
   });
+
+  it('gives no opinion on a home-relative cd when HOME holds no private root', () => {
+    // The shared fixture's root (vaultDir) sits outside HOME, so following
+    // the cd must not invent a hit. Paired with the two rows below, this is
+    // what proves the cd is followed rather than blanket-asked.
+    const { stdout, exitCode } = runHook({
+      tool_name: 'Bash',
+      tool_input: { command: 'cd ~ && rg secret' },
+    });
+
+    expect(exitCode).toBe(0);
+    expect(stdout).not.toContain('private-path');
+  });
+
+  // The original evidence for the home-relative cd bug (R7/N1) was gathered
+  // against the built bundle, so two of its rows run through it here too.
+  describe('a Bash chain that cds to HOME above a private root', () => {
+    beforeEach(() => {
+      const homeVault = join(homeDir, 'bim');
+      mkdirSync(homeVault, { recursive: true });
+      writeFileSync(
+        join(homeDir, '.claude', 'warden.yaml'),
+        `audit: true\nauditPath: ${JSON.stringify(auditPath)}\nprivatePaths:\n  roots:\n    - ${JSON.stringify(homeVault)}\n`,
+      );
+    });
+
+    for (const command of ['cd ~ && rg secret', 'cd $HOME && rg secret']) {
+      it(`asks for \`${command}\``, () => {
+        const { stdout, exitCode } = runHook({
+          tool_name: 'Bash',
+          tool_input: { command },
+        });
+
+        expect(exitCode).toBe(0);
+        const output = parseOutput(stdout);
+        expect(output.hookSpecificOutput.permissionDecision).toBe('ask');
+        expect(output.hookSpecificOutput.permissionDecisionReason).toContain('private-path');
+      });
+    }
+  });
 });
