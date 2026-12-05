@@ -671,6 +671,20 @@ describe('PATH tampering survives wrapper nesting', () => {
     expect(detail?.matchedRule).not.toBe('project-cli');
   });
 
+  it('env PATH=/evil mytool asks instead of allowing the poisoned inner command', () => {
+    // Regression for the exact repro: `env`'s own PATH= argument (not an
+    // outer envPrefix) must taint the inner evaluate() call too.
+    exe(join(root, 'bin', 'mytool'));
+    setPath(join(root, 'bin'));
+    const config = configWith({ projectCliDefault: 'allow' });
+
+    const r = evalAt('env PATH=/evil mytool', root, config);
+    expect(r.decision).toBe('ask');
+    const envDetail = r.details.find(d => d.command === 'env');
+    expect(envDetail?.matchedRule).toBe('env:subcommand');
+    expect(envDetail?.reason).not.toContain('project-cli');
+  });
+
   it('find -exec under a tampered PATH does not classify the exec target as project-cli', () => {
     exe(join(root, 'bin', 'mytool'));
     setPath(join(root, 'bin'));
