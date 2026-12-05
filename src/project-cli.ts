@@ -28,8 +28,21 @@ function isExecutableForUser(st: Stats): boolean {
   const uid = process.getuid();
   if (uid === 0) return (st.mode & 0o111) !== 0;
   if (st.uid === uid) return (st.mode & 0o100) !== 0;
-  if (typeof process.getgid === 'function' && st.gid === process.getgid()) return (st.mode & 0o010) !== 0;
+  if (isInGroup(st.gid)) return (st.mode & 0o010) !== 0;
   return (st.mode & 0o001) !== 0;
+}
+
+// Never uses accessSync: macOS ACLs can pass accessSync for a file the invoking
+// shell's POSIX permission bits would actually refuse to execute, which would
+// make this check MORE permissive than the shell - the opposite of its purpose.
+function isInGroup(gid: number): boolean {
+  if (typeof process.getgid === 'function' && gid === process.getgid()) return true;
+  if (typeof process.getgroups !== 'function') return false;
+  try {
+    return process.getgroups().includes(gid);
+  } catch {
+    return false;
+  }
 }
 
 function isExecutableFile(candidate: string): boolean {

@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'fs';
@@ -245,12 +246,68 @@ describe('resolveProjectCli: PATH search order', () => {
     const worldExec = exe(join(bin, 'wld'), 0o007); // owner ---, group ---, other rwx
     const uidSpy = vi.spyOn(process, 'getuid' as never).mockReturnValue(999999 as never);
     const gidSpy = vi.spyOn(process, 'getgid' as never).mockReturnValue(999998 as never);
+    const groupsSpy = vi.spyOn(process, 'getgroups' as never).mockReturnValue([999998] as never);
     try {
       expect(resolveProjectCli(cmdOf('wld'), proj, env))
         .toEqual({ realPath: worldExec, projectRoot: proj });
     } finally {
       uidSpy.mockRestore();
       gidSpy.mockRestore();
+      groupsSpy.mockRestore();
+    }
+  });
+
+  it('qualifies via a supplementary group, not just the primary gid', () => {
+    makeBase();
+    const proj = repo(join(base, 'proj'));
+    const bin = join(proj, '.venv', 'bin');
+    const env = pathEnv(bin);
+    const groupExec = exe(join(bin, 'supp'), 0o070); // owner ---, group rwx, other ---
+    const realGid = statSync(groupExec).gid;
+    const uidSpy = vi.spyOn(process, 'getuid' as never).mockReturnValue(999999 as never);
+    const gidSpy = vi.spyOn(process, 'getgid' as never).mockReturnValue(999998 as never);
+    const groupsSpy = vi.spyOn(process, 'getgroups' as never).mockReturnValue([999998, realGid] as never);
+    try {
+      expect(resolveProjectCli(cmdOf('supp'), proj, env))
+        .toEqual({ realPath: groupExec, projectRoot: proj });
+    } finally {
+      uidSpy.mockRestore();
+      gidSpy.mockRestore();
+      groupsSpy.mockRestore();
+    }
+  });
+
+  it('a supplementary-group match with no group-execute bit stays not executable', () => {
+    makeBase();
+    const proj = repo(join(base, 'proj'));
+    const bin = join(proj, '.venv', 'bin');
+    const env = pathEnv(bin);
+    const noGroupExec = exe(join(bin, 'suppnox'), 0o060); // owner ---, group rw-, other ---
+    const realGid = statSync(noGroupExec).gid;
+    const uidSpy = vi.spyOn(process, 'getuid' as never).mockReturnValue(999999 as never);
+    const gidSpy = vi.spyOn(process, 'getgid' as never).mockReturnValue(999998 as never);
+    const groupsSpy = vi.spyOn(process, 'getgroups' as never).mockReturnValue([999998, realGid] as never);
+    try {
+      expect(resolveProjectCli(cmdOf('suppnox'), proj, env)).toBeNull();
+    } finally {
+      uidSpy.mockRestore();
+      gidSpy.mockRestore();
+      groupsSpy.mockRestore();
+    }
+  });
+
+  it('root (uid 0) bypasses the owner/group/world check and qualifies via any exec bit', () => {
+    makeBase();
+    const proj = repo(join(base, 'proj'));
+    const bin = join(proj, '.venv', 'bin');
+    const env = pathEnv(bin);
+    const worldOnlyExec = exe(join(bin, 'rootcase'), 0o001); // owner ---, group ---, other --x
+    const uidSpy = vi.spyOn(process, 'getuid' as never).mockReturnValue(0 as never);
+    try {
+      expect(resolveProjectCli(cmdOf('rootcase'), proj, env))
+        .toEqual({ realPath: worldOnlyExec, projectRoot: proj });
+    } finally {
+      uidSpy.mockRestore();
     }
   });
 
