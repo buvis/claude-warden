@@ -22,6 +22,10 @@
 - **subcommand-runner**: `command -v NAME` and `command -V NAME` always allow, since they only look up or describe a command and never execute it
 - **rule-merge**: the rm auto-allow layers now check every config layer's matching rule, not just the first one, so a project `rm` rule can no longer hide a user or built-in deny
 - **rule-merge**: an argPattern with no `match` is dropped with a warning instead of crashing evaluation into a fail-open `ask`
+- **project-cli**: a command/chain that assigns or exports `PATH`, or runs `hash`, no longer qualifies for project-CLI auto-classification, closing a bypass where the resolver trusted a poisoned `PATH`; the project-CLI layer also now runs after built-in rules and specialized evaluators (script-safety scanning, remote-exec, subcommand runners), so they always win over project-CLI classification
+- **args**: a capturable flag with no trailing value at the end of argv (`kubectl exec --context trusted --context`, `sprite -s trusted -s`, `fly ssh console -a trusted -a`) no longer keeps an earlier captured value
+- **project-cli**: `isExecutableForUser` now checks the process's supplementary groups, not just its primary gid, so a file executable only via a supplementary group is correctly classified executable
+- **suggest**: the project-CLI hint now names only `~/.claude/warden.yaml`, since project-scoped config rejects `projectCliDefault`
 - **rule-merge**: the cross-layer `default` and argPattern merge now picks the most restrictive decision (deny > ask > allow) across layers, instead of the first matching layer's
 - **rule-merge**: a project rule with no `default` is kept (stripped to its deny/ask parts) instead of being dropped entirely, so it can no longer silently widen trust by vanishing
 - **rule-merge**: project `targetPolicies` entries lose their `commands` field, with a warning, so they can no longer widen the policy's scope
