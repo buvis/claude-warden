@@ -201,12 +201,23 @@ rules:
     expect(result.decision).not.toBe('allow');
   });
 
-  it('project trustedContextOverrides rule omitting "default" is filtered out, matching the main rules gate', () => {
+  it('project trustedContextOverrides rule omitting "default" survives filtering with its default stripped', () => {
     const projDir = makeDir('fpl-proj-6');
     writeProjectConfig(projDir, 'trustedContextOverrides:\n  rules:\n    - command: my-custom-tool\n');
     const config = loadConfig(projDir);
     const overrideRules = config.trustedContextOverrides?.rules ?? [];
-    expect(overrideRules.some(r => r.command === 'my-custom-tool')).toBe(false);
+    expect(overrideRules.some(r => r.command === 'my-custom-tool')).toBe(true);
+    const survivor = overrideRules.find(r => r.command === 'my-custom-tool');
+    expect(survivor?.default).toBeUndefined();
+  });
+
+  it('project alwaysAllow for a command absent from DEFAULT_CONFIG does not widen the decision to allow', () => {
+    const projDir = makeDir('fpl-proj-7');
+    writeProjectConfig(projDir, 'alwaysAllow:\n  - my-custom-tool\n');
+    const config = loadConfig(projDir);
+    const result = evaluate(parseCommand('my-custom-tool --danger'), config);
+    expect(result.decision).not.toBe('allow');
+    expect(result.decision).toBe(config.defaultDecision);
   });
 });
 
