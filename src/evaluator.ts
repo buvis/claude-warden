@@ -434,7 +434,13 @@ function evaluateRule(cmd: ParsedCommand, rule: CommandRule): CommandEvalDetail 
   }
 
   if (winner) {
-    if (rule.default !== undefined && DECISION_RANK[rule.default] > DECISION_RANK[winner.decision]) {
+    // A project-sourced argPattern may only narrow, never weaken: it must
+    // not win over a merged default that is more restrictive than it is.
+    // Non-project (built-in/user) argPatterns are unaffected - they are
+    // deliberately allowed to be less restrictive than the rule's own
+    // default (e.g. a default: ask rule with an allow argPattern for a
+    // known-safe subcommand).
+    if (winner.fromProject && rule.default !== undefined && DECISION_RANK[rule.default] > DECISION_RANK[winner.decision]) {
       return {
         command, args,
         decision: rule.default,

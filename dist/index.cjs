@@ -15830,7 +15830,7 @@ function evaluateRule(cmd, rule) {
     if (!winner || DECISION_RANK[pattern.decision] > DECISION_RANK[winner.decision]) winner = pattern;
   }
   if (winner) {
-    if (rule.default !== void 0 && DECISION_RANK[rule.default] > DECISION_RANK[winner.decision]) {
+    if (winner.fromProject && rule.default !== void 0 && DECISION_RANK[rule.default] > DECISION_RANK[winner.decision]) {
       return {
         command,
         args,
