@@ -205,7 +205,7 @@ export const DEFAULT_CONFIG: WardenConfig = {
     alwaysDeny: [
       'sudo', 'su', 'doas',
       'eval',
-      'mkfs', 'fdisk', 'dd',
+      'mkfs', 'mkfs.*', 'fdisk', 'dd',
       'shutdown', 'reboot', 'halt', 'poweroff',
       'iptables', 'ip6tables', 'nft',
       'useradd', 'userdel', 'usermod', 'groupadd', 'groupdel',
