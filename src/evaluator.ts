@@ -432,6 +432,15 @@ function evaluateRule(cmd: ParsedCommand, rule: CommandRule): CommandEvalDetail 
   }
 
   if (winner) {
+    if (rule.default !== undefined && DECISION_RANK[rule.default] > DECISION_RANK[winner.decision]) {
+      return {
+        command, args,
+        decision: rule.default,
+        reason: 'needs review',
+        matchedRule: `${command}:default`,
+        ...(rule.defaultFromProject && { fromProjectConfig: true }),
+      };
+    }
     return {
       command, args,
       decision: winner.decision,

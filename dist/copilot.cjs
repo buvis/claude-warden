@@ -13628,10 +13628,15 @@ function extractLayer(raw, pathPrefix) {
       if (Array.isArray(rule.argPatterns)) {
         for (let j = 0; j < rule.argPatterns.length; j++) {
           const pattern = rule.argPatterns[j];
+          if (pattern === null) {
+            rules[i].argPatterns.splice(j, 1);
+            j--;
+            continue;
+          }
           if (pattern && typeof pattern === "object") {
             const patPath = `${rulePath}.argPatterns[${j}]`;
             scanKeys(pattern, KNOWN_ARG_PATTERN_KEYS, patPath);
-            if (pattern.match === void 0 || typeof pattern.match !== "object" || pattern.match === null) {
+            if (pattern.match === void 0 || typeof pattern.match !== "object" || pattern.match === null || Array.isArray(pattern.match)) {
               report(`${patPath}.match`, `argPattern for "${rule.command}" has no "match", dropping the pattern`);
               rules[i].argPatterns.splice(j, 1);
               j--;
@@ -13900,6 +13905,22 @@ function mergeUserOnlyFields(config, raw, isProject) {
     config.auditAllowDecisions = raw.auditAllowDecisions;
   }
 }
+var DECISION_RESTRICTIVENESS = { deny: 3, ask: 2, allow: 1 };
+function mergeOverrideRules(incoming, existing) {
+  const merged = [...incoming, ...existing];
+  const winners = /* @__PURE__ */ new Map();
+  for (const rule of merged) {
+    const current = winners.get(rule.command);
+    if (!current) {
+      winners.set(rule.command, rule);
+      continue;
+    }
+    const currentScore = current.default ? DECISION_RESTRICTIVENESS[current.default] : 0;
+    const ruleScore = rule.default ? DECISION_RESTRICTIVENESS[rule.default] : 0;
+    if (ruleScore > currentScore) winners.set(rule.command, rule);
+  }
+  return merged.filter((rule) => winners.get(rule.command) === rule);
+}
 function mergePrivateAndOverrideFields(config, raw, isProject) {
   if ("trustedProjects" in raw && isProject) {
     report("trustedProjects", "trustedProjects is user-scope only; ignored in project config");
@@ -13921,7 +13942,7 @@ function mergePrivateAndOverrideFields(config, raw, isProject) {
       config.trustedContextOverrides = {
         alwaysAllow: [...layer.alwaysAllow, ...config.trustedContextOverrides.alwaysAllow],
         alwaysDeny: [...layer.alwaysDeny, ...config.trustedContextOverrides.alwaysDeny],
-        rules: [...layer.rules, ...config.trustedContextOverrides.rules]
+        rules: mergeOverrideRules(layer.rules, config.trustedContextOverrides.rules)
       };
     } else {
       config.trustedContextOverrides = layer;
@@ -15720,6 +15741,16 @@ function evaluateRule(cmd, rule) {
     if (!winner || DECISION_RANK[pattern.decision] > DECISION_RANK[winner.decision]) winner = pattern;
   }
   if (winner) {
+    if (rule.default !== void 0 && DECISION_RANK[rule.default] > DECISION_RANK[winner.decision]) {
+      return {
+        command,
+        args,
+        decision: rule.default,
+        reason: "needs review",
+        matchedRule: `${command}:default`,
+        ...rule.defaultFromProject && { fromProjectConfig: true }
+      };
+    }
     return {
       command,
       args,
