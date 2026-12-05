@@ -65,6 +65,36 @@ describe('evaluator', () => {
     });
   });
 
+  describe('mkfs.* glob alwaysDeny', () => {
+    it('denies mkfs.ext4', () => {
+      expect(eval_('mkfs.ext4 /dev/sda').decision).toBe('deny');
+    });
+
+    it('denies nohup mkfs.ext4 (glob matches through transparent runner)', () => {
+      expect(eval_('nohup mkfs.ext4 /dev/sda').decision).toBe('deny');
+    });
+
+    it('denies mkfs.xfs', () => {
+      expect(eval_('mkfs.xfs /dev/sda').decision).toBe('deny');
+    });
+
+    it('denies mkfs.btrfs', () => {
+      expect(eval_('mkfs.btrfs /dev/sda').decision).toBe('deny');
+    });
+
+    it('denies mkfs.vfat', () => {
+      expect(eval_('mkfs.vfat /dev/sda').decision).toBe('deny');
+    });
+
+    it('denies bare mkfs with no suffix (unchanged entry still matches)', () => {
+      expect(eval_('mkfs /dev/sda').decision).toBe('deny');
+    });
+
+    it('does not deny a command that merely shares the mkfs prefix as a substring', () => {
+      expect(eval_('mkfsfoo /dev/sda').decision).not.toBe('deny');
+    });
+  });
+
   describe('dangerous arg patterns', () => {
     it('asks for rm -rf', () => {
       expect(eval_('rm -rf /').decision).toBe('ask');
