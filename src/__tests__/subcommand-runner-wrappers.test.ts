@@ -246,6 +246,87 @@ describe('transparent command-runner bypass (PRD 00023)', () => {
       expect(result.decision).toBe('ask');
       expect(result.reason).toContain('bash: needs review');
     });
+
+    // In bash the word after the command string is only $0, never the payload.
+    it.each([
+      'timeout 5 bash -lc "sudo rm -rf /" echo',
+      'xargs bash -lc "sudo rm -rf /" echo',
+    ])('judges the command string, not the trailing $0 word, in %s', cmd => {
+      expect(eval_(cmd).decision).toBe('deny');
+    });
+
+    it.each([
+      'timeout 5 bash -lc "echo hi; sudo ls"',
+      'xargs bash -lc "echo hi; sudo ls"',
+    ])('judges every command of a chained payload, not only the first, in %s', cmd => {
+      expect(eval_(cmd).decision).toBe('deny');
+    });
+
+    // An unknown inner command resolves to ask. The bundled carrier must keep
+    // that ask (never allow) and reach it by unwrapping, not by the bash fallback.
+    it.each([
+      ['xargs bash -lc "frobnicate-unknown-tool"', 'xargs bash -c "frobnicate-unknown-tool"'],
+      ['timeout 5 bash -lc "frobnicate-unknown-tool"', 'timeout 5 bash -c "frobnicate-unknown-tool"'],
+    ])('keeps an ask-tier payload behind %s at ask, same as %s', (carrier, plain) => {
+      const result = eval_(carrier);
+      expect(result.decision).toBe('ask');
+      expect(result.decision).toBe(eval_(plain).decision);
+      expect(result.reason).not.toContain('bash: needs review');
+    });
+
+    it.each([
+      'timeout 5 zsh -lc "sudo ls"',
+      'timeout 5 dash -ec "sudo ls"',
+      'timeout 5 ksh -ec "sudo ls"',
+      'xargs zsh -lc "sudo ls"',
+      'xargs dash -ec "sudo ls"',
+      'xargs ksh -lc "sudo ls"',
+    ])('unwraps a bundled carrier for every POSIX shell, not only bash/sh: %s', cmd => {
+      expect(eval_(cmd).decision).toBe('deny');
+    });
+
+    // A lone '-' only stops the scan in the leading flag run. After the
+    // carrier is found, a trailing '-' is a positional word and changes nothing.
+    it.each([
+      'timeout 5 bash -c "sudo ls" -',
+      'xargs bash -c "sudo ls" -',
+    ])('ignores a trailing lone - after the carrier in %s', cmd => {
+      expect(eval_(cmd).decision).toBe('deny');
+    });
+
+    // Each o/O in the carrier bundle consumes one value before the command string.
+    it.each([
+      'timeout 5 bash -co posix "sudo ls"',
+      'xargs bash -co posix "sudo ls"',
+    ])('skips the o-value of a -co bundle to reach the command string in %s', cmd => {
+      expect(eval_(cmd).decision).toBe('deny');
+    });
+
+    it.each([
+      'timeout 5 bash --norc -c "sudo ls"',
+      'timeout 5 bash --noprofile -c "sudo ls"',
+      'timeout 5 bash --login -c "sudo ls"',
+      'xargs bash --norc -c "sudo ls"',
+    ])('treats a value-less long flag as value-less and finds the later -c in %s', cmd => {
+      expect(eval_(cmd).decision).toBe('deny');
+    });
+
+    it('stops the scan at an unknown long flag and keeps the fallback ask (timeout 5 bash --bogus -c "sudo ls")', () => {
+      const result = eval_('timeout 5 bash --bogus -c "sudo ls"');
+      expect(result.decision).toBe('ask');
+      expect(result.reason).toContain('bash: needs review');
+    });
+
+    it.each([
+      'env bash -lc "sudo ls"',
+      'nice -n 5 bash -lc "sudo ls"',
+      'command bash -lc "sudo ls"',
+      'watch -x bash -lc "sudo ls"',
+      'nohup bash -co posix "sudo ls"',
+      'env bash --norc -c "sudo ls"',
+    ])('uses the parser carrier scan in every transparent runner: %s', cmd => {
+      expect(eval_(cmd).decision).toBe('deny');
+    });
   });
 
   describe('AUTO_ALLOW_LAYERS bypass closed', () => {
