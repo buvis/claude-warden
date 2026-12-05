@@ -301,7 +301,7 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
     // The hook is one bundle, so no module export can be mocked. A --require
     // preload rewrites the bundle source as Node compiles it, inserting a
     // throw at the top of the named function.
-    function throwIn(fn: 'commandPrivateHit' | 'toolPrivateHit'): NodeJS.ProcessEnv {
+    function throwIn(fn: 'commandPrivateHit' | 'toolPrivateHit' | 'privateDecision'): NodeJS.ProcessEnv {
       const preload = join(mkdtempSync(join(tmpdir(), 'warden-pp-throw-')), 'throw.cjs');
       writeFileSync(preload, [
         "const Module = require('module');",
@@ -385,6 +385,77 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
       expect(output.hookSpecificOutput.permissionDecision).toBe('ask');
       expect(output.hookSpecificOutput.permissionDecisionReason)
         .toBe('[warden] fatal: simulated toolPrivateHit failure');
+    });
+
+    // The hit is already confirmed when the decision is selected, so a throw
+    // there must never degrade to the fatal ask.
+    describe('while privateDecision selects the decision for a confirmed hit', () => {
+      function expectFailClosed(
+        result: { stdout: string; stderr: string; exitCode: number },
+        tool: string,
+      ): void {
+        expect(result.exitCode).toBe(2);
+        const output = parseOutput(result.stdout);
+        expect(output.hookSpecificOutput.permissionDecision).toBe('deny');
+        expect(output.hookSpecificOutput.permissionDecisionReason).toBe(FORCED_REASON);
+        expect(result.stderr).toContain(FORCED_REASON);
+        const lines = readAuditLines();
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toMatchObject({ tool, decision: 'deny' });
+      }
+
+      it('denies fail-closed for a Bash command naming a path in the vault', () => {
+        const result = runHook({
+          tool_name: 'Bash',
+          tool_input: { command: `cat ${vaultDir}/secret.md` },
+        }, throwIn('privateDecision'));
+
+        expectFailClosed(result, 'Bash');
+      });
+
+      it('denies fail-closed for a Read of a file in the vault', () => {
+        const result = runHook({
+          tool_name: 'Read',
+          tool_input: { file_path: join(vaultDir, 'secret.md') },
+        }, throwIn('privateDecision'));
+
+        expectFailClosed(result, 'Read');
+      });
+
+      it('denies fail-closed under bypassPermissions where an ask is never shown', () => {
+        const result = runHook({
+          tool_name: 'Bash',
+          tool_input: { command: `cat ${vaultDir}/secret.md` },
+          permission_mode: 'bypassPermissions',
+        } as Partial<HookInput> & Pick<HookInput, 'tool_name'>, throwIn('privateDecision'));
+
+        expectFailClosed(result, 'Bash');
+      });
+
+      it('does not deny a Bash command outside the vault, since no decision is selected', () => {
+        const { stdout, stderr, exitCode } = runHook({
+          tool_name: 'Bash',
+          tool_input: { command: `ls ${projectDir}` },
+        }, throwIn('privateDecision'));
+
+        expect(stdout).not.toContain(FORCED_REASON);
+        expect(stderr).not.toContain(FORCED_REASON);
+        expect(exitCode).not.toBe(2);
+        expect(readAuditLines().filter(line => line.decision === 'deny')).toHaveLength(0);
+      });
+
+      it('still asks with the private-root reason for a Bash hit when nothing throws', () => {
+        const { stdout, exitCode } = runHook({
+          tool_name: 'Bash',
+          tool_input: { command: `cat ${vaultDir}/secret.md` },
+        });
+
+        expect(exitCode).toBe(0);
+        const output = parseOutput(stdout);
+        expect(output.hookSpecificOutput.permissionDecision).toBe('ask');
+        expect(output.hookSpecificOutput.permissionDecisionReason)
+          .toMatch(/^\[warden\] private-path: .*touches a private root/);
+      });
     });
   });
 
