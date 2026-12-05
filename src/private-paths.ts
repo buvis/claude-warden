@@ -1,4 +1,4 @@
-import { realpathSync, statSync } from 'fs';
+import { lstatSync, readlinkSync, realpathSync, statSync } from 'fs';
 import { basename, isAbsolute, join, resolve } from 'path';
 import { skipLeadingFlags } from './args';
 import { parseCommand } from './parser';
@@ -17,7 +17,8 @@ export interface PrivatePathsConfig {
   commands: PrivateCommandRule[];
 }
 
-const HOME_PREFIX = /^(~|\$HOME|\$\{HOME\})\//;
+const MAX_DANGLING_HOPS = 40;
+const HOME_PREFIX =/^(~|\$HOME|\$\{HOME\})\//;
 
 function expandHome(root: string, home: string | undefined): string {
   if (!home) return root;
@@ -85,7 +86,9 @@ function joinLiteral(cwd: string, p: string): string {
 // the `statSync` syscall - this finds the kernel-correct longest existing
 // ancestor even when a `..` crosses a symlink boundary. The missing tail is
 // then appended literally onto the ancestor's realpath.
-function longestExistingAncestorRealpath(litAbsPath: string): string {
+// A missing component that is a dangling symlink is followed (readlink) and
+// the walk restarts on its target, so a link into a root stays inside.
+function longestExistingAncestorRealpath(litAbsPath: string, hops = 0): string {
   const parts = litAbsPath.split('/');
   let i = parts.length;
   let existing: string | null = null;
@@ -96,7 +99,19 @@ function longestExistingAncestorRealpath(litAbsPath: string): string {
   if (existing === null) return resolve(litAbsPath);
   const real = realpathSync.native(existing);
   const missingTail = parts.slice(i);
-  return missingTail.length > 0 ? join(real, ...missingTail) : real;
+  if (missingTail.length === 0) return real;
+  if (hops < MAX_DANGLING_HOPS) {
+    try {
+      const first = join(real, missingTail[0]);
+      if (lstatSync(first).isSymbolicLink()) {
+        const target = resolve(real, readlinkSync(first));
+        return longestExistingAncestorRealpath([target, ...missingTail.slice(1)].join('/'), hops + 1);
+      }
+    } catch {
+      // not a link (or unreadable): treat as an ordinary missing component
+    }
+  }
+  return join(real, ...missingTail);
 }
 
 /** 'inside' | 'above' | 'outside'. '~user' (unresolvable) counts as 'inside'. */
@@ -148,7 +163,13 @@ function mcpHit(root: unknown, hit: (p: string) => boolean): boolean {
       continue;
     }
     if (value && typeof value === 'object') {
-      for (const v of Object.values(value)) stack.push({ value: v, depth: depth + 1 });
+      // Size the children before reading any, so a wide input fails closed
+      // without enumerating (or invoking getters on) every child.
+      const keys: Array<string | number> = Array.isArray(value)
+        ? Array.from({ length: Math.min(value.length, MCP_WALK_MAX_NODES + 1) }, (_, k) => k)
+        : Object.keys(value);
+      if (visited + stack.length + keys.length > MCP_WALK_MAX_NODES) return true;
+      for (const k of keys) stack.push({ value: (value as Record<string | number, unknown>)[k], depth: depth + 1 });
     }
   }
   return false;
@@ -161,7 +182,8 @@ function mcpHit(root: unknown, hit: (p: string) => boolean): boolean {
 // never mistaken for a brace-glob start.
 function globLiteralPrefix(pattern: string): string | null {
   const cut = pattern.search(/[*?[{]/);
-  const literal = cut === -1 ? pattern : pattern.slice(0, cut);
+  if (cut === -1) return pattern; // wildcard-free: the full path is the literal
+  const literal = pattern.slice(0, cut);
   const lastSlash = literal.lastIndexOf('/');
   if (lastSlash === -1) return null; // no complete directory segment at all
   return lastSlash === 0 ? '/' : literal.slice(0, lastSlash);
@@ -197,7 +219,7 @@ export function toolPrivateHit(
       // Expand the home token before splitting on glob metacharacters - the
       // `{` in `${HOME}` would otherwise be mistaken for a brace-glob start.
       const prefix = globLiteralPrefix(expandHome(pattern, env.HOME));
-      return prefix !== null && reaches(expandHome(prefix, env.HOME));
+      return prefix !== null && reaches(prefix);
     }
   }
   if (!toolName.startsWith('mcp__')) return false;
@@ -225,35 +247,15 @@ const GREP_VALUE_FLAGS = new Set([
 ]);
 const FD_VALUE_FLAGS = new Set(['-e', '-E', '-t', '-d', '--max-depth']);
 const FD_EXEC_FLAGS = new Set(['-x', '-X', '--exec', '--exec-batch']);
-const RG_ROOT_FLAGS = new Set(['-f']);
-const GREP_ROOT_FLAGS = new Set(['-f']);
 const FD_ROOT_FLAGS = new Set(['-C', '--base-directory', '--search-path']);
 
-// The path operands of a recursive-search command, excluding its search
-// pattern/expression - so a pattern that happens to name an existing sibling
-// file is never mistaken for an explicit search root. For rg/fd/grep this
-// walks the args so a value-taking flag's value is skipped instead of
-// shifting which operand is the pattern vs. a root.
-function recursiveSearchOperands(cmd: ParsedCommand): string[] {
-  const name = basename(cmd.command);
-  if (name === 'find') {
-    // find [path...] [expression...] - expression flags start with '-'.
-    const paths: string[] = [];
-    for (const a of cmd.args) {
-      if (a.startsWith('-')) break;
-      paths.push(a);
-    }
-    return paths;
-  }
-  if (name === 'tree' || name === 'ls') {
-    return cmd.args.filter(a => !a.startsWith('-'));
-  }
-
-  // rg, fd, grep: PATTERN [path...] - the first non-flag operand is the
-  // pattern, except for `rg --files` which has no pattern positional.
+// rg, fd, grep: PATTERN [path...] - the first non-flag operand is the
+// pattern, except for `rg --files` which has no pattern positional, and
+// `-f FILE` (rg/grep), which supplies the patterns. Walks the args so a
+// value-taking flag's value is skipped instead of shifting which operand is
+// the pattern vs. a root.
+function walkSearchOperands(name: string, args: string[]): string[] {
   const valueFlags = name === 'grep' ? GREP_VALUE_FLAGS : name === 'fd' ? FD_VALUE_FLAGS : RG_VALUE_FLAGS;
-  const rootFlags = name === 'grep' ? GREP_ROOT_FLAGS : name === 'fd' ? FD_ROOT_FLAGS : RG_ROOT_FLAGS;
-  const args = cmd.args;
   const roots: string[] = [];
   let patternAlreadyConsumed = name === 'rg' && args.includes('--files');
   let flagParsingDisabled = false;
@@ -271,11 +273,19 @@ function recursiveSearchOperands(cmd: ParsedCommand): string[] {
       if (name === 'fd' && FD_EXEC_FLAGS.has(a)) break;
 
       const flagKey = a.split('=')[0];
-      if (rootFlags.has(flagKey) && i + 1 < args.length) {
-        roots.push(args[i + 1]);
-        i += 2;
+      if (name === 'fd' && FD_ROOT_FLAGS.has(flagKey)) {
+        if (a.includes('=')) {
+          roots.push(a.slice(a.indexOf('=') + 1));
+          i += 1;
+        } else if (i + 1 < args.length) {
+          roots.push(args[i + 1]);
+          i += 2;
+        } else {
+          i += 1;
+        }
         continue;
       }
+      if (flagKey === '-f' && name !== 'fd') patternAlreadyConsumed = true;
       if (valueFlags.has(flagKey) && !a.includes('=')) {
         i += 2;
         continue;
@@ -295,6 +305,26 @@ function recursiveSearchOperands(cmd: ParsedCommand): string[] {
     i += 1;
   }
   return roots;
+}
+
+// The path operands of a recursive-search command, excluding its search
+// pattern/expression - so a pattern that happens to name an existing sibling
+// file is never mistaken for an explicit search root.
+function recursiveSearchOperands(cmd: ParsedCommand): string[] {
+  const name = basename(cmd.command);
+  if (name === 'find') {
+    // find [path...] [expression...] - expression flags start with '-'.
+    const paths: string[] = [];
+    for (const a of cmd.args) {
+      if (a.startsWith('-')) break;
+      paths.push(a);
+    }
+    return paths;
+  }
+  if (name === 'tree' || name === 'ls') {
+    return cmd.args.filter(a => !a.startsWith('-'));
+  }
+  return walkSearchOperands(name, cmd.args);
 }
 
 function exists(p: string): boolean {

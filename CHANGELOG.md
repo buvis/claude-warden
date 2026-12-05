@@ -14,6 +14,11 @@
 
 ### Fixed
 
+- **private-paths**: `rg -f pats.txt` and `grep -r -f pats.txt` no longer treat the pattern file as a search root, so they ask again instead of being allowed whenever the pattern file happens to exist
+- **private-paths**: a write through a dangling symlink that points into a private root is classified as inside again, instead of failing open
+- **private-paths**: a wildcard-free `Glob` pattern is now classified by its full path, so an exact path whose final component is a symlink into a private root is caught and an ordinary sibling under an above-the-root parent is no longer intercepted
+- **private-paths**: `fd --search-path=DIR` and `--base-directory=DIR` record the inline value as the search root instead of consuming the following token
+- **private-paths**: the MCP input walk enforces its node budget while enumerating children, so a very wide input cannot allocate unbounded work before the cap fires
 - **private-paths**: a chain that changes directory before reading is now judged from the directory in force at the read, so `cd ~ && rg secret`, `cd $HOME && rg secret`, `cd && rg x` and a relative `cd ..` above a private root ask instead of being allowed; a directory change warden cannot follow (`cd -`, `popd`, an unset variable) now fails closed on recursive searches and relative path operands
 - **remote-exec**: `kubectl --context=a=b` and `sprite --sprite=a=b` now name the context `a=b`, as the tools do, instead of matching a trusted `a`
 - **parser**: a shell `-c` bundled with other flags in any order (`bash -ce "sudo …"`, `sh -cl`, `bash -co posix`, `bash -O extglob -c`) is now evaluated as the inner command; before, `bash -ce "sudo rm -rf /"` was allowed
