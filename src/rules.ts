@@ -79,32 +79,42 @@ const PROJECT_CONFIG_NAMES = [
 
 /** The shared allow-filter for a project-sourced ConfigLayer. Drops
  *  `alwaysAllow` entirely (no exception — matches the decision's "ignore it
- *  entirely" ruling). For `rules`: keeps a rule only when its `default` is
- *  explicitly `'deny'` or `'ask'` (drops it otherwise, including when
- *  `default` is omitted — it must have no effect, not merely narrow);
- *  otherwise keeps the rule with only explicitly deny/ask `argPatterns[]`
- *  entries kept and `override` cleared, so `collectMergedRule` keeps walking
- *  lower layers.
+ *  entirely" ruling). For `rules`: keeps every rule, but keeps its `default`
+ *  only when it is explicitly `'deny'` or `'ask'` (omitted otherwise), keeps
+ *  only explicitly deny/ask `argPatterns[]` entries, and clears `override`,
+ *  so `collectMergedRule` keeps walking lower layers.
  *  Applied to: the workspace layer at `config.layers` construction, and the
- *  project branch of `trustedContextOverrides` (a later task). NEVER applied
- *  to the user layer, the default layer, or an escape-hatch layer — those
- *  pass `extractLayer`'s output straight through. */
+ *  project branch of `trustedContextOverrides`. Callers stamp `fromProject`
+ *  on the result. NEVER applied to the user layer, the default layer, or an
+ *  escape-hatch layer — those pass `extractLayer`'s output straight through. */
 function filterProjectLayer(layer: ConfigLayer): ConfigLayer {
   const rules: CommandRule[] = [];
   for (const rule of layer.rules) {
-    if (rule.default !== 'deny' && rule.default !== 'ask') continue;
     const argPatterns = rule.argPatterns?.filter(p => p.decision === 'deny' || p.decision === 'ask');
-    rules.push({ ...rule, argPatterns, override: false });
+    const keepDefault = rule.default === 'deny' || rule.default === 'ask';
+    rules.push({
+      command: rule.command,
+      ...(keepDefault ? { default: rule.default } : {}),
+      argPatterns,
+      override: false,
+    });
   }
   return { alwaysAllow: [], alwaysDeny: layer.alwaysDeny, rules };
 }
 
 /** Project-layer filter for targetPolicies: drop `decision: allow` entries,
- *  clear `allowAll` on every surviving entry. */
+ *  clear `allowAll` and `commands` (warning on `commands`) on every surviving
+ *  entry, and stamp `fromProject`. */
 function filterProjectTargetPolicies(policies: TargetPolicy[]): TargetPolicy[] {
   return policies
     .filter(p => p.decision !== 'allow')
-    .map(({ allowAll, ...rest }) => rest as TargetPolicy);
+    .map(policy => {
+      const { allowAll, commands, ...rest } = policy;
+      if (commands !== undefined) {
+        report('targetPolicies', `targetPolicies entry's "commands" field is ignored in project config (narrows scope; use the default command set instead)`);
+      }
+      return { ...rest, fromProject: true } as TargetPolicy;
+    });
 }
 
 function findConfigFile(
@@ -147,7 +157,7 @@ export function loadConfig(cwd?: string): WardenConfig {
 
     config.layers = [
       ...(hatch ? [hatch.layer] : []),
-      ...(workspaceResult ? [filterProjectLayer(workspaceResult.layer)] : []),
+      ...(workspaceResult ? [{ ...filterProjectLayer(workspaceResult.layer), fromProject: true }] : []),
       ...(userResult ? [userResult.layer] : []),
       defaultLayer,
     ];
@@ -212,6 +222,12 @@ function extractLayer(
           if (pattern && typeof pattern === 'object') {
             const patPath = `${rulePath}.argPatterns[${j}]`;
             scanKeys(pattern as Record<string, unknown>, KNOWN_ARG_PATTERN_KEYS, patPath);
+            if (pattern.match === undefined || typeof pattern.match !== 'object' || pattern.match === null) {
+              report(`${patPath}.match`, `argPattern for "${rule.command}" has no "match", dropping the pattern`);
+              rules[i].argPatterns.splice(j, 1);
+              j--;
+              continue;
+            }
             if (pattern.decision && !isValidDecision(pattern.decision)) {
               report(`${patPath}.decision`, `invalid pattern decision "${pattern.decision}" for "${rule.command}", using "ask"`);
               pattern.decision = 'ask';
@@ -559,7 +575,7 @@ function mergePrivateAndOverrideFields(config: WardenConfig, raw: Record<string,
   if (raw.trustedContextOverrides && typeof raw.trustedContextOverrides === 'object') {
     const overrides = raw.trustedContextOverrides as Record<string, unknown>;
     const extracted = extractLayer(overrides, 'trustedContextOverrides');
-    const layer = isProject ? filterProjectLayer(extracted) : extracted;
+    const layer = isProject ? { ...filterProjectLayer(extracted), fromProject: true } : extracted;
     // Merge with existing overrides (later config wins by prepending)
     if (config.trustedContextOverrides) {
       config.trustedContextOverrides = {
