@@ -357,4 +357,32 @@ describe('transparent command-runner bypass (PRD 00023)', () => {
       expect(eval_('find . -exec /bin/sudo ls \\;').decision).toBe('deny');
     });
   });
+
+  describe('watch single-quoted body: assignment-shape guard gated off, numeric guard stays', () => {
+    it('denies a single-quoted dd invocation reparsed as the inner command', () => {
+      expect(eval_("watch 'dd if=/dev/zero of=/dev/sda'").decision).toBe('deny');
+    });
+
+    it('allows a single-quoted ls invocation with an assignment-shaped flag value', () => {
+      expect(eval_("watch -n 2 'ls --color=auto'").decision).toBe('allow');
+    });
+
+    it('allows a single-quoted plain env-assignment-only body with no substitution', () => {
+      expect(eval_("watch 'FOO=bar'").decision).toBe('allow');
+    });
+
+    it('denies a single-quoted env-assignment body containing a command substitution', () => {
+      expect(eval_("watch 'FOO=$(sudo rm -rf /)'").decision).toBe('deny');
+    });
+
+    it('denies watch -x exec-mode dd, unchanged from the non-singleStringArg path', () => {
+      expect(eval_('watch -x dd if=/dev/zero of=/dev/sda').decision).toBe('deny');
+    });
+
+    it('still asks on a numeric unresolvable inner token for watch', () => {
+      const result = eval_('watch 123');
+      expect(result.decision).toBe('ask');
+      expect(result.reason).toContain('could not be resolved safely');
+    });
+  });
 });
