@@ -40,30 +40,25 @@ const KNOWN_VALUELESS_LONG_FLAGS = new Set(['--norc', '--noprofile', '--login'])
  * value (not a `-c` carrier), so the scan must skip that value and keep
  * looking for a later `-c` (`bash --rcfile echo -c "..."`, `bash -o echo -c "..."`). */
 const KNOWN_VALUE_TAKING_LONG_FLAGS = new Set(['--rcfile', '--init-file']);
-const KNOWN_VALUE_TAKING_SHORT_FLAGS = new Set(['-o']);
+const KNOWN_VALUE_TAKING_SHORT_FLAGS = new Set(['-o', '+o', '-O', '+O']);
 
 /**
  * Scans the leading flag run of a POSIX shell invocation's args for the
  * token carrying `-c` (the command-string flag), whether bare or bundled
- * into a short-flag group ending in `c` (e.g. `-lc`, `-ec`).
+ * into a short-flag group anywhere (e.g. `-lc`, `-ce`, `-co posix`).
  *
- * Returns the index of the *carrier* token (the token itself, not the
- * command string that follows it), or -1 when no `-c` carrier is found in
- * the leading flag run.
+ * Returns the index of the command string (the operand the shell runs), or
+ * -1 when no `-c` carrier is found in the leading flag run. Each `o`/`O` in
+ * the carrier bundle consumes one value before the command string.
  */
-function findShellCFlagIndex(args: string[]): number {
+function findShellCommandStringIndex(args: string[]): number {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (arg === '-c') return i;
+    if (arg === '-c') return i + 1;
     if (arg === '-') return -1; // lone '-' ends shell option processing
-    if (
-      arg.length > 2 &&
-      arg[0] === '-' &&
-      arg[1] !== '-' &&
-      arg[arg.length - 1] === 'c'
-    ) {
-      // Single-dash bundle ending in 'c', e.g. -lc, -ec, -ic.
-      return i;
+    if (arg.length > 2 && arg[0] === '-' && arg[1] !== '-' && arg.includes('c')) {
+      // Single-dash bundle holding 'c', e.g. -lc, -ec, -ce, -co.
+      return i + 1 + (arg.match(/[oO]/g)?.length ?? 0);
     }
     if (arg.startsWith('--')) {
       if (KNOWN_VALUELESS_LONG_FLAGS.has(arg)) continue; // keep scanning
@@ -78,7 +73,7 @@ function findShellCFlagIndex(args: string[]): number {
       continue;
     }
     if (arg.startsWith('-')) {
-      // A single-dash group NOT ending in 'c' (e.g. '-l') - value-less
+      // A single-dash group without 'c' (e.g. '-l') - value-less
       // short shell flags, keep scanning for a later -c/-xc token.
       continue;
     }
@@ -501,11 +496,11 @@ export function walkNode(node: Node, result: WalkResult): void {
       }
 
       // Handle POSIX shell (SHELL_INTERPRETERS) -c "..." recursion (bundled/reordered)
-      const cFlagIndex = SHELL_INTERPRETERS.has(parsed.command)
-        ? findShellCFlagIndex(parsed.args)
+      const cmdStringIndex = SHELL_INTERPRETERS.has(parsed.command)
+        ? findShellCommandStringIndex(parsed.args)
         : -1;
-      if (cFlagIndex !== -1 && parsed.args.length > cFlagIndex + 1) {
-        const innerResult = parseCommand(parsed.args[cFlagIndex + 1]);
+      if (cmdStringIndex !== -1 && cmdStringIndex < parsed.args.length) {
+        const innerResult = parseCommand(parsed.args[cmdStringIndex]);
         if (innerResult.parseError) {
           result.commands.push(parsed);
         } else if (
@@ -561,7 +556,9 @@ export function walkNode(node: Node, result: WalkResult): void {
             envPrefixes: parsed.envPrefixes,
             raw: parsed.raw,
           };
-          if (scriptPath.includes('/')) scriptCmd.originalPath = scriptPath;
+          // A token with whitespace is a command string, not a file path:
+          // no originalPath, so the local-binary auto-allow never fires on it.
+          if (scriptPath.includes('/') && !/\s/.test(scriptPath)) scriptCmd.originalPath = scriptPath;
           if (parsed.writeRedirects) scriptCmd.writeRedirects = parsed.writeRedirects;
           if (parsed.readRedirects) scriptCmd.readRedirects = parsed.readRedirects;
           result.commands.push(scriptCmd);

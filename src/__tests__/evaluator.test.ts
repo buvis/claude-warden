@@ -1284,6 +1284,26 @@ describe('evaluator', () => {
     it('sh -ec "echo hi" verdict matches sh -c "echo hi" (bundled-flag parity, benign)', () => {
       expect(eval_('sh -ec "echo hi"').decision).toBe(eval_('sh -c "echo hi"').decision);
     });
+
+    it('bash -lc "rm -rf /x" asks, same as the unbundled form', () => {
+      expect(eval_('bash -lc "rm -rf /x"').decision).toBe('ask');
+    });
+
+    // Real shells run the payload when c sits anywhere in the bundle.
+    it.each([
+      'bash -ce "sudo rm -rf /"',
+      'bash -cl "sudo ls"',
+      'sh -ce "sudo ls"',
+      'bash -co posix "sudo ls"',
+      'bash -O extglob -c "sudo ls"',
+      'bash +O extglob -c "sudo ls"',
+    ])('denies an alwaysDeny payload behind %s', cmd => {
+      expect(eval_(cmd).decision).toBe('deny');
+    });
+
+    it('never allows a shell-run script path that holds whitespace', () => {
+      expect(evaluate(parseCommand('bash -q "./x sudo ls"'), { ...DEFAULT_CONFIG, defaultDecision: 'ask' }).decision).not.toBe('allow');
+    });
   });
 
   describe('export command', () => {

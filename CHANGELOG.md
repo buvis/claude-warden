@@ -14,6 +14,7 @@
 
 ### Fixed
 
+- **parser**: a shell `-c` bundled with other flags in any order (`bash -ce "sudo …"`, `sh -cl`, `bash -co posix`, `bash -O extglob -c`) is now evaluated as the inner command; before, `bash -ce "sudo rm -rf /"` was allowed
 - **remote-exec**: fly `-C`/`--command` and sprite `-s`/`--sprite` now key the shared walker's capture under one canonical slot, so the last occurrence wins across spelling again (`fly ssh console -a app -C "ls" --command "sudo reboot"` now evaluates "sudo reboot", not "ls")
 - **remote-exec**: fly's `--app=value` recognition moved into the shared walker so it respects `--` and a preceding value-taking flag's own value, instead of a pre-pass that mangled both
 - **remote-exec**: a sprite invocation with no `exec`/`x`/`console`/`c` subcommand (flags only) is treated as interactive again, instead of falling through to normal command rules
