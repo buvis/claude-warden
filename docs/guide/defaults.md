@@ -14,7 +14,7 @@ These commands run without prompts. They are read-only or safe by nature.
 
 ### Search
 
-`grep` `egrep` `fgrep` `rg` `ag` `ack` `fd` `fzf` `locate` `which` `whereis` `type` `command`
+`grep` `egrep` `fgrep` `rg` `ag` `ack` `fd` `fzf` `locate` `which` `whereis` `type`
 
 ### Directory listing
 
@@ -30,7 +30,7 @@ These commands run without prompts. They are read-only or safe by nature.
 
 ### Environment info
 
-`env` `printenv` `uname` `hostname` `whoami` `id` `pwd`
+`printenv` `uname` `hostname` `whoami` `id` `pwd`
 
 ### Process viewing
 
@@ -90,7 +90,11 @@ These commands run without prompts. They are read-only or safe by nature.
 
 ### Other
 
-`sleep` `wait` `time` `md5` `md5sum` `sha256sum` `shasum` `cksum` `base64` `watch` `timeout` `nohup` `nice` `iconv` `locale` `localedef` `numfmt` `factor` `bc` `dc`
+`sleep` `wait` `md5` `md5sum` `sha256sum` `shasum` `cksum` `base64` `iconv` `locale` `localedef` `numfmt` `factor` `bc` `dc`
+
+### Transparent runners
+
+`watch`, `timeout`, `nohup`, `nice`, `time`, `env`, `command`, and `xargs` wrap another command rather than acting on their own. Warden evaluates these transparently: the decision is based on the inner command they run, not the runner name itself. For example, `timeout 5 sudo ls` is denied even though `timeout` itself is not in `alwaysDeny`.
 
 ## Always Denied
 
