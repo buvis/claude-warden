@@ -572,6 +572,45 @@ describe('target policies', () => {
     });
   });
 
+  describe('root path policy', () => {
+    it('recursive (default): path "/" matches any absolute path', () => {
+      const config = configWith([{ type: 'path', path: '/', decision: 'deny' }]);
+      const result = evaluateTargetPolicies(cmd('rm', ['/etc/passwd']), '/', config);
+      expect(result).not.toBeNull();
+      expect(result!.decision).toBe('deny');
+    });
+
+    it('recursive (default): path "/" matches "/" itself', () => {
+      const config = configWith([{ type: 'path', path: '/', decision: 'deny' }]);
+      const result = evaluateTargetPolicies(cmd('rm', ['/']), '/', config);
+      expect(result).not.toBeNull();
+      expect(result!.decision).toBe('deny');
+    });
+
+    it('recursive: false: path "/" matches only the literal "/"', () => {
+      const config = configWith([{ type: 'path', path: '/', decision: 'deny', recursive: false }]);
+      const result = evaluateTargetPolicies(cmd('rm', ['/']), '/', config);
+      expect(result).not.toBeNull();
+      expect(result!.decision).toBe('deny');
+    });
+
+    it('recursive: false: path "/" does NOT match /etc/passwd', () => {
+      const config = configWith([{ type: 'path', path: '/', decision: 'deny', recursive: false }]);
+      const result = evaluateTargetPolicies(cmd('rm', ['/etc/passwd']), '/', config);
+      expect(result).toBeNull();
+    });
+
+    it('regression: non-root policy path "/home" still works as before', () => {
+      const config = configWith([{ type: 'path', path: '/home', decision: 'deny' }]);
+      const matches = evaluateTargetPolicies(cmd('rm', ['/home/user/file']), '/', config);
+      expect(matches).not.toBeNull();
+      expect(matches!.decision).toBe('deny');
+
+      const noMatch = evaluateTargetPolicies(cmd('rm', ['/homebrew/file']), '/', config);
+      expect(noMatch).toBeNull();
+    });
+  });
+
   describe('target policies before chain-resolved auto-allow', () => {
     it('target deny blocks chain-resolved command with no rules', () => {
       // Simulate: RM=/bin/rm && $RM /etc/passwd
