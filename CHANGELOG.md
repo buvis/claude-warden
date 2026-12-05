@@ -14,6 +14,12 @@
 
 ### Fixed
 
+- **subcommand-runner**: `watch`'s single-quoted shell body (e.g. `watch 'dd if=/dev/zero of=/dev/sda'`) no longer falsely asks because of its own `=`-shaped arguments; a benign command like `watch -n 2 'ls --color=auto'` now allows instead of asking
+- **subcommand-runner**: `timeout`'s DURATION argument now accepts GNU's full strtod-like shape (hex floats, `inf`/`infinity`/`nan`, leading whitespace, lowercase unit suffix) and always resolves the slot, so a malformed or unrecognized duration asks instead of letting the next token be misjudged as the wrapped command
+- **args**: a path-qualified command reaching a runner wrapper (`timeout`, `nohup`, `xargs`, `find -exec`, etc.) now normalizes to its basename, so `alwaysDeny` rules like `sudo` match `/usr/bin/sudo` the same way they match a bare `sudo`
+- **defaults**: `mkfs.*` filesystem-formatting tools (`mkfs.ext4`, `mkfs.xfs`, etc.) are now denied by default, not just bare `mkfs`
+- **subcommand-runner**: runner-wrapped shell `-c` invocations now recognize bundled and flag-prefixed carriers (`-lc`, `--rcfile FILE -c`, `--init-file FILE -c`, `-o posix -c`), matching the parser's own top-level recognition, instead of only a bare leading `-c`
+- **subcommand-runner**: `command -v NAME` and `command -V NAME` always allow, since they only look up or describe a command and never execute it
 - **rule-merge**: the rm auto-allow layers now check every config layer's matching rule, not just the first one, so a project `rm` rule can no longer hide a user or built-in deny
 - **rule-merge**: an argPattern with no `match` is dropped with a warning instead of crashing evaluation into a fail-open `ask`
 - **rule-merge**: the cross-layer `default` and argPattern merge now picks the most restrictive decision (deny > ask > allow) across layers, instead of the first matching layer's
