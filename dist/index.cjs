@@ -11738,6 +11738,11 @@ init_parser2();
 
 // src/evaluator.ts
 var import_os6 = require("os");
+
+// src/decision-rank.ts
+var DECISION_RANK = { allow: 0, ask: 1, deny: 2 };
+
+// src/evaluator.ts
 init_parser2();
 
 // src/glob.ts
@@ -12289,8 +12294,11 @@ var DEFAULT_CONFIG = {
             description: "PATH extension (preserves existing PATH)"
           },
           {
+            // Excludes the PATH-preserving form above by negative lookahead —
+            // under most-restrictive-wins merge, an overlapping broad pattern
+            // must not out-rank a narrower allow for the SAME invocation.
             match: { anyArgMatches: [
-              "^PATH="
+              "^PATH=(?!.*\\$(PATH|\\{PATH\\}))"
             ] },
             decision: "ask",
             description: "PATH replacement (drops existing PATH)"
@@ -13604,14 +13612,25 @@ var PROJECT_CONFIG_NAMES = [
 function filterProjectLayer(layer) {
   const rules = [];
   for (const rule of layer.rules) {
-    if (rule.default !== "deny" && rule.default !== "ask") continue;
     const argPatterns = rule.argPatterns?.filter((p) => p.decision === "deny" || p.decision === "ask");
-    rules.push({ ...rule, argPatterns, override: false });
+    const keepDefault = rule.default === "deny" || rule.default === "ask";
+    rules.push({
+      command: rule.command,
+      ...keepDefault ? { default: rule.default } : {},
+      argPatterns,
+      override: false
+    });
   }
   return { alwaysAllow: [], alwaysDeny: layer.alwaysDeny, rules };
 }
 function filterProjectTargetPolicies(policies) {
-  return policies.filter((p) => p.decision !== "allow").map(({ allowAll, ...rest }) => rest);
+  return policies.filter((p) => p.decision !== "allow").map((policy) => {
+    const { allowAll, commands, ...rest } = policy;
+    if (commands !== void 0) {
+      report("targetPolicies", `targetPolicies entry's "commands" field is ignored in project config (narrows scope; use the default command set instead)`);
+    }
+    return { ...rest, fromProject: true };
+  });
 }
 function findConfigFile(paths, isProject) {
   for (const configPath of paths) {
@@ -13636,7 +13655,7 @@ function loadConfig(cwd) {
     const hatch = userResult ? resolveTrustedProjectOverride(userResult.raw.trustedProjects, cwd) : null;
     config.layers = [
       ...hatch ? [hatch.layer] : [],
-      ...workspaceResult ? [filterProjectLayer(workspaceResult.layer)] : [],
+      ...workspaceResult ? [{ ...filterProjectLayer(workspaceResult.layer), fromProject: true }] : [],
       ...userResult ? [userResult.layer] : [],
       defaultLayer
     ];
@@ -13689,6 +13708,12 @@ function extractLayer(raw, pathPrefix) {
           if (pattern && typeof pattern === "object") {
             const patPath = `${rulePath}.argPatterns[${j}]`;
             scanKeys(pattern, KNOWN_ARG_PATTERN_KEYS, patPath);
+            if (pattern.match === void 0 || typeof pattern.match !== "object" || pattern.match === null) {
+              report(`${patPath}.match`, `argPattern for "${rule.command}" has no "match", dropping the pattern`);
+              rules[i].argPatterns.splice(j, 1);
+              j--;
+              continue;
+            }
             if (pattern.decision && !isValidDecision(pattern.decision)) {
               report(`${patPath}.decision`, `invalid pattern decision "${pattern.decision}" for "${rule.command}", using "ask"`);
               pattern.decision = "ask";
@@ -13968,7 +13993,7 @@ function mergePrivateAndOverrideFields(config, raw, isProject) {
   if (raw.trustedContextOverrides && typeof raw.trustedContextOverrides === "object") {
     const overrides = raw.trustedContextOverrides;
     const extracted = extractLayer(overrides, "trustedContextOverrides");
-    const layer = isProject ? filterProjectLayer(extracted) : extracted;
+    const layer = isProject ? { ...filterProjectLayer(extracted), fromProject: true } : extracted;
     if (config.trustedContextOverrides) {
       config.trustedContextOverrides = {
         alwaysAllow: [...layer.alwaysAllow, ...config.trustedContextOverrides.alwaysAllow],
@@ -14022,6 +14047,7 @@ function evaluatePathPolicy(policy, cmd, cwd) {
   const recursive = policy.recursive ?? true;
   const expandedPath = expandHome3(expandCwd(policy.path, cwd));
   const policyPath = (0, import_path6.normalize)((0, import_path6.resolve)(cwd, expandedPath));
+  const isRoot = policyPath === "/";
   const pathWithoutTemplate = policy.path.replace(/\{\{cwd\}\}/g, "");
   const useGlob = hasGlobChars(pathWithoutTemplate);
   let globRegex = null;
@@ -14039,6 +14065,8 @@ function evaluatePathPolicy(policy, cmd, cwd) {
     const argPath = (0, import_path6.normalize)((0, import_path6.resolve)(cwd, expandHome3(arg)));
     if (globRegex) {
       if (globRegex.test(argPath)) return true;
+    } else if (isRoot) {
+      if (recursive ? argPath.startsWith("/") : argPath === "/") return true;
     } else {
       if (recursive) {
         if (argPath === policyPath || argPath.startsWith(policyPath + "/")) return true;
@@ -15681,15 +15709,7 @@ function evaluateRmTempDir(cmd, config) {
     if (t.startsWith("/")) return null;
     if (t.includes("..")) return null;
   }
-  for (const layer of config.layers) {
-    const rule = layer.rules.find((r) => commandMatchesName(cmd, r.command));
-    if (rule) {
-      if (rule.default === "deny") return null;
-      const ruleResult = evaluateRule(cmd, rule);
-      if (ruleResult.decision === "deny") return null;
-      break;
-    }
-  }
+  if (anyRuleDenies(cmd, config)) return null;
   return { command, args, decision: "allow", reason: `temp directory cleanup (${cmd.effectiveCwd})`, matchedRule: "tempDirRm" };
 }
 var VAR_REF_REGEX2 = /^"?\$\{?(\w+)\}?"?$/;
@@ -15708,15 +15728,7 @@ function evaluateRmChainLocal(cmd, chainAssignments, config, cwd) {
     if (!varName) return null;
     if (!chainAssignments.has(varName)) return null;
   }
-  for (const layer of config.layers) {
-    const rule = layer.rules.find((r) => commandMatchesName(cmd, r.command));
-    if (rule) {
-      if (rule.default === "deny") return null;
-      const ruleResult = evaluateRule(cmd, rule);
-      if (ruleResult.decision === "deny") return null;
-      break;
-    }
-  }
+  if (anyRuleDenies(cmd, config)) return null;
   if (cwd && config.targetPolicies?.length) {
     const resolvedArgs = args.map((arg) => {
       const varName = extractVarName(arg);
@@ -15735,65 +15747,89 @@ function evaluateRmChainLocal(cmd, chainAssignments, config, cwd) {
   return { command, args, decision: "allow", reason: "chain-local cleanup", matchedRule: "chainLocalRm" };
 }
 function collectMergedRule(cmd, config) {
-  const matchingRules = [];
+  const matching = [];
   for (const layer of config.layers) {
     const rule = layer.rules.find((r) => commandMatchesName(cmd, r.command));
     if (rule) {
-      matchingRules.push(rule);
+      matching.push({ rule, fromProject: !!layer.fromProject });
       if (rule.override) break;
     }
   }
-  if (matchingRules.length === 0) return null;
-  if (matchingRules.length === 1) return matchingRules[0];
+  if (matching.length === 0) return null;
   const mergedPatterns = [];
-  for (const rule of matchingRules) {
-    if (rule.argPatterns) {
-      mergedPatterns.push(...rule.argPatterns);
+  let mergedDefault;
+  let mergedDefaultFromProject = false;
+  for (const { rule, fromProject } of matching) {
+    for (const p of rule.argPatterns ?? []) {
+      mergedPatterns.push(fromProject ? { ...p, fromProject: true } : p);
+    }
+    if (rule.default !== void 0) {
+      if (mergedDefault === void 0 || DECISION_RANK[rule.default] > DECISION_RANK[mergedDefault]) {
+        mergedDefault = rule.default;
+        mergedDefaultFromProject = fromProject;
+      }
     }
   }
   return {
-    command: matchingRules[0].command,
-    default: matchingRules[0].default,
+    command: matching[0].rule.command,
+    default: mergedDefault,
+    defaultFromProject: mergedDefaultFromProject,
     argPatterns: mergedPatterns
   };
 }
 function evaluateRule(cmd, rule) {
   const { command, args } = cmd;
   const argsJoined = args.join(" ");
-  for (const pattern of rule.argPatterns || []) {
+  let winner = null;
+  for (const pattern of rule.argPatterns ?? []) {
     const m = pattern.match;
+    if (!m) continue;
     let matched = true;
-    if (m.noArgs !== void 0) {
-      matched = matched && m.noArgs === (args.length === 0);
-    }
-    if (m.argsMatch && matched) {
-      matched = m.argsMatch.some((re) => safeRegexTest(re, argsJoined));
-    }
-    if (m.anyArgMatches && matched) {
-      matched = args.some((arg) => m.anyArgMatches.some((re) => safeRegexTest(re, arg)));
-    }
+    if (m.noArgs !== void 0) matched = matched && m.noArgs === (args.length === 0);
+    if (m.argsMatch && matched) matched = m.argsMatch.some((re) => safeRegexTest(re, argsJoined));
+    if (m.anyArgMatches && matched) matched = args.some((arg) => m.anyArgMatches.some((re) => safeRegexTest(re, arg)));
     if (m.argCount && matched) {
       if (m.argCount.min !== void 0) matched = matched && args.length >= m.argCount.min;
       if (m.argCount.max !== void 0) matched = matched && args.length <= m.argCount.max;
     }
     if (m.not) matched = !matched;
-    if (matched) {
-      return {
-        command,
-        args,
-        decision: pattern.decision,
-        reason: pattern.reason || pattern.description || `Matched pattern for "${command}"`,
-        matchedRule: `${command}:argPattern`
-      };
-    }
+    if (!matched) continue;
+    if (!winner || DECISION_RANK[pattern.decision] > DECISION_RANK[winner.decision]) winner = pattern;
   }
+  if (winner) {
+    return {
+      command,
+      args,
+      decision: winner.decision,
+      reason: winner.reason || winner.description || `Matched pattern for "${command}"`,
+      matchedRule: `${command}:argPattern`,
+      ...winner.fromProject && { fromProjectConfig: true }
+    };
+  }
+  if (rule.default === void 0) return null;
   return {
     command,
     args,
     decision: rule.default,
     reason: "needs review",
-    matchedRule: `${command}:default`
+    matchedRule: `${command}:default`,
+    ...rule.defaultFromProject && { fromProjectConfig: true }
   };
+}
+function anyRuleDenies(cmd, config) {
+  for (const layer of config.layers) {
+    const rule = layer.rules.find((r) => commandMatchesName(cmd, r.command));
+    if (!rule) continue;
+    if (rule.default === "deny") return true;
+    const result = evaluateRule(cmd, rule);
+    if (result?.decision === "deny") return true;
+  }
+  const merged = collectMergedRule(cmd, config);
+  if (merged) {
+    const result = evaluateRule(cmd, merged);
+    if (result?.decision === "deny") return true;
+  }
+  return false;
 }
 
 // src/core.ts
@@ -15834,12 +15870,15 @@ function generateAllowSnippet(details) {
   }
   return lines.join("\n");
 }
+function displayReason(d) {
+  return d.fromProjectConfig ? `project rule for ${d.command}` : d.reason;
+}
 function formatSystemMessage(decision, rawCommand, details, fallbackReason) {
   const relevant = details.filter((d) => d.decision !== "allow");
   if (decision === "ask") {
     const parts2 = relevant.map((d) => {
       const displayName = d.resolvedFrom ? `${d.command} (via ${d.resolvedFrom})` : d.command;
-      return `${displayName}: ${d.reason}`;
+      return `${displayName}: ${displayReason(d)}`;
     });
     const cmds = [...new Set(relevant.map((d) => d.command))];
     const allowHint = cmds.length === 1 ? `/warden:allow ${cmds[0]}` : "/warden:allow";
@@ -15856,7 +15895,7 @@ function formatSystemMessage(decision, rawCommand, details, fallbackReason) {
     helpLines.push("- Temporarily allow all \u2192 `/warden:yolo`");
     return { reason: reason2, systemMessage: helpLines.join("\n") };
   }
-  const parts = relevant.map((d) => `${d.command}: ${d.reason}`);
+  const parts = relevant.map((d) => `${d.command}: ${displayReason(d)}`);
   const body = parts.length > 0 ? parts.join("; ") : fallbackReason || "";
   const reason = `[warden] blocked ${body}`;
   const snippet = generateAllowSnippet(details);
