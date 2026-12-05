@@ -46,6 +46,7 @@ function evaluatePathPolicy(policy: PathPolicy, cmd: ParsedCommand, cwd: string)
   const recursive = policy.recursive ?? true;
   const expandedPath = expandHome(expandCwd(policy.path, cwd));
   const policyPath = normalize(resolve(cwd, expandedPath));
+  const isRoot = policyPath === '/';
   // Check glob chars in the original policy path (before cwd/home expansion)
   // to avoid treating cwd's special characters as globs.
   // Strip {{cwd}} template before checking since braces aren't glob patterns.
@@ -67,6 +68,10 @@ function evaluatePathPolicy(policy: PathPolicy, cmd: ParsedCommand, cwd: string)
     const argPath = normalize(resolve(cwd, expandHome(arg)));
     if (globRegex) {
       if (globRegex.test(argPath)) return true;
+    } else if (isRoot) {
+      // "/" is every absolute path's ancestor; `policyPath + '/'` would be
+      // "//", which no real resolved path starts with.
+      if (recursive ? argPath.startsWith('/') : argPath === '/') return true;
     } else {
       if (recursive) {
         if (argPath === policyPath || argPath.startsWith(policyPath + '/')) return true;
