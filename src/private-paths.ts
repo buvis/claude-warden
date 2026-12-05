@@ -1,5 +1,5 @@
 import { realpathSync, statSync } from 'fs';
-import { basename, isAbsolute, resolve } from 'path';
+import { basename, isAbsolute, join, resolve } from 'path';
 import { skipLeadingFlags } from './args';
 import { parseCommand } from './parser';
 import type { ParsedCommand, ParseResult } from './types';
@@ -80,6 +80,25 @@ function joinLiteral(cwd: string, p: string): string {
   return cwd.endsWith('/') ? cwd + p : `${cwd}/${p}`;
 }
 
+// Walks the literal path by existence (not lexical `dirname()`), so the
+// kernel resolves any symlink or embedded `..` in each candidate as part of
+// the `statSync` syscall - this finds the kernel-correct longest existing
+// ancestor even when a `..` crosses a symlink boundary. The missing tail is
+// then appended literally onto the ancestor's realpath.
+function longestExistingAncestorRealpath(litAbsPath: string): string {
+  const parts = litAbsPath.split('/');
+  let i = parts.length;
+  let existing: string | null = null;
+  for (; i > 0; i--) {
+    const candidate = parts.slice(0, i).join('/') || '/';
+    if (exists(candidate)) { existing = candidate; break; }
+  }
+  if (existing === null) return resolve(litAbsPath);
+  const real = realpathSync.native(existing);
+  const missingTail = parts.slice(i);
+  return missingTail.length > 0 ? join(real, ...missingTail) : real;
+}
+
 /** 'inside' | 'above' | 'outside'. '~user' (unresolvable) counts as 'inside'. */
 export function classifyPath(
   candidate: string,
@@ -99,7 +118,7 @@ export function classifyPath(
     // `resolve()` above would have collapsed it away lexically first.
     real = realpathSync.native(litAbs);
   } catch {
-    real = realpathFollow(abs);
+    real = longestExistingAncestorRealpath(litAbs);
   }
   const forms = [abs, real];
   const roots = [...config.roots, ...config.rootsReal];

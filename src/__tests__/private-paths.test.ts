@@ -440,6 +440,28 @@ describe('privatePaths: matching', () => {
       expect(cls(`${fx.rootLink2}/../real-root2`)).toBe('inside');
     });
 
+    it('preserves a missing leaf reached through a symlinked dir with no `..` involved', () => {
+      // No `..` to lexically mis-collapse here: rootLink2's real target
+      // (real-root2) has a different parent (elsewhere) than rootLink2's
+      // own lexical parent (base), but the missing leaf is direct, so the
+      // pre-fix `realpathFollow(abs)` fallback already agrees with the
+      // kernel-correct answer. This pins that this item stays correct.
+      expect(cls(join(fx.rootLink2, 'newfile.md'))).toBe('inside');
+    });
+
+    it('resolves a `..` after a symlink component to a missing leaf against the real filesystem', () => {
+      // Same differing-parent symlink as above (rootLink2 -> elsewhere/real-root2),
+      // but now with a `..` after the symlink AND a missing leaf, so the
+      // native realpath fast path throws (ENOENT on the leaf) and the catch
+      // branch's fallback runs. Pre-fix, that fallback lexically collapsed
+      // `..` against the literal path (base/root-link2/.. -> base) before
+      // any symlink resolution, landing on base/real-root2/missing.md -
+      // nothing to do with the real root - and this misclassified as
+      // 'outside'. Built by string concatenation, not `join()`/`resolve()`,
+      // so the `..` survives into classifyPath uncollapsed.
+      expect(cls(`${fx.rootLink2}/../real-root2/missing.md`)).toBe('inside');
+    });
+
     it('flags a missing leaf under a private root', () => {
       expect(cls(join(fx.privA, 'no', 'such', 'file'))).toBe('inside');
       expect(cls(join(fx.linkIn, 'gone', 'leaf'))).toBe('inside');
