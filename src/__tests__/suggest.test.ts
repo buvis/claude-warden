@@ -587,7 +587,8 @@ describe('formatSuggestionReport - project-cli grouping', () => {
     const result = formatSuggestionReport(groups, { json: true });
     const data = JSON.parse(result);
     expect(data.snippet).toContain('# 1 command(s) classified project-cli (ccli):');
-    expect(data.snippet).toContain('# set projectCliDefault: allow in ~/.claude/warden.yaml or .claude/warden.yaml');
+    expect(data.snippet).toContain('# set projectCliDefault: allow in ~/.claude/warden.yaml');
+    expect(data.snippet).not.toContain('.claude/warden.yaml or');
     expect(data.snippet).toContain('# to stop asking for repo-built tools instead of adding per-name rules.');
     expect(data.snippet).not.toContain('command: "ccli"');
   });

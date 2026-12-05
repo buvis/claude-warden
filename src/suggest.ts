@@ -206,7 +206,7 @@ function projectCliHint(groups: AskGroup[]): string | null {
   }
   return [
     `# ${pcGroups.length} command(s) classified project-cli (${commands.join(', ')}):`,
-    '# set projectCliDefault: allow in ~/.claude/warden.yaml or .claude/warden.yaml',
+    '# set projectCliDefault: allow in ~/.claude/warden.yaml',
     '# to stop asking for repo-built tools instead of adding per-name rules.',
   ].join('\n');
 }
