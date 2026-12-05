@@ -337,7 +337,7 @@ function singleCommandHit(
   }
   if (operands.some(p => cls(p) === 'inside')) return true;
 
-  if (!unknownBase && isRecursive(cmd)) {
+  if (isRecursive(cmd)) {
     if (cmd.args.some(a => cls(a) === 'above')) return true;
     const hasPathArg = recursiveSearchOperands(cmd).some(a => exists(resolve(cwd, expandHome(a, env.HOME))));
     if (!hasPathArg && cls(cwd) !== 'outside') return true;
