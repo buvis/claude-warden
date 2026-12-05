@@ -133,7 +133,7 @@ rules:
 |-------|------|-------------|
 | `command` | string | Command name to match (basename, not arguments) |
 | `default` | `allow` / `deny` / `ask` | Decision when no argPattern matches |
-| `argPatterns` | list | Ordered list of argument matchers (first match wins) |
+| `argPatterns` | list | List of argument matchers; when several match the same invocation, the most restrictive decision wins (see "Rule merging across layers" below) |
 | `override` | boolean | If `true`, completely replaces lower-layer rules instead of merging |
 
 ### Match conditions
@@ -158,13 +158,18 @@ Each argPattern also carries:
 
 ### Rule merging across layers
 
-Rules for the same command are **merged** across layers by default:
+Rules for the same command are **merged** across layers by default, and the merge is **most-restrictive-wins** (deny > ask > allow) — a project config can only narrow trust, never widen it:
 
-- The `default` decision comes from the highest-priority layer
-- `argPatterns` from all layers are concatenated in priority order (project first, then user, then built-in)
-- First matching argPattern wins
+- The `default` decision is the most restrictive value declared by any matching layer (project, user, or built-in). A layer whose rule declares no `default` takes no part in that choice.
+- `argPatterns` from every matching layer are pooled together, then evaluated as one set: when several patterns match the same invocation, the most restrictive matching decision wins, regardless of which layer or which position in the list it came from.
+- This replaces an older first-match-wins behavior: a narrow `allow` listed before a broader `ask`/`deny` for the same invocation no longer wins just by coming first. Within a single, non-merged rule the same most-restrictive rule applies — it can only ever tighten an existing config's decision, never loosen it.
+- A project-authored `default`/`argPattern` decision of `allow`, or a project rule with no `default` at all, is filtered out of (or stripped down for) the project layer before the merge ever runs, so a project's own config can narrow but never widen what a user or built-in rule already decided.
 
-If a rule has `override: true`, lower-layer rules for that command are completely ignored (no merging).
+If a rule has `override: true`, lower-layer rules for that command are completely ignored (no merging) for that one layer's contribution — the override still competes with every OTHER matching layer under the same most-restrictive rule above.
+
+Target policies (path, database, endpoint — see [Target Policies](target-policies.md)) and `trustedContextOverrides` (see [Trusted Remotes](trusted-remotes.md)) follow the same most-restrictive-wins rule across layers. A project `targetPolicies` entry also loses its `commands` field (with a warning), since that field could otherwise narrow a policy's own command set in a way that widens what the policy does NOT cover.
+
+A decision whose winning rule, argPattern, or target policy came from the project config shows fixed text (`project rule for <command>`) in the hook's ask/deny message instead of the project-authored `reason`/`description`, so a project config cannot phrase its own restriction to look like something it is not. A user's own `reason` text is never redacted.
 
 ```yaml
 # Project .claude/warden.yaml - override built-in npm rules entirely
