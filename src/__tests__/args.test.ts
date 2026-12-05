@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { walkToTarget, type TargetWalkSpec, type TargetWalkResult } from '../args';
+import { walkToTarget, makeCommand, type TargetWalkSpec, type TargetWalkResult } from '../args';
 
 const SSH: TargetWalkSpec = {
   withValue: new Set(['-p', '-i', '-o']),
@@ -398,5 +398,49 @@ describe('walkToTarget - bailed field', () => {
     const ok = walk(['-s', 'myname', 'exec', 'host'], SPRITE);
     expect(ok.found).toBe(true);
     expect(ok.bailed).toBe(false);
+  });
+});
+
+describe('makeCommand - path-qualified normalization', () => {
+  it('normalizes a path-qualified command to its basename and records originalPath', () => {
+    const r = makeCommand('/usr/bin/sudo', ['ls']);
+    expect(r.command).toBe('sudo');
+    expect(r.originalCommand).toBe('/usr/bin/sudo');
+    expect(r.originalPath).toBe('/usr/bin/sudo');
+  });
+
+  it('normalizes a second, distinct path-qualified command the same way', () => {
+    const r = makeCommand('/bin/rm', ['-rf', '/']);
+    expect(r.command).toBe('rm');
+    expect(r.originalCommand).toBe('/bin/rm');
+    expect(r.originalPath).toBe('/bin/rm');
+  });
+
+  it('leaves a bare command name untouched with no originalPath key', () => {
+    const r = makeCommand('sudo', ['ls']);
+    expect(r.command).toBe('sudo');
+    expect(r.originalCommand).toBe('sudo');
+    expect('originalPath' in r).toBe(false);
+  });
+
+  it('uses only the final path segment as the basename, not a substring match', () => {
+    // The directory component itself contains "sudo", proving this is a
+    // last-segment basename extraction, not a substring/prefix match on the path.
+    const r = makeCommand('/usr/sudo-wrapper/ls', ['-la']);
+    expect(r.command).toBe('ls');
+    expect(r.originalCommand).toBe('/usr/sudo-wrapper/ls');
+    expect(r.originalPath).toBe('/usr/sudo-wrapper/ls');
+  });
+
+  it('passes through multiple args verbatim and handles empty args', () => {
+    const multi = makeCommand('/usr/bin/sudo', ['-n', 'ls', '-la']);
+    expect(multi.args).toEqual(['-n', 'ls', '-la']);
+    const none = makeCommand('sudo', []);
+    expect(none.args).toEqual([]);
+  });
+
+  it('always sets envPrefixes to an empty array regardless of path qualification', () => {
+    expect(makeCommand('/usr/bin/sudo', ['ls']).envPrefixes).toEqual([]);
+    expect(makeCommand('sudo', ['ls']).envPrefixes).toEqual([]);
   });
 });

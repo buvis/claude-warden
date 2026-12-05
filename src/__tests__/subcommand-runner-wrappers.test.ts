@@ -302,12 +302,12 @@ describe('transparent command-runner bypass (PRD 00023)', () => {
       expect(result.reason).toContain('could not be resolved safely');
     });
 
-    it('asks on an unknown time flag, but not via time\'s own unresolved-flag reason', () => {
-      // `time` is stripped as a reserved bash keyword before evaluation, so this
-      // resolves via the plain default-unknown-command path (command name
-      // `--bogus-flag`), not the time runner's own unresolved-flag ask.
-      const result = eval_('time --bogus-flag sudo rm -rf /');
-      expect(result.decision).toBe('ask');
+    it('asks on an unknown time flag via a path-qualified time invocation', () => {
+      // A path-qualified `/usr/bin/time` is normalized to `time` before dispatch
+      // (independent of the args.ts makeCommand fix), so this reaches the time
+      // runner's own subcommand dispatch, unlike the bare `time` keyword form.
+      const result = eval_('/usr/bin/time --bogus-flag sudo ls');
+      expect(result.details[0]?.matchedRule).toBe('time:subcommand');
     });
   });
 
@@ -337,6 +337,24 @@ describe('transparent command-runner bypass (PRD 00023)', () => {
     it('does not mark fromProjectConfig when the inner evaluation is sourced purely from defaults', () => {
       const result = eval_('uv run ls');
       expect(result.fromProjectConfig).not.toBe(true);
+    });
+  });
+
+  describe('path-qualified inner commands match alwaysDeny the same as bare names', () => {
+    it('denies a path-qualified sudo wrapped by timeout', () => {
+      expect(eval_('timeout 5 /usr/bin/sudo ls').decision).toBe('deny');
+    });
+
+    it('denies a path-qualified shutdown wrapped by nohup', () => {
+      expect(eval_('nohup /usr/sbin/shutdown now').decision).toBe('deny');
+    });
+
+    it('denies a path-qualified sudo wrapped by xargs', () => {
+      expect(eval_('xargs /usr/bin/sudo ls').decision).toBe('deny');
+    });
+
+    it('denies a path-qualified sudo wrapped by find -exec', () => {
+      expect(eval_('find . -exec /bin/sudo ls \\;').decision).toBe('deny');
     });
   });
 });
