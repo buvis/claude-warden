@@ -343,16 +343,37 @@ describe('transparent command-runner bypass (PRD 00023)', () => {
     });
   });
 
-  describe('command -v/-V recognition (lookups, no decision pinned on the queried name)', () => {
+  describe('command -v/-V recognition (lookups, always allowed)', () => {
     it('does not trip the unresolved-flag path for command -v', () => {
       const result = eval_('command -v ls');
       expect(result.details[0]?.reason).not.toContain('could not be resolved safely');
-      expect(result.details[0]?.matchedRule).toBe('command:subcommand');
+      expect(result.details[0]?.matchedRule).toBe('command:lookup');
+      expect(result.decision).toBe('allow');
     });
 
     it('does not trip the unresolved-flag path for command -V', () => {
       const result = eval_('command -V ls');
       expect(result.details[0]?.reason).not.toContain('could not be resolved safely');
+      expect(result.details[0]?.matchedRule).toBe('command:lookup');
+      expect(result.decision).toBe('allow');
+    });
+
+    it('allows command -V rm as a lookup regardless of rm rule', () => {
+      const result = eval_('command -V rm');
+      expect(result.decision).toBe('allow');
+      expect(result.details[0]?.matchedRule).toBe('command:lookup');
+    });
+
+    it('bare command rm still recurses to rm evaluation, not lookup', () => {
+      const result = eval_('command rm');
+      expect(result.details[0]?.matchedRule).not.toBe('command:lookup');
+      expect(result.details[0]?.matchedRule).toBe('command:subcommand');
+    });
+
+    it('command rm -rf -v /important recurses to rm, never allows, -v is rm flag not lookup', () => {
+      const result = eval_('command rm -rf -v /important');
+      expect(result.decision).not.toBe('allow');
+      expect(result.details[0]?.matchedRule).not.toBe('command:lookup');
       expect(result.details[0]?.matchedRule).toBe('command:subcommand');
     });
   });
