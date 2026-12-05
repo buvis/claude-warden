@@ -7,7 +7,7 @@ vi.mock('os', async (importOriginal) => {
   return { ...actual, homedir: () => '/tmp/warden-pp-cd-os-home-should-not-be-used' };
 });
 
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { parseCommand } from '../parser';
@@ -21,7 +21,8 @@ import {
 // the directory in force at the read, not from the session cwd (R7/N1).
 //
 // On-disk layout (all paths realpath'd):
-//   base/home/{bim (the only root), bimx (prefix near-miss), outside-sibling, other}
+//   base/home/{bim (the only root), bimx (prefix near-miss), outside-sibling,
+//              other, link-to-bim -> bim}
 //   base/home2 (a second HOME that holds no root)
 //   base/project (the session cwd: outside every root)
 //   base/abs-outside/x.md (an absolute target outside every root)
@@ -49,6 +50,7 @@ function buildFixture(): Fixture {
   const absOutside = join(base, 'abs-outside');
   const dirs = [bim, join(home, 'bimx'), join(home, 'outside-sibling'), other, home2, project, absOutside];
   for (const d of dirs) mkdirSync(d, { recursive: true });
+  symlinkSync(bim, join(home, 'link-to-bim'));
   writeFileSync(join(bim, 'secret.md'), 's');
   writeFileSync(join(absOutside, 'x.md'), 'x');
   const env = { HOME: home } as NodeJS.ProcessEnv;
@@ -89,6 +91,14 @@ describe('privatePaths: a cd inside the chain moves the base', () => {
       }
     });
 
+    it('judges every command after the cd, not just the last one of the chain', () => {
+      expect(hit('cd ~ && rg secret && echo done')).toBe(true);
+      expect(hit('cd ~ && echo start && rg secret')).toBe(true);
+      expect(hit('cd ~ && wc -l bim/secret.md && echo done')).toBe(true);
+      // The pre-cd command is judged at the session cwd, which holds no root.
+      expect(hit('rg secret && cd ~')).toBe(false);
+    });
+
     it('asks for every recursive-search command after cd ~', () => {
       for (const cmd of [
         'cd ~ && rg secret',
@@ -106,12 +116,34 @@ describe('privatePaths: a cd inside the chain moves the base', () => {
       expect(hit('cd ~ && grep foo')).toBe(false);
     });
 
+    it('resolves an explicit relative operand against the moved base', () => {
+      expect(hit('cd ~ && wc -l bim/secret.md')).toBe(true);
+      expect(hit('cd ~ && cat bim/secret.md')).toBe(true);
+      expect(hit('cd ~/bim && wc -l secret.md')).toBe(true);
+      // A sibling that is outside every root stays outside after the cd.
+      expect(hit('cd ~ && wc -l bimx/secret.md')).toBe(false);
+      expect(hit('cd ~ && wc -l outside-sibling/x.md')).toBe(false);
+      // Without the cd the same operands sit under the session cwd.
+      expect(hit('wc -l bim/secret.md')).toBe(false);
+    });
+
     it('asks for a cd into the root and ignores one that lands outside every root', () => {
       expect(hit('cd ~/bim && rg x')).toBe(true);
       expect(hit(`cd ${fx.absOutside} && rg secret`)).toBe(false);
       expect(hit('cd ~/outside-sibling && rg x')).toBe(false);
       // Prefix near-miss: `bimx` is not `bim`.
       expect(hit('cd ~/bimx && rg x')).toBe(false);
+    });
+
+    it('follows a cd through a symlink and through a chain assignment', () => {
+      // A symlinked cd target lands in the root by its real path.
+      expect(hit('cd ~/link-to-bim && rg x')).toBe(true);
+      expect(hit(`cd ${join(fx.home, 'link-to-bim')} && rg x`)).toBe(true);
+      // A variable assigned earlier in the chain feeds the cd too.
+      expect(hit(`D=${fx.bim} && cd $D && rg x`)).toBe(true);
+      expect(hit(`D=${fx.absOutside} && cd $D && rg x`)).toBe(false);
+      // An unassigned variable leaves the base unknown, so it fails closed.
+      expect(hit('cd $D && rg x')).toBe(true);
     });
 
     it('asks when a relative cd climbs above the root', () => {
@@ -178,6 +210,10 @@ describe('privatePaths: a cd inside the chain moves the base', () => {
     it('fails closed when the command cannot be parsed', () => {
       expect(hit('wc -l "unterminated')).toBe(true);
       expect(hit('wc -l notes/x.md')).toBe(false);
+      // A command-rule-only config is configured too, so it fails closed as
+      // well: only a wholly unconfigured session short-circuits.
+      expect(hit('op read "unterminated', fx.project, fx.env, fx.commandOnly)).toBe(true);
+      expect(hit('wc -l "unterminated', fx.project, fx.env, fx.commandOnly)).toBe(true);
     });
   });
 });

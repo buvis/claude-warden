@@ -65,14 +65,14 @@ const bases = (cmd: string, cwd = fx.project, env = fx.env): (string | null)[] =
 const breachOf = (cmd: string, roots: string[] = []) =>
   writeScopeBreach(parseCommand(cmd).commands, roots, fx.project);
 
-describe('cdChainBases', () => {
-  beforeAll(() => {
-    fx = buildFixture();
-  });
-  afterAll(() => {
-    if (fx) rmSync(fx.base, { recursive: true, force: true });
-  });
+beforeAll(() => {
+  fx = buildFixture();
+});
+afterAll(() => {
+  if (fx) rmSync(fx.base, { recursive: true, force: true });
+});
 
+describe('cdChainBases', () => {
   it('starts at the realpath of the session cwd and keeps it for non-cd commands', () => {
     expect(bases('ls', fx.linkToProject)).toEqual([fx.project]);
     expect(bases('ls && rg foo && wc -l x')).toEqual([fx.project, fx.project, fx.project]);
@@ -85,21 +85,44 @@ describe('cdChainBases', () => {
   });
 
   it('returns null for a directory change it cannot follow', () => {
-    for (const cmd of ['cd - && ls', 'pushd && ls', 'popd && ls', 'cd $UNSET_DIR && ls', 'cd ~someuser && ls']) {
+    for (const cmd of [
+      'cd - && ls',
+      'pushd && ls',
+      'popd && ls',
+      'cd $UNSET_DIR && ls',
+      'cd ~someuser && ls',
+      // A partially expandable operand is unresolved, never a fabricated path:
+      // only a whole `$VAR`/`${VAR}` is expanded.
+      'cd ${HOME:-/etc} && ls',
+      'cd $HOME/x/$UNSET && ls',
+    ]) {
       expect(bases(cmd), cmd).toEqual([fx.project, null]);
     }
     // Once unknown, a later relative cd cannot recover the base.
     expect(bases('cd - && cd sub && ls')).toEqual([fx.project, null, null]);
+    // An absolute or home cd needs no base, so it re-anchors the walk.
+    expect(bases(`cd - && cd ${fx.vault} && ls`)).toEqual([fx.project, null, fx.vault]);
+    expect(bases('cd - && cd && ls')).toEqual([fx.project, null, fx.home]);
   });
 
   it('joins a relative operand onto the base and realpaths an absolute one', () => {
     expect(bases('cd sub && ls')).toEqual([fx.project, fx.sub]);
+    expect(bases('cd sub/../sub && ls')).toEqual([fx.project, fx.sub]);
     expect(bases(`cd ${fx.linkToVault} && ls`)).toEqual([fx.project, fx.vault]);
     expect(bases('cd ~/vault-home && ls')).toEqual([fx.project, fx.homeVault]);
     expect(bases('cd $HOME/vault-home && ls')).toEqual([fx.project, fx.homeVault]);
     expect(bases('cd ${HOME}/vault-home && ls')).toEqual([fx.project, fx.homeVault]);
     expect(bases('cd ~/vault-home && ls', fx.project, fx.env2))
       .toEqual([fx.project, join(fx.home2, 'vault-home')]);
+    // The directory is the first non-flag operand, not simply the first word.
+    expect(bases('cd -P sub && ls')).toEqual([fx.project, fx.sub]);
+    expect(bases('cd -- sub && ls')).toEqual([fx.project, fx.sub]);
+  });
+
+  it('follows a pushd that names a directory', () => {
+    expect(bases(`pushd ${fx.linkToVault} && ls`)).toEqual([fx.project, fx.vault]);
+    expect(bases('pushd sub && ls')).toEqual([fx.project, fx.sub]);
+    expect(bases('pushd ~/vault-home && ls')).toEqual([fx.project, fx.homeVault]);
   });
 
   it('reports the base BEFORE each command, so a cd carries its own pre-cd base', () => {
@@ -111,9 +134,20 @@ describe('cdChainBases', () => {
     const commands = parseCommand('cd $D && ls').commands;
     const assigned = new Map<string, ChainAssignment>([['D', { value: fx.vault, isDynamic: false }]]);
     const dynamic = new Map<string, ChainAssignment>([['D', { value: null, isDynamic: true }]]);
+    // A dynamic assignment stays unresolved even when a value rides along.
+    const dynamicWithValue = new Map<string, ChainAssignment>([
+      ['D', { value: fx.vault, isDynamic: true }],
+    ]);
     expect(cdChainBases(commands, fx.project, fx.env, assigned)).toEqual([fx.project, fx.vault]);
     expect(cdChainBases(commands, fx.project, fx.env, dynamic)).toEqual([fx.project, null]);
+    expect(cdChainBases(commands, fx.project, fx.env, dynamicWithValue)).toEqual([fx.project, null]);
     expect(cdChainBases(commands, fx.project, fx.env, new Map())).toEqual([fx.project, null]);
+    // Any variable name, and a relative value is joined onto the base.
+    const named = parseCommand('cd $TARGET_DIR && ls').commands;
+    const relative = new Map<string, ChainAssignment>([
+      ['TARGET_DIR', { value: 'sub', isDynamic: false }],
+    ]);
+    expect(cdChainBases(named, fx.project, fx.env, relative)).toEqual([fx.project, fx.sub]);
   });
 });
 
@@ -126,5 +160,13 @@ describe('write-scope fence: a directory-change command owns no write target', (
     expect(breachOf('pushd /x > log')).toBeNull();
     // Same shape, a real writer: the fence does judge this one.
     expect(breachOf('echo hi > out.txt')).toContain('no usable write scope');
+  });
+
+  it('keeps the exemption when a root list is configured', () => {
+    expect(breachOf('cd /x > out.txt', [fx.project])).toBeNull();
+    expect(breachOf('popd > log', [fx.project])).toBeNull();
+    expect(breachOf('pushd /x > log', [fx.project])).toBeNull();
+    // The configured fence is live: a writer outside the root still breaches.
+    expect(breachOf(`echo hi > ${join(fx.vault, 'out.txt')}`, [fx.project])).not.toBeNull();
   });
 });
