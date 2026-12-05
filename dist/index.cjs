@@ -3794,13 +3794,13 @@ __export(parser_exports, {
   parseCommand: () => parseCommand,
   walkNode: () => walkNode
 });
-function findShellCFlagIndex(args) {
+function findShellCommandStringIndex(args) {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (arg === "-c") return i;
+    if (arg === "-c") return i + 1;
     if (arg === "-") return -1;
-    if (arg.length > 2 && arg[0] === "-" && arg[1] !== "-" && arg[arg.length - 1] === "c") {
-      return i;
+    if (arg.length > 2 && arg[0] === "-" && arg[1] !== "-" && arg.includes("c")) {
+      return i + 1 + (arg.match(/[oO]/g)?.length ?? 0);
     }
     if (arg.startsWith("--")) {
       if (KNOWN_VALUELESS_LONG_FLAGS.has(arg)) continue;
@@ -4155,9 +4155,9 @@ function walkNode(node, result) {
         }
         break;
       }
-      const cFlagIndex = SHELL_INTERPRETERS.has(parsed.command) ? findShellCFlagIndex(parsed.args) : -1;
-      if (cFlagIndex !== -1 && parsed.args.length > cFlagIndex + 1) {
-        const innerResult = parseCommand(parsed.args[cFlagIndex + 1]);
+      const cmdStringIndex = SHELL_INTERPRETERS.has(parsed.command) ? findShellCommandStringIndex(parsed.args) : -1;
+      if (cmdStringIndex !== -1 && cmdStringIndex < parsed.args.length) {
+        const innerResult = parseCommand(parsed.args[cmdStringIndex]);
         if (innerResult.parseError) {
           result.commands.push(parsed);
         } else if (innerResult.commands.length === 0 && parsed.envPrefixes.length > 0) {
@@ -4201,7 +4201,7 @@ function walkNode(node, result) {
             envPrefixes: parsed.envPrefixes,
             raw: parsed.raw
           };
-          if (scriptPath.includes("/")) scriptCmd.originalPath = scriptPath;
+          if (scriptPath.includes("/") && !/\s/.test(scriptPath)) scriptCmd.originalPath = scriptPath;
           if (parsed.writeRedirects) scriptCmd.writeRedirects = parsed.writeRedirects;
           if (parsed.readRedirects) scriptCmd.readRedirects = parsed.readRedirects;
           result.commands.push(scriptCmd);
@@ -4409,7 +4409,7 @@ var init_parser2 = __esm({
     VAR_REF_REGEX = /^\$\{?(\w+)\}?$/;
     KNOWN_VALUELESS_LONG_FLAGS = /* @__PURE__ */ new Set(["--norc", "--noprofile", "--login"]);
     KNOWN_VALUE_TAKING_LONG_FLAGS = /* @__PURE__ */ new Set(["--rcfile", "--init-file"]);
-    KNOWN_VALUE_TAKING_SHORT_FLAGS = /* @__PURE__ */ new Set(["-o"]);
+    KNOWN_VALUE_TAKING_SHORT_FLAGS = /* @__PURE__ */ new Set(["-o", "+o", "-O", "+O"]);
     WRITE_REDIRECT_OPERATORS = /* @__PURE__ */ new Set([">", ">>", ">|", "&>", "&>>", "<>", ">&"]);
     BARE_REDIRECT_RE = /(?:\d+|&)?(?:>>|>\||&>>|&>|<>|>&|>)\s*("[^"]*"|'[^']*'|[^\s;&|<>]+)/g;
     READ_REDIRECT_OPERATORS = /* @__PURE__ */ new Set(["<", "<>"]);
