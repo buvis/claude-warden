@@ -156,15 +156,28 @@ describe('projectCliLayer under projectCliDefault allow', () => {
 });
 
 describe('projectCliLayer under defaultDecision deny', () => {
-  it('asks, never allows, even when projectCliDefault is allow', () => {
-    const alpha = exe(join(root, 'bin', 'wpcli-alpha'));
+  it('skips classification and falls through to deny for either projectCliDefault', () => {
+    exe(join(root, 'bin', 'wpcli-alpha'));
     setPath(join(root, 'bin'));
 
     for (const projectCliDefault of ['allow', 'ask'] as const) {
       const r = evalAt('wpcli-alpha', root, configWith({ defaultDecision: 'deny', projectCliDefault }));
-      expect(r.decision).toBe('ask');
-      expect(r.details[0].matchedRule).toBe('project-cli');
-      expect(r.details[0].reason).toBe(askReason(alpha));
+      expect(r.decision).toBe('deny');
+      expect(r.details[0].decision).toBe('deny');
+      expect(r.details[0].matchedRule).not.toBe('project-cli');
+      expect(r.details[0].realPath).toBeUndefined();
+    }
+  });
+
+  it('leaves a PATH-tampered repo tool at deny', () => {
+    exe(join(root, 'bin', 'mytool'));
+    setPath(join(root, 'bin'));
+    const config = configWith({ defaultDecision: 'deny', projectCliDefault: 'allow' });
+
+    for (const cmd of ['PATH=/ext:$PATH mytool', 'export PATH=/tmp/evil:$PATH; mytool', 'hash; mytool']) {
+      const r = evalAt(cmd, root, config);
+      expect(r.decision).toBe('deny');
+      for (const d of r.details) expect(d.matchedRule).not.toBe('project-cli');
     }
   });
 
@@ -379,5 +392,159 @@ describe('projectCliLayer defers to the unknown-command default', () => {
 
     setPath(join(base, 'outside', 'bin'), join(root, 'bin'));
     expectUnknownCommand(evalAt('wpcli-alpha', root, config));
+  });
+});
+
+type Default = WardenConfig['defaultDecision'];
+type CliDefault = 'ask' | 'allow';
+
+describe('project-CLI layer placement relative to defaultDecision', () => {
+  // [defaultDecision, projectCliDefault, expected decision, classified as project-cli]
+  const matrix: [Default, CliDefault, Default, boolean][] = [
+    ['deny', 'allow', 'deny', false],
+    ['deny', 'ask', 'deny', false],
+    ['allow', 'allow', 'allow', true],
+    ['allow', 'ask', 'allow', false],
+    ['ask', 'allow', 'allow', true],
+    ['ask', 'ask', 'ask', true],
+  ];
+
+  it.each(matrix)(
+    'defaultDecision %s with projectCliDefault %s gives %s (project-cli: %s)',
+    (defaultDecision, projectCliDefault, expected, classified) => {
+      const mytool = exe(join(root, 'bin', 'mytool'));
+      const alpha = exe(join(root, 'tools', 'wpcli-alpha'));
+      setPath(join(root, 'bin'), join(root, 'tools'));
+      const config = configWith({ defaultDecision, projectCliDefault });
+
+      for (const [name, real] of [['mytool', mytool], ['wpcli-alpha', alpha]]) {
+        const r = evaluateCommand(makeCommand(name, []), config, 0, undefined, root);
+        expect(r.decision).toBe(expected);
+        if (classified) {
+          expect(r.matchedRule).toBe('project-cli');
+          expect(r.realPath).toBe(real);
+        } else {
+          expect(r.matchedRule).not.toBe('project-cli');
+          expect(r.realPath).toBeUndefined();
+        }
+      }
+    },
+  );
+});
+
+describe('PATH tampering in the command or chain blocks project-CLI classification', () => {
+  const tampered = [
+    'PATH=/ext:$PATH mytool',
+    'export PATH=/tmp/evil:$PATH; mytool',
+    'PATH=/tmp/evil; mytool',
+    'hash -p /tmp/evil/x mytool; mytool',
+    `bash -c 'export PATH=/evil; mytool'`,
+    `bash -c 'hash -p /evil/x mytool; mytool'`,
+    'PATH=/evil bash -c mytool',
+    'export PATH=/x FOO=bar; mytool',
+    'hash; mytool',
+    'hash -r; mytool',
+  ];
+
+  function mytoolDetails(r: ReturnType<typeof evaluate>) {
+    return r.details.filter(d => d.command === 'mytool');
+  }
+
+  it.each(tampered)('treats mytool in %s as an unknown command', (cmd) => {
+    exe(join(root, 'bin', 'mytool'));
+    setPath(join(root, 'bin'));
+
+    for (const projectCliDefault of ['allow', 'ask'] as const) {
+      const r = evalAt(cmd, root, configWith({ projectCliDefault }));
+      expect(r.decision).toBe('ask');
+      for (const d of r.details) expect(d.matchedRule).not.toBe('project-cli');
+      const mine = mytoolDetails(r);
+      expect(mine.length).toBeGreaterThan(0);
+      for (const d of mine) {
+        expect(d.decision).toBe('ask');
+        expect(d.matchedRule).toBe('default');
+        expect(d.reason).toBe('unknown command');
+      }
+    }
+  });
+
+  it('classifies an untampered bare repo tool as project-cli allow', () => {
+    const mytool = exe(join(root, 'bin', 'mytool'));
+    setPath(join(root, 'bin'));
+
+    const r = evalAt('mytool', root, configWith({ projectCliDefault: 'allow' }));
+    expect(r.decision).toBe('allow');
+    expect(r.details).toHaveLength(1);
+    expect(r.details[0].matchedRule).toBe('project-cli');
+    expect(r.details[0].realPath).toBe(mytool);
+  });
+
+  it('still classifies when a near-miss name only resembles PATH or hash', () => {
+    exe(join(root, 'bin', 'mytool'));
+    setPath(join(root, 'bin'));
+    const config = configWith({ projectCliDefault: 'allow' });
+
+    for (const cmd of ['MYPATH=/ext:$PATH mytool', 'FOO=bar mytool', 'export PATHS=/x; mytool', 'echo hash; mytool']) {
+      const mine = mytoolDetails(evalAt(cmd, root, config));
+      expect(mine).toHaveLength(1);
+      expect(mine[0].matchedRule).toBe('project-cli');
+      expect(mine[0].decision).toBe('allow');
+    }
+  });
+
+  it('blocks classification for every repo tool of a tampered multi-command chain', () => {
+    exe(join(root, 'bin', 'mytool'));
+    exe(join(root, 'bin', 'wpcli-alpha'));
+    setPath(join(root, 'bin'));
+    const config = configWith({ projectCliDefault: 'allow' });
+
+    const clean = evalAt('mytool && wpcli-alpha', root, config);
+    expect(clean.decision).toBe('allow');
+    expect(clean.details.map(d => d.matchedRule)).toEqual(['project-cli', 'project-cli']);
+
+    const r = evalAt('export PATH=/x; mytool && wpcli-alpha', root, config);
+    expect(r.decision).toBe('ask');
+    const tools = r.details.filter(d => d.command === 'mytool' || d.command === 'wpcli-alpha');
+    expect(tools.map(d => d.command)).toEqual(['mytool', 'wpcli-alpha']);
+    for (const d of tools) expect(d.matchedRule).toBe('default');
+  });
+
+  it('evaluateCommand skips classification only when told the chain tampered PATH', () => {
+    const mytool = exe(join(root, 'bin', 'mytool'));
+    setPath(join(root, 'bin'));
+    const cmd = makeCommand('mytool', []);
+
+    const config = configWith({ projectCliDefault: 'allow' });
+    const tampered = evaluateCommand(cmd, config, 0, undefined, root, true);
+    expect(tampered.decision).toBe('ask');
+    expect(tampered.matchedRule).toBe('default');
+    expect(tampered.realPath).toBeUndefined();
+
+    for (const flag of [false, undefined]) {
+      const clean = evaluateCommand(cmd, config, 0, undefined, root, flag);
+      expect(clean.decision).toBe('allow');
+      expect(clean.matchedRule).toBe('project-cli');
+      expect(clean.realPath).toBe(mytool);
+    }
+  });
+});
+
+describe('project-CLI layer runs after the script-safety evaluators', () => {
+  it('does not auto-allow python -c when python resolves into the project', () => {
+    exe(join(root, 'bin', 'python'));
+    const config = configWith({ projectCliDefault: 'allow' });
+    const cmds = [`python -c "import os"`, `python -c "import os; os.system('ls')"`];
+
+    setPath(join(base, 'empty-bin'));
+    const baseline = cmds.map(c => evalAt(c, root, config));
+    setPath(join(root, 'bin'));
+    const shadowed = cmds.map(c => evalAt(c, root, config));
+
+    expect(shadowed).toEqual(baseline);
+    for (const r of shadowed) {
+      expect(r.details[0].command).toBe('python');
+      expect(r.details[0].matchedRule).not.toBe('project-cli');
+      expect(r.details[0].realPath).toBeUndefined();
+    }
   });
 });
