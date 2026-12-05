@@ -43,13 +43,17 @@ export function nearestKey(
   return bestDist < Infinity ? best : undefined;
 }
 
-const COMMAND_RULE_SPEC: Record<keyof CommandRule, true> = {
+// `defaultFromProject`/`fromProject`/`fromProjectConfig` are synthetic,
+// evaluator-internal annotations (never user-authored, never schema-validated)
+// — `Omit` keeps them out of the known-key sets below so they can never
+// become valid config keys.
+const COMMAND_RULE_SPEC: Record<keyof Omit<CommandRule, 'defaultFromProject'>, true> = {
   command: true, default: true, argPatterns: true, override: true,
 };
 export const KNOWN_COMMAND_RULE_KEYS: ReadonlySet<string> =
   new Set(Object.keys(COMMAND_RULE_SPEC));
 
-const ARG_PATTERN_SPEC: Record<keyof ArgPattern, true> = {
+const ARG_PATTERN_SPEC: Record<keyof Omit<ArgPattern, 'fromProject'>, true> = {
   description: true, decision: true, reason: true, match: true,
 };
 export const KNOWN_ARG_PATTERN_KEYS: ReadonlySet<string> =
@@ -69,7 +73,7 @@ const ARG_COUNT_SPEC: Record<keyof ArgCountShape, true> = {
 export const KNOWN_ARG_COUNT_KEYS: ReadonlySet<string> =
   new Set(Object.keys(ARG_COUNT_SPEC));
 
-const LAYER_SPEC: Record<keyof ConfigLayer, true> = {
+const LAYER_SPEC: Record<keyof Omit<ConfigLayer, 'fromProject'>, true> = {
   alwaysAllow: true, alwaysDeny: true, rules: true,
 };
 export const KNOWN_LAYER_KEYS: ReadonlySet<string> =
@@ -87,27 +91,27 @@ const TRUSTED_TARGET_SPEC: Record<keyof TrustedTarget, true> = {
 export const KNOWN_TRUSTED_TARGET_KEYS: ReadonlySet<string> =
   new Set(Object.keys(TRUSTED_TARGET_SPEC));
 
-const TARGET_POLICY_BASE_SPEC: Record<keyof TargetPolicyBase | 'type', true> = {
+const TARGET_POLICY_BASE_SPEC: Record<keyof Omit<TargetPolicyBase, 'fromProject'> | 'type', true> = {
   type: true, decision: true, reason: true, commands: true, allowAll: true,
 };
 export const KNOWN_TARGET_POLICY_BASE_KEYS: ReadonlySet<string> =
   new Set(Object.keys(TARGET_POLICY_BASE_SPEC));
 
-const PATH_POLICY_SPEC: Record<keyof PathPolicy, true> = {
+const PATH_POLICY_SPEC: Record<keyof Omit<PathPolicy, 'fromProject'>, true> = {
   type: true, path: true, recursive: true,
   decision: true, reason: true, commands: true, allowAll: true,
 };
 export const KNOWN_PATH_POLICY_KEYS: ReadonlySet<string> =
   new Set(Object.keys(PATH_POLICY_SPEC));
 
-const DATABASE_POLICY_SPEC: Record<keyof DatabasePolicy, true> = {
+const DATABASE_POLICY_SPEC: Record<keyof Omit<DatabasePolicy, 'fromProject'>, true> = {
   type: true, host: true, port: true, database: true,
   decision: true, reason: true, commands: true, allowAll: true,
 };
 export const KNOWN_DATABASE_POLICY_KEYS: ReadonlySet<string> =
   new Set(Object.keys(DATABASE_POLICY_SPEC));
 
-const ENDPOINT_POLICY_SPEC: Record<keyof EndpointPolicy, true> = {
+const ENDPOINT_POLICY_SPEC: Record<keyof Omit<EndpointPolicy, 'fromProject'>, true> = {
   type: true, pattern: true,
   decision: true, reason: true, commands: true, allowAll: true,
 };

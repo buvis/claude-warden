@@ -59,20 +59,32 @@ export interface ArgPattern {
   decision: Decision;
   reason?: string;
   match: MatchCondition;
+  /** Internal only — never parsed, never in KNOWN_ARG_PATTERN_KEYS. Stamped by
+   *  `collectMergedRule` on a shallow copy of a pattern contributed by a
+   *  `fromProject` layer, so `evaluateRule` can tag the winning pattern's
+   *  provenance precisely. */
+  fromProject?: boolean;
 }
 
 export interface CommandRule {
   command: string;
-  default: Decision;
+  default?: Decision;
   argPatterns?: ArgPattern[];
   /** When true, this rule completely replaces lower-layer rules instead of merging with them. */
   override?: boolean;
+  /** Internal only — never parsed from YAML/JSON, never in KNOWN_COMMAND_RULE_KEYS.
+   *  Set by `collectMergedRule` on its SYNTHETIC merged-rule return value to
+   *  record whether the winning `default` came from a `fromProject` layer. */
+  defaultFromProject?: boolean;
 }
 
 export interface ConfigLayer {
   alwaysAllow: string[];
   alwaysDeny: string[];
   rules: CommandRule[];
+  /** Set only on the ConfigLayer `filterProjectLayer` produces. Never set on
+   *  the user layer, the default layer, or the trustedProjects hatch layer. */
+  fromProject?: boolean;
 }
 
 export interface TrustedTarget {
@@ -92,6 +104,8 @@ export interface TargetPolicyBase {
   reason?: string;
   commands?: string[];
   allowAll?: boolean;
+  /** Set only on a policy produced by filterProjectTargetPolicies. */
+  fromProject?: boolean;
 }
 
 export interface PathPolicy extends TargetPolicyBase {
@@ -192,6 +206,11 @@ export interface CommandEvalDetail {
   resolvedFrom?: string;
   /** Set only when `matchedRule === 'project-cli'`: the classified binary's resolved real path, independent of decision. */
   realPath?: string;
+  /** Set when this decision's reason/matchedRule text originated from a rule,
+   *  argPattern, or target policy sourced from the WORKSPACE config file
+   *  (`.claude/warden.yaml`/`.json`) — never set for the user config, the
+   *  built-in defaults, or the trustedProjects hatch. */
+  fromProjectConfig?: boolean;
 }
 
 export interface HookInput {
