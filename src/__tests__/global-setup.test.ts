@@ -32,6 +32,21 @@ describe('global-setup', () => {
     expect(existsSync(preExisting)).toBe(true);
   });
 
+  it('still sweeps when called with the context object vitest passes', () => {
+    const preExisting = mkdtempSync(join(tmpdir(), 'warden-test-home-'));
+    cleanupDirs.push(preExisting);
+
+    const teardown = setup({ config: {}, provide: () => {} } as never);
+
+    const createdDuringRun = mkdtempSync(join(tmpdir(), 'warden-test-home-'));
+    cleanupDirs.push(createdDuringRun);
+
+    teardown();
+
+    expect(existsSync(createdDuringRun)).toBe(false);
+    expect(existsSync(preExisting)).toBe(true);
+  });
+
   it('sweeps warden-pp-throw- dirs created during the run, not pre-existing ones', () => {
     const preExisting = mkdtempSync(join(tmpdir(), 'warden-pp-throw-'));
     cleanupDirs.push(preExisting);

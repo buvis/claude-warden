@@ -29,11 +29,15 @@ function matching(entries: string[]): string[] {
   return entries.filter(name => PREFIXES.some(p => name.startsWith(p)));
 }
 
-export default function setup(list: Lister = defaultLister): () => void {
+// vitest calls the default export with a GlobalSetupContext object, so only a
+// function argument counts as an injected lister.
+export default function setup(arg?: unknown): () => void {
+  const list: Lister = typeof arg === 'function' ? (arg as Lister) : defaultLister;
   let before: Set<string> | null;
   try {
     before = new Set(matching(list()));
-  } catch {
+  } catch (err) {
+    console.warn(`[global-setup] temp-dir sweep disabled: baseline listing failed: ${err instanceof Error ? err.message : String(err)}`);
     before = null; // no baseline: every entry would look new, so sweep nothing
   }
   return function teardown(): void {
