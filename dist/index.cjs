@@ -16063,7 +16063,16 @@ function buildConfigHealthNote(warnings) {
 }
 function emitPrivateDecision(config, input, host, forcedReason) {
   const toolName = input.tool_name ?? "";
-  const decision = forcedReason !== void 0 ? "deny" : privateDecision(host, process.env, input.permission_mode === "bypassPermissions");
+  let decision;
+  if (forcedReason !== void 0) {
+    decision = "deny";
+  } else {
+    try {
+      decision = privateDecision(host, process.env, input.permission_mode === "bypassPermissions");
+    } catch (err) {
+      return failPrivateCheck(config, input, host, err);
+    }
+  }
   logPrivateDecision(config, {
     sid: input.session_id.slice(0, 12),
     host,
