@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { execFileSync } from 'child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'fs';
 import { tmpdir } from 'os';
-import { join, resolve } from 'path';
+import { basename, join, resolve } from 'path';
 import type { HookInput, HookOutput } from '../types';
 
 // Pins the private-paths gate wired into dist/index.cjs (task 4): the
@@ -189,6 +189,87 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
     expect(exitCode).toBe(0);
     expect(stdout).toBe('');
     expect(readAuditLines()).toHaveLength(0);
+  });
+
+  it('asks on Grep with a path inside a private root', () => {
+    const { stdout, exitCode } = runHook({
+      tool_name: 'Grep',
+      tool_input: { pattern: 'secret', path: vaultDir },
+    });
+
+    expect(exitCode).toBe(0);
+    const output = parseOutput(stdout);
+    expect(output.hookSpecificOutput.permissionDecision).toBe('ask');
+    expect(output.hookSpecificOutput.permissionDecisionReason).toContain('private-path');
+  });
+
+  it('denies a private Grep under WARDEN_UNATTENDED', () => {
+    const { stdout, exitCode } = runHook({
+      tool_name: 'Grep',
+      tool_input: { pattern: 'secret', path: vaultDir },
+    }, { WARDEN_UNATTENDED: '1' });
+
+    expect(exitCode).toBe(2);
+    const output = parseOutput(stdout);
+    expect(output.hookSpecificOutput.permissionDecision).toBe('deny');
+  });
+
+  it('gives no opinion on a Grep whose path is outside any private root', () => {
+    const { stdout, exitCode } = runHook({
+      tool_name: 'Grep',
+      tool_input: { pattern: 'secret', path: projectDir },
+    });
+
+    expect(exitCode).toBe(0);
+    expect(stdout).toBe('');
+  });
+
+  it('asks on Glob with an absolute pattern whose literal prefix reaches a private root', () => {
+    const { stdout, exitCode } = runHook({
+      tool_name: 'Glob',
+      tool_input: { pattern: join(vaultDir, '**/*.md') },
+    });
+
+    expect(exitCode).toBe(0);
+    const output = parseOutput(stdout);
+    expect(output.hookSpecificOutput.permissionDecision).toBe('ask');
+    expect(output.hookSpecificOutput.permissionDecisionReason).toContain('private-path');
+  });
+
+  it('asks on Glob with a relative pattern whose literal prefix reaches a private root', () => {
+    // vaultDir and projectDir are sibling tmpdirs, so this walks up from the
+    // session cwd (projectDir) and back down into the vault - exercising the
+    // relative-pattern resolution fix, not just an already-absolute pattern.
+    const { stdout, exitCode } = runHook({
+      tool_name: 'Glob',
+      tool_input: { pattern: `../${basename(vaultDir)}/**/*.md` },
+    });
+
+    expect(exitCode).toBe(0);
+    const output = parseOutput(stdout);
+    expect(output.hookSpecificOutput.permissionDecision).toBe('ask');
+    expect(output.hookSpecificOutput.permissionDecisionReason).toContain('private-path');
+  });
+
+  it('denies a private Glob under WARDEN_UNATTENDED', () => {
+    const { stdout, exitCode } = runHook({
+      tool_name: 'Glob',
+      tool_input: { pattern: join(vaultDir, '**/*.md') },
+    }, { WARDEN_UNATTENDED: '1' });
+
+    expect(exitCode).toBe(2);
+    const output = parseOutput(stdout);
+    expect(output.hookSpecificOutput.permissionDecision).toBe('deny');
+  });
+
+  it('gives no opinion on a Glob pattern outside any private root', () => {
+    const { stdout, exitCode } = runHook({
+      tool_name: 'Glob',
+      tool_input: { pattern: join(projectDir, '**/*.md') },
+    });
+
+    expect(exitCode).toBe(0);
+    expect(stdout).toBe('');
   });
 
   it('is a no-op for an unparseable command when no privatePaths is configured', () => {
