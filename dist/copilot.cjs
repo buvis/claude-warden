@@ -12835,9 +12835,7 @@ function consumeFlagToken(args, i, spec, captured, matchedStopToken) {
     const flag = arg.slice(0, eq);
     if (!spec.inlineEqualsFlags || spec.inlineEqualsFlags.has(flag)) {
       if (capturable(flag)) {
-        const rawValue = arg.slice(eq + 1);
-        const value = spec.inlineEqualsLossy ? rawValue.split("=")[0] : rawValue;
-        captured.set(canonicalCaptureKey(flag, spec.captureAliasGroups), value);
+        captured.set(canonicalCaptureKey(flag, spec.captureAliasGroups), arg.slice(eq + 1));
       }
       return i + 1;
     }
@@ -14218,7 +14216,6 @@ function parseKubectlExecArgs(args) {
   const result = walkToTarget(args, {
     withValue: KUBECTL_FLAGS_WITH_VALUE,
     inlineEquals: "generic",
-    inlineEqualsLossy: true,
     stopAtFirstPositional: false,
     respectDoubleDash: true,
     captureFlags: /* @__PURE__ */ new Set(["--context"])
@@ -14255,7 +14252,6 @@ function parseSpriteExecArgs(args) {
   const result = walkToTarget(args, {
     withValue: SPRITE_FLAGS_WITH_VALUE,
     inlineEquals: "generic",
-    inlineEqualsLossy: true,
     stopTokens: /* @__PURE__ */ new Set(["exec", "x", "console", "c"]),
     bailOnUnmatchedPositional: true,
     stopAtFirstPositional: true,
