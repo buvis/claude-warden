@@ -18,7 +18,7 @@ export interface PrivatePathsConfig {
 }
 
 const MAX_DANGLING_HOPS = 40;
-const HOME_PREFIX =/^(~|\$HOME|\$\{HOME\})\//;
+const HOME_PREFIX = /^(~|\$HOME|\$\{HOME\})\//;
 
 function expandHome(root: string, home: string | undefined): string {
   if (!home) return root;
