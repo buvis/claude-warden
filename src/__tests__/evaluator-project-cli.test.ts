@@ -646,6 +646,74 @@ describe('PATH tampering in the command or chain blocks project-CLI classificati
   });
 });
 
+describe('PATH tampering survives wrapper nesting', () => {
+  function mytoolDetail(r: ReturnType<typeof evaluate>) {
+    return r.details.find(d => d.command === 'mytool') ?? r.details.find(d => d.reason.includes('mytool'));
+  }
+
+  it.each([
+    'PATH=/x:$PATH xargs mytool',
+    'export PATH=/x:$PATH; xargs mytool',
+    'PATH=/x:$PATH env mytool',
+    'env PATH=/x mytool',
+    'PATH=/x:$PATH timeout 5 mytool',
+    'export PATH=/x:$PATH; env mytool',
+    'PATH=/x:$PATH uv run mytool',
+    'PATH=/x:$PATH command mytool',
+  ])('does not classify the wrapped command as project-cli in: %s', (cmd) => {
+    exe(join(root, 'bin', 'mytool'));
+    setPath(join(root, 'bin'));
+    const config = configWith({ projectCliDefault: 'allow' });
+
+    const r = evalAt(cmd, root, config);
+    expect(r.decision).not.toBe('allow');
+    const detail = mytoolDetail(r);
+    expect(detail?.matchedRule).not.toBe('project-cli');
+  });
+
+  it('find -exec under a tampered PATH does not classify the exec target as project-cli', () => {
+    exe(join(root, 'bin', 'mytool'));
+    setPath(join(root, 'bin'));
+    const config = configWith({ projectCliDefault: 'allow' });
+
+    const r = evalAt('export PATH=/x:$PATH; find . -exec mytool {} \\;', root, config);
+    const findDetail = r.details.find(d => d.command === 'find');
+    expect(findDetail?.reason).not.toContain('project-cli');
+    expect(findDetail?.matchedRule).not.toBe('project-cli');
+  });
+
+  it('an untampered wrapper still classifies its wrapped project-cli tool', () => {
+    exe(join(root, 'bin', 'mytool'));
+    setPath(join(root, 'bin'));
+    const config = configWith({ projectCliDefault: 'allow' });
+
+    for (const cmd of ['xargs mytool', 'env mytool', 'timeout 5 mytool']) {
+      const r = evalAt(cmd, root, config);
+      expect(r.decision).toBe('allow');
+    }
+  });
+});
+
+describe('chainPathTampered recognizes export PATH+=, unset PATH, and command hash -p', () => {
+  it.each([
+    'export PATH+=:/evil; mytool',
+    'unset PATH; mytool',
+    'command hash -p /evil/x mytool; mytool',
+  ])('treats mytool in %s as an unknown command', (cmd) => {
+    exe(join(root, 'bin', 'mytool'));
+    setPath(join(root, 'bin'));
+    const config = configWith({ projectCliDefault: 'allow' });
+
+    const r = evalAt(cmd, root, config);
+    const mine = r.details.filter(d => d.command === 'mytool');
+    expect(mine.length).toBeGreaterThan(0);
+    for (const d of mine) {
+      expect(d.matchedRule).not.toBe('project-cli');
+      expect(d.realPath).toBeUndefined();
+    }
+  });
+});
+
 describe('project-CLI layer runs after the script-safety evaluators', () => {
   it('does not auto-allow python -c when python resolves into the project', () => {
     exe(join(root, 'bin', 'python'));

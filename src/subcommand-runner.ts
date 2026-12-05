@@ -55,7 +55,7 @@ function parseUvRunSubcommand(args: string[]): { subcommand: ParsedCommand | nul
   };
 }
 
-function evaluateUvCommand(cmd: ParsedCommand, config: WardenConfig, depth: number = 0, cwd?: string): CommandEvalDetail | null {
+function evaluateUvCommand(cmd: ParsedCommand, config: WardenConfig, depth: number = 0, cwd?: string, pathTampered: boolean = false): CommandEvalDetail | null {
   const { command, args } = cmd;
   if (args[0] !== 'run') return null;
 
@@ -74,7 +74,7 @@ function evaluateUvCommand(cmd: ParsedCommand, config: WardenConfig, depth: numb
     return null;
   }
 
-  const result = evaluate(asParseResult(subcommand), config, depth + 1, cwd);
+  const result = evaluate(asParseResult(subcommand), config, depth + 1, cwd, pathTampered);
 
   return {
     command, args,
@@ -173,7 +173,7 @@ function parseXargsSubcommand(args: string[]): { subcommand: ParsedCommand | nul
   };
 }
 
-function evaluateXargsCommand(cmd: ParsedCommand, config: WardenConfig, depth: number = 0, cwd?: string): CommandEvalDetail {
+function evaluateXargsCommand(cmd: ParsedCommand, config: WardenConfig, depth: number = 0, cwd?: string, pathTampered: boolean = false): CommandEvalDetail {
   const { command, args } = cmd;
   const { subcommand, unresolved } = parseXargsSubcommand(args);
 
@@ -200,7 +200,7 @@ function evaluateXargsCommand(cmd: ParsedCommand, config: WardenConfig, depth: n
     parsed = asParseResult(subcommand);
   }
 
-  const result = evaluate(parsed, config, depth + 1, cwd);
+  const result = evaluate(parsed, config, depth + 1, cwd, pathTampered);
 
   return {
     command,
@@ -240,7 +240,7 @@ function parseFindExecCommands(args: string[]): ParsedCommand[] {
   return commands;
 }
 
-function evaluateFindCommand(cmd: ParsedCommand, config: WardenConfig, depth: number = 0, cwd?: string): CommandEvalDetail {
+function evaluateFindCommand(cmd: ParsedCommand, config: WardenConfig, depth: number = 0, cwd?: string, pathTampered: boolean = false): CommandEvalDetail {
   const { command, args } = cmd;
 
   // -delete, -ok, -okdir are inherently dangerous
@@ -259,7 +259,7 @@ function evaluateFindCommand(cmd: ParsedCommand, config: WardenConfig, depth: nu
   }
 
   for (const execCmd of execCommands) {
-    const result = evaluate(asParseResult(execCmd), config, depth + 1, cwd);
+    const result = evaluate(asParseResult(execCmd), config, depth + 1, cwd, pathTampered);
     if (result.decision === 'deny') {
       return { command, args, decision: 'deny', reason: `find -exec: ${result.reason}`, matchedRule: 'find:exec', ...(result.fromProjectConfig && { fromProjectConfig: true }) };
     }
@@ -279,7 +279,7 @@ const COMMANDS_WITH_SCRIPT_EVALUATORS = new Set(['node', 'tsx', 'ts-node', 'pyth
 /** npx/bunx/pnpx flags that consume the next argument. */
 const PKG_RUNNER_FLAGS_WITH_VALUE = new Set(['--package', '-p', '--call', '-c']);
 
-function evaluatePkgRunnerSubcommand(cmd: ParsedCommand, config: WardenConfig, depth: number, cwd?: string): CommandEvalDetail | null {
+function evaluatePkgRunnerSubcommand(cmd: ParsedCommand, config: WardenConfig, depth: number, cwd?: string, pathTampered: boolean = false): CommandEvalDetail | null {
   const { command, args } = cmd;
 
   const { index } = skipLeadingFlags(args, { withValue: PKG_RUNNER_FLAGS_WITH_VALUE });
@@ -290,7 +290,7 @@ function evaluatePkgRunnerSubcommand(cmd: ParsedCommand, config: WardenConfig, d
 
   // Build a subcommand and recursively evaluate through evaluateCommand
   const subArgs = args.slice(index + 1);
-  const subResult = evaluateCommand(makeCommand(subcmd, subArgs), config, depth + 1, undefined, cwd);
+  const subResult = evaluateCommand(makeCommand(subcmd, subArgs), config, depth + 1, undefined, cwd, pathTampered);
 
   return {
     command, args,
@@ -461,7 +461,7 @@ function checkCommandLookup(cmd: ParsedCommand): CommandEvalDetail | null {
  * positional to the inner-command slot's index, and compute execMode.
  * Returns `{ ask: true }` when any of those steps fails to resolve safely -
  * the caller fails safe to ask rather than misread the slot. */
-function resolveRunnerIndex(spec: RunnerSpec, args: string[]): { index: number; execMode: boolean } | { ask: true } {
+function resolveRunnerIndex(spec: RunnerSpec, args: string[]): { index: number; execMode: boolean; envPathTampered: boolean } | { ask: true } {
   const { walkArgs, skipped: niceAdjustmentSkipped } = skipNiceBareAdjustment(spec, args);
   const { index: walkIndex, unresolved } = skipLeadingFlags(walkArgs, {
     withValue: spec.withValue,
@@ -471,18 +471,22 @@ function resolveRunnerIndex(spec: RunnerSpec, args: string[]): { index: number; 
   if (unresolved) return { ask: true };
 
   let index = walkIndex + niceAdjustmentSkipped;
+  let envPathTampered = false;
   if (spec.envAssignments) {
-    while (index < args.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(args[index])) index++;
+    while (index < args.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(args[index])) {
+      if (/^PATH\+?=/.test(args[index])) envPathTampered = true;
+      index++;
+    }
   }
 
   const execMode = spec.singleStringArg ? args.slice(0, index).some(a => a === '-x' || a === '--exec') : false;
 
   const durationResult = resolveDurationPositional(spec, args, index);
   if ('ask' in durationResult) return { ask: true };
-  return { index: durationResult.index, execMode };
+  return { index: durationResult.index, execMode, envPathTampered };
 }
 
-function evaluateRunnerCommand(cmd: ParsedCommand, spec: RunnerSpec, config: WardenConfig, depth: number = 0, cwd?: string): CommandEvalDetail | null {
+function evaluateRunnerCommand(cmd: ParsedCommand, spec: RunnerSpec, config: WardenConfig, depth: number = 0, cwd?: string, pathTampered: boolean = false): CommandEvalDetail | null {
   const { command, args } = cmd;
 
   const lookupAllow = checkCommandLookup(cmd);
@@ -493,7 +497,7 @@ function evaluateRunnerCommand(cmd: ParsedCommand, spec: RunnerSpec, config: War
 
   const resolved = resolveRunnerIndex(spec, args);
   if ('ask' in resolved) return unresolvedAskDetail(command, args, command);
-  const { index, execMode } = resolved;
+  const { index, execMode, envPathTampered } = resolved;
 
   if (index >= args.length) return null;
   if (!(spec.singleStringArg && !execMode) && hasAssignmentShape(args[index])) {
@@ -504,7 +508,7 @@ function evaluateRunnerCommand(cmd: ParsedCommand, spec: RunnerSpec, config: War
   const parsed = resolveInnerParsed(spec, execMode, args, index);
   if (!parsed) return unresolvedAskDetail(command, args, command);
 
-  const result = evaluate(parsed, config, depth + 1, cwd);
+  const result = evaluate(parsed, config, depth + 1, cwd, pathTampered || envPathTampered);
   const innerName = parsed.commands[0]?.command ?? args[index];
 
   return {
@@ -523,21 +527,21 @@ function evaluateRunnerCommand(cmd: ParsedCommand, spec: RunnerSpec, config: War
  * and the seven transparent runners: command/env/time/timeout/nohup/nice/watch).
  * Returns null when the command is not a runner or the runner defers to normal rules.
  */
-export function trySubcommandRunner(cmd: ParsedCommand, config: WardenConfig, depth: number, cwd?: string): CommandEvalDetail | null {
+export function trySubcommandRunner(cmd: ParsedCommand, config: WardenConfig, depth: number, cwd?: string, pathTampered: boolean = false): CommandEvalDetail | null {
   switch (cmd.command) {
-    case 'uv': return evaluateUvCommand(cmd, config, depth, cwd);
-    case 'xargs': return evaluateXargsCommand(cmd, config, depth, cwd);
-    case 'find': return evaluateFindCommand(cmd, config, depth, cwd);
+    case 'uv': return evaluateUvCommand(cmd, config, depth, cwd, pathTampered);
+    case 'xargs': return evaluateXargsCommand(cmd, config, depth, cwd, pathTampered);
+    case 'find': return evaluateFindCommand(cmd, config, depth, cwd, pathTampered);
     case 'npx':
     case 'bunx':
-    case 'pnpx': return evaluatePkgRunnerSubcommand(cmd, config, depth, cwd);
+    case 'pnpx': return evaluatePkgRunnerSubcommand(cmd, config, depth, cwd, pathTampered);
     case 'command':
     case 'env':
     case 'time':
     case 'timeout':
     case 'nohup':
     case 'nice':
-    case 'watch': return evaluateRunnerCommand(cmd, RUNNER_SPECS[cmd.command], config, depth, cwd);
+    case 'watch': return evaluateRunnerCommand(cmd, RUNNER_SPECS[cmd.command], config, depth, cwd, pathTampered);
   }
   return null;
 }

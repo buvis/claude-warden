@@ -61,7 +61,7 @@ function commandMatchesName(cmd: ParsedCommand, name: string): boolean {
 
 const MAX_RECURSION_DEPTH = 10;
 
-export function evaluate(parsed: ParseResult, config: WardenConfig, depth: number = 0, cwd?: string): EvalResult {
+export function evaluate(parsed: ParseResult, config: WardenConfig, depth: number = 0, cwd?: string, inheritedPathTampered: boolean = false): EvalResult {
   if (depth > MAX_RECURSION_DEPTH) {
     return { decision: 'ask', reason: 'too many nested commands', details: [] };
   }
@@ -94,7 +94,7 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
   if (parsed.hasSubshell && parsed.subshellCommands.length > 0) {
     for (const subCmd of parsed.subshellCommands) {
       const subParsed = parseCommand(subCmd);
-      const subResult = evaluate(subParsed, config, depth + 1, cwd);
+      const subResult = evaluate(subParsed, config, depth + 1, cwd, inheritedPathTampered);
       if (subResult.decision === 'deny') {
         return { decision: 'deny', reason: `Subshell command: ${subResult.reason}`, details: subResult.details };
       }
@@ -111,7 +111,7 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
     return { decision: 'allow', reason: 'Empty command', details: [] };
   }
 
-  const pathTampered = chainPathTampered(parsed.commands, parsed.chainAssignments);
+  const pathTampered = inheritedPathTampered || chainPathTampered(parsed.commands, parsed.chainAssignments);
   const details: CommandEvalDetail[] = [];
   for (const cmd of parsed.commands) {
     details.push(evaluateCommand(cmd, config, depth, parsed.chainAssignments, cwd, pathTampered));
@@ -164,7 +164,9 @@ function chainPathTampered(
   return commands.some(
     c =>
       c.command === 'hash' ||
-      (c.command === 'export' && c.args.some(a => /^PATH=/.test(a))),
+      (c.command === 'command' && c.args[0] === 'hash') ||
+      (c.command === 'export' && c.args.some(a => /^PATH\+?=/.test(a))) ||
+      (c.command === 'unset' && c.args.includes('PATH')),
   );
 }
 
@@ -219,9 +221,9 @@ const chainLocalRmLayer: DecisionLayer = ({ cmd, config, chain, cwd }) =>
 
 // Specialized evaluators: trusted remote contexts, subcommand runners (uv/xargs/find/npx),
 // and script-safety scanning (python/node/perl/ruby/php). Real evaluations, not defaults.
-const specializedLayer: DecisionLayer = ({ cmd, config, depth, cwd }) =>
+const specializedLayer: DecisionLayer = ({ cmd, config, depth, cwd, pathTampered }) =>
   tryRemoteExec(cmd, config, depth) ??
-  trySubcommandRunner(cmd, config, depth, cwd) ??
+  trySubcommandRunner(cmd, config, depth, cwd, pathTampered) ??
   tryScriptEval(cmd, config, cwd);
 
 // User command rules merged across config layers.
