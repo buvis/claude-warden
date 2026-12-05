@@ -188,7 +188,7 @@ function evaluateXargsCommand(cmd: ParsedCommand, config: WardenConfig, depth: n
   }
 
   // Handle sh/bash/zsh/dash/ksh/mksh/ash -c "..." - recursively parse inner command
-  const cmdStringIndex = SHELL_INTERPRETERS.has(subcommand.command)
+  const cmdStringIndex = isUnwrappableShell(subcommand)
     ? findShellCommandStringIndex(subcommand.args)
     : -1;
 
@@ -373,10 +373,19 @@ const RUNNER_SPECS: Record<string, RunnerSpec> = {
   },
 };
 
+/** True only for an unqualified shell basename - a path-qualified executable
+ * (originalPath set) must never be unwrapped as if it were that shell, since
+ * its actual behavior under -c is unknown. Shared by extractInnerCommand and
+ * the xargs branch so both runner entry points preserve executable identity
+ * the same way. */
+function isUnwrappableShell(cmd: ParsedCommand): boolean {
+  return SHELL_INTERPRETERS.has(cmd.command) && !cmd.originalPath;
+}
+
 /** Build the ParsedCommand + ParseResult for the extracted inner command, unwrapping a shell -c body exactly like evaluateXargsCommand. */
 function extractInnerCommand(innerCommand: string, innerArgs: string[]): ParseResult {
   const subcommand = makeCommand(innerCommand, innerArgs);
-  const cmdStringIndex = SHELL_INTERPRETERS.has(subcommand.command)
+  const cmdStringIndex = isUnwrappableShell(subcommand)
     ? findShellCommandStringIndex(subcommand.args)
     : -1;
 
@@ -426,48 +435,65 @@ function resolveDurationPositional(
   return spec.positionalShape.test(args[index]) ? { index: index + 1 } : { ask: true };
 }
 
-function checkCommandLookup(command: string, args: string[]): CommandEvalDetail | null {
-  if (command !== 'command') return null;
+/** Resolve the runner's inner command into a ParseResult, choosing between
+ * the singleStringArg join+reparse path (watch) and the default shell-aware
+ * extraction (extractInnerCommand), exactly as evaluateRunnerCommand did
+ * inline. Returns null when the joined singleStringArg body fails to parse,
+ * so the caller can fail safe to ask. */
+function resolveInnerParsed(spec: RunnerSpec, execMode: boolean, args: string[], index: number): ParseResult | null {
+  if (spec.singleStringArg && !execMode) {
+    const parseResult = parseCommand(args.slice(index).join(' '));
+    return parseResult.parseError ? null : parseResult;
+  }
+  return extractInnerCommand(args[index], args.slice(index + 1));
+}
+
+function checkCommandLookup(cmd: ParsedCommand): CommandEvalDetail | null {
+  const { command, args, originalPath } = cmd;
+  if (command !== 'command' || originalPath) return null;
   if (args[0] === '-v' || args[0] === '-V') {
     return { command, args, decision: 'allow', reason: 'command -v/-V is a lookup, not execution', matchedRule: 'command:lookup' };
   }
   return null;
 }
 
-function evaluateRunnerCommand(cmd: ParsedCommand, spec: RunnerSpec, config: WardenConfig, depth: number = 0, cwd?: string): CommandEvalDetail | null {
-  const { command, args } = cmd;
-
-  const lookupAllow = checkCommandLookup(command, args);
-  if (lookupAllow) return lookupAllow;
-
-  const splitStringAsk = checkEnvSplitString(spec, command, args);
-  if (splitStringAsk) return splitStringAsk;
-
+/** Walk past the runner's leading flags, env assignments and DURATION
+ * positional to the inner-command slot's index, and compute execMode.
+ * Returns `{ ask: true }` when any of those steps fails to resolve safely -
+ * the caller fails safe to ask rather than misread the slot. */
+function resolveRunnerIndex(spec: RunnerSpec, args: string[]): { index: number; execMode: boolean } | { ask: true } {
   const { walkArgs, skipped: niceAdjustmentSkipped } = skipNiceBareAdjustment(spec, args);
-
   const { index: walkIndex, unresolved } = skipLeadingFlags(walkArgs, {
     withValue: spec.withValue,
     noValue: spec.noValue,
     strictUnknown: true,
   });
-
-  if (unresolved) return unresolvedAskDetail(command, args, command);
+  if (unresolved) return { ask: true };
 
   let index = walkIndex + niceAdjustmentSkipped;
-
   if (spec.envAssignments) {
-    while (index < args.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(args[index])) {
-      index++;
-    }
+    while (index < args.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(args[index])) index++;
   }
 
-  const execMode = spec.singleStringArg
-    ? args.slice(0, index).some(a => a === '-x' || a === '--exec')
-    : false;
+  const execMode = spec.singleStringArg ? args.slice(0, index).some(a => a === '-x' || a === '--exec') : false;
 
   const durationResult = resolveDurationPositional(spec, args, index);
-  if ('ask' in durationResult) return unresolvedAskDetail(command, args, command);
-  index = durationResult.index;
+  if ('ask' in durationResult) return { ask: true };
+  return { index: durationResult.index, execMode };
+}
+
+function evaluateRunnerCommand(cmd: ParsedCommand, spec: RunnerSpec, config: WardenConfig, depth: number = 0, cwd?: string): CommandEvalDetail | null {
+  const { command, args } = cmd;
+
+  const lookupAllow = checkCommandLookup(cmd);
+  if (lookupAllow) return lookupAllow;
+
+  const splitStringAsk = checkEnvSplitString(spec, command, args);
+  if (splitStringAsk) return splitStringAsk;
+
+  const resolved = resolveRunnerIndex(spec, args);
+  if ('ask' in resolved) return unresolvedAskDetail(command, args, command);
+  const { index, execMode } = resolved;
 
   if (index >= args.length) return null;
   if (!(spec.singleStringArg && !execMode) && hasAssignmentShape(args[index])) {
@@ -475,15 +501,8 @@ function evaluateRunnerCommand(cmd: ParsedCommand, spec: RunnerSpec, config: War
   }
   if (UNRESOLVABLE_INNER_TOKEN.test(args[index])) return unresolvedAskDetail(command, args, command);
 
-  let parsed: ParseResult;
-  if (spec.singleStringArg && !execMode) {
-    const joined = args.slice(index).join(' ');
-    const parseResult = parseCommand(joined);
-    if (parseResult.parseError) return unresolvedAskDetail(command, args, command);
-    parsed = parseResult;
-  } else {
-    parsed = extractInnerCommand(args[index], args.slice(index + 1));
-  }
+  const parsed = resolveInnerParsed(spec, execMode, args, index);
+  if (!parsed) return unresolvedAskDetail(command, args, command);
 
   const result = evaluate(parsed, config, depth + 1, cwd);
   const innerName = parsed.commands[0]?.command ?? args[index];
