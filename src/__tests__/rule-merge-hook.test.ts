@@ -129,22 +129,29 @@ describe('rule-merge regression (dist/index.cjs)', () => {
   });
 
   it('(c) the same project/user rm layering still auto-allows a chain-local rm invocation the deny argPattern does not match', () => {
-    // Identical project config to fixture (a): a bare, looser `default: ask` for rm.
+    // Same project config as fixture (a): a bare, looser `default: ask` for rm.
     mkdirSync(join(projectDir, '.claude'), { recursive: true });
     writeFileSync(
       join(projectDir, '.claude', 'warden.yaml'),
       'rules:\n  - command: rm\n    default: ask\n',
     );
 
-    // Identical user config to fixture (a): a stricter default plus an
-    // argPattern that denies only the `-rf $TMP` shape.
+    // Same argPattern-based deny as fixture (a), but WITHOUT a bare
+    // `default: deny` on the rule: per this repo's documented auto-allow
+    // invariant (CLAUDE.md, "Safety invariant for auto-allow features"), a
+    // bare `default: deny` is an absolute veto on the rm auto-allow layers
+    // regardless of whether any argPattern matches the specific invocation -
+    // that is intentional, not the bug under test. This fixture isolates the
+    // argPattern-only case, so a non-matching invocation can still reach the
+    // auto-allow layer, proving fixture (a)'s `deny` result comes from the
+    // argPattern actually matching rather than the auto-allow layer being
+    // structurally unreachable under this project/user layering.
     mkdirSync(join(homeDir, '.claude'), { recursive: true });
     writeFileSync(
       join(homeDir, '.claude', 'warden.yaml'),
       [
         'rules:',
         '  - command: rm',
-        '    default: deny',
         '    argPatterns:',
         '      - match:',
         '          argsMatch: ["-rf \\\\$TMP"]',
