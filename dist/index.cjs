@@ -13513,8 +13513,8 @@ function commandPrivateHit(parsed, cwd, config, env) {
   if (parsed.parseError) return true;
   return parsed.commands.some((cmd) => singleCommandHit(cmd, cwd, config, env)) || parsed.subshellCommands.some((s) => commandPrivateHit(parseCommand(s), cwd, config, env));
 }
-function privateDecision(host, env) {
-  if (host === "codex") return "deny";
+function privateDecision(host, env, bypassPermissions = false) {
+  if (host === "codex" || bypassPermissions) return "deny";
   return env.WARDEN_UNATTENDED === "1" || env.WARDEN_UNATTENDED === "true" ? "deny" : "ask";
 }
 
@@ -16030,7 +16030,7 @@ function buildConfigHealthNote(warnings) {
 }
 function emitPrivateDecision(config, input, host, forcedReason) {
   const toolName = input.tool_name ?? "";
-  const decision = forcedReason !== void 0 ? "deny" : privateDecision(host, process.env);
+  const decision = forcedReason !== void 0 ? "deny" : privateDecision(host, process.env, input.permission_mode === "bypassPermissions");
   logPrivateDecision(config, {
     sid: input.session_id.slice(0, 12),
     host,
