@@ -54,7 +54,7 @@ const KNOWN_VALUE_TAKING_SHORT_FLAGS = new Set(['-o', '+o', '-O', '+O']);
  * -1 when no `-c` carrier is found in the leading flag run. Each `o`/`O` in
  * the carrier bundle consumes one value before the command string.
  */
-function findShellCommandStringIndex(args: string[]): number {
+export function findShellCommandStringIndex(args: string[]): number {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '-c') return i + 1;

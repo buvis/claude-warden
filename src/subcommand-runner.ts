@@ -1,5 +1,5 @@
 import type { ParsedCommand, ParseResult, WardenConfig, CommandEvalDetail } from './types';
-import { parseCommand } from './parser';
+import { parseCommand, findShellCommandStringIndex } from './parser';
 import { evaluate, evaluateCommand } from './evaluator';
 import { makeCommand, skipLeadingFlags } from './args';
 import { SHELL_INTERPRETERS } from './shells';
@@ -188,14 +188,13 @@ function evaluateXargsCommand(cmd: ParsedCommand, config: WardenConfig, depth: n
   }
 
   // Handle sh/bash/zsh/dash/ksh/mksh/ash -c "..." - recursively parse inner command
-  const isShellExec =
-    SHELL_INTERPRETERS.has(subcommand.command) &&
-    subcommand.args.length >= 2 &&
-    subcommand.args[0] === '-c';
+  const cmdStringIndex = SHELL_INTERPRETERS.has(subcommand.command)
+    ? findShellCommandStringIndex(subcommand.args)
+    : -1;
 
   let parsed: ParseResult;
-  if (isShellExec) {
-    const innerResult = parseCommand(subcommand.args[1]);
+  if (cmdStringIndex !== -1 && cmdStringIndex < subcommand.args.length) {
+    const innerResult = parseCommand(subcommand.args[cmdStringIndex]);
     parsed = innerResult.parseError ? asParseResult(subcommand) : innerResult;
   } else {
     parsed = asParseResult(subcommand);
@@ -368,14 +367,13 @@ const RUNNER_SPECS: Record<string, RunnerSpec> = {
 /** Build the ParsedCommand + ParseResult for the extracted inner command, unwrapping a shell -c body exactly like evaluateXargsCommand. */
 function extractInnerCommand(innerCommand: string, innerArgs: string[]): ParseResult {
   const subcommand = makeCommand(innerCommand, innerArgs);
-  const isShellExec =
-    SHELL_INTERPRETERS.has(subcommand.command) &&
-    subcommand.args.length >= 2 &&
-    subcommand.args[0] === '-c';
+  const cmdStringIndex = SHELL_INTERPRETERS.has(subcommand.command)
+    ? findShellCommandStringIndex(subcommand.args)
+    : -1;
 
-  if (!isShellExec) return asParseResult(subcommand);
+  if (cmdStringIndex === -1 || cmdStringIndex >= subcommand.args.length) return asParseResult(subcommand);
 
-  const innerResult = parseCommand(subcommand.args[1]);
+  const innerResult = parseCommand(subcommand.args[cmdStringIndex]);
   return innerResult.parseError ? asParseResult(subcommand) : innerResult;
 }
 
