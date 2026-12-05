@@ -221,6 +221,123 @@ rules:
   });
 });
 
+describe('trustedContextOverrides cross-layer merge and argPatterns load-time validation', () => {
+  it('a user-defined trustedContextOverrides default: deny is not shadowed by a project-defined default: ask for the same command', () => {
+    const dir = makeDir('tco-merge-restrictive');
+    writeUserConfig('trustedContextOverrides:\n  rules:\n    - command: my-custom-tool\n      default: deny\n');
+    writeProjectConfig(dir, 'trustedContextOverrides:\n  rules:\n    - command: my-custom-tool\n      default: ask\n');
+    const config = loadConfig(dir);
+    const overrideRules = config.trustedContextOverrides?.rules ?? [];
+    const rulesForCommand = overrideRules.filter(r => r.command === 'my-custom-tool');
+    expect(rulesForCommand.some(r => r.default === 'deny')).toBe(true);
+    expect(rulesForCommand.some(r => r.default === 'ask')).toBe(false);
+  });
+
+  it('with only a project-defined trustedContextOverrides default: ask (no user override), the project default survives', () => {
+    const dir = makeDir('tco-merge-project-only');
+    writeProjectConfig(dir, 'trustedContextOverrides:\n  rules:\n    - command: my-custom-tool\n      default: ask\n');
+    const config = loadConfig(dir);
+    const overrideRules = config.trustedContextOverrides?.rules ?? [];
+    const rulesForCommand = overrideRules.filter(r => r.command === 'my-custom-tool');
+    expect(rulesForCommand.some(r => r.default === 'ask')).toBe(true);
+  });
+
+  it('user argPattern with an empty-array "match" is dropped, so the rule falls back to its own default', () => {
+    const dir = makeDir('ap-array-empty');
+    writeUserConfig(`
+rules:
+  - command: my-custom-tool
+    default: deny
+    argPatterns:
+      - match: []
+        decision: allow
+`);
+    const config = loadConfig(dir);
+    expect(evaluate(parseCommand('my-custom-tool danger'), config).decision).toBe('deny');
+  });
+
+  it('user argPattern with a non-empty-array "match" is dropped, so the rule falls back to its own default', () => {
+    const dir = makeDir('ap-array-nonempty');
+    writeUserConfig(`
+rules:
+  - command: my-custom-tool
+    default: deny
+    argPatterns:
+      - match: ["x"]
+        decision: allow
+`);
+    const config = loadConfig(dir);
+    expect(evaluate(parseCommand('my-custom-tool danger'), config).decision).toBe('deny');
+  });
+
+  it('dropping an array-"match" argPattern is reported as a config warning', () => {
+    const dir = makeDir('ap-array-warning');
+    writeUserConfig(`
+rules:
+  - command: my-custom-tool
+    default: deny
+    argPatterns:
+      - match: []
+        decision: allow
+`);
+    const config = loadConfig(dir);
+    const matchWarnings = (config.warnings ?? []).filter(w => w.path.includes('argPatterns') && w.path.endsWith('.match'));
+    expect(matchWarnings.length).toBeGreaterThan(0);
+  });
+
+  it('a plain-object "match" on the same rule shape is kept and its decision applies (control for the array-rejection tests)', () => {
+    const dir = makeDir('ap-object-control');
+    writeUserConfig(`
+rules:
+  - command: my-custom-tool
+    default: deny
+    argPatterns:
+      - match:
+          argsMatch:
+            - "danger"
+        decision: allow
+`);
+    const config = loadConfig(dir);
+    expect(evaluate(parseCommand('my-custom-tool danger'), config).decision).toBe('allow');
+  });
+
+  it('a null entry in argPatterns is dropped at load time without crashing, and an earlier deny argPattern in the same list still resolves', () => {
+    const dir = makeDir('ap-null-entry');
+    writeUserConfig(`
+rules:
+  - command: my-custom-tool
+    default: ask
+    argPatterns:
+      - match:
+          argsMatch:
+            - "danger"
+        decision: deny
+      - null
+`);
+    const config = loadConfig(dir);
+    expect(evaluate(parseCommand('my-custom-tool danger'), config).decision).toBe('deny');
+    expect(evaluate(parseCommand('my-custom-tool safe'), config).decision).toBe('ask');
+  });
+
+  it('dropping a null argPatterns entry does not suppress the config warnings pipeline', () => {
+    const dir = makeDir('ap-null-warning');
+    writeUserConfig(`
+rules:
+  - command: my-custom-tool
+    default: ask
+    argPatterns:
+      - match:
+          argsMatch:
+            - "danger"
+        decision: deny
+      - null
+`);
+    const config = loadConfig(dir);
+    expect(Array.isArray(config.warnings)).toBe(true);
+    expect(evaluate(parseCommand('my-custom-tool danger'), config).decision).toBe('deny');
+  });
+});
+
 describe('trustedProjects project-scope gate', () => {
   it('project trustedProjects key produces exactly one isProject warning and has zero effect', () => {
     const baseDir = makeDir('tp-gate-base');
