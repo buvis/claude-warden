@@ -197,8 +197,58 @@ describe('transparent command-runner bypass (PRD 00023)', () => {
       expect(eval_('timeout 1e3 sudo rm -rf /').decision).toBe('deny');
     });
 
-    it('denies the malformed-invocation first token when duration is omitted', () => {
-      expect(eval_('timeout sudo rm -rf /').decision).toBe('deny');
+    it('asks on the malformed-invocation first token when duration is omitted', () => {
+      expect(eval_('timeout sudo rm -rf /').decision).toBe('ask');
+    });
+
+    it('asks on the malformed-invocation first token when duration is omitted, even under defaultDecision allow', () => {
+      expect(evalWith('timeout sudo rm -rf /', { defaultDecision: 'allow' }).decision).toBe('ask');
+    });
+  });
+
+  describe('timeout DURATION slot is always resolved (strtod-like shape)', () => {
+    it('denies a hex-float duration form wrapping sudo', () => {
+      expect(eval_('timeout 0x1p3 sudo ls').decision).toBe('deny');
+    });
+
+    it('denies a hex-float duration form wrapping sudo, even under defaultDecision allow', () => {
+      expect(evalWith('timeout 0x1p3 sudo ls', { defaultDecision: 'allow' }).decision).toBe('deny');
+    });
+
+    it('asks when the first positional is not a valid duration shape', () => {
+      expect(eval_('timeout abc ls').decision).toBe('ask');
+    });
+
+    it('asks when the first positional is not a valid duration shape, even under defaultDecision allow', () => {
+      expect(evalWith('timeout abc ls', { defaultDecision: 'allow' }).decision).toBe('ask');
+    });
+
+    it('denies an "infs" duration-like token wrapping sudo', () => {
+      expect(eval_('timeout infs sudo ls').decision).toBe('deny');
+    });
+
+    it('denies an "inf" duration token wrapping sudo', () => {
+      expect(eval_('timeout inf sudo ls').decision).toBe('deny');
+    });
+
+    it('denies a hex-float duration with a fractional mantissa wrapping sudo', () => {
+      expect(eval_('timeout 0x.8p1 sudo ls').decision).toBe('deny');
+    });
+
+    it('asks on an uppercase unit suffix, timeout only accepts lowercase s/m/h/d', () => {
+      expect(eval_('timeout 5S sudo ls').decision).toBe('ask');
+    });
+
+    it('denies a lowercase unit suffix wrapping sudo (regression guard alongside the uppercase-rejected case)', () => {
+      expect(eval_('timeout 5s sudo ls').decision).toBe('deny');
+    });
+
+    it('asks when the duration slot is skipped entirely, the first positional is a real command (ls) and the actual command is never evaluated', () => {
+      expect(eval_('timeout ls rm -rf /').decision).toBe('ask');
+    });
+
+    it('denies a valid numeric duration wrapping sudo, unaffected by this change', () => {
+      expect(eval_('timeout 5 sudo rm -rf /').decision).toBe('deny');
     });
   });
 
