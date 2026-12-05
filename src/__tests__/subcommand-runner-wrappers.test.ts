@@ -206,6 +206,18 @@ describe('transparent command-runner bypass (PRD 00023)', () => {
     });
   });
 
+  describe('relative-path inner command behind timeout (design doc Risks)', () => {
+    it('allows a relative-path local build tool wrapped by timeout, judged as timeout:subcommand', () => {
+      const result = eval_('timeout 5 ./build/tool arg');
+      expect(result.decision).toBe('allow');
+      expect(result.details[0]?.matchedRule).toBe('timeout:subcommand');
+    });
+
+    it('denies a relative-path sudo wrapped by timeout', () => {
+      expect(eval_('timeout 5 ./sudo arg').decision).toBe('deny');
+    });
+  });
+
   describe('timeout DURATION slot is always resolved (strtod-like shape)', () => {
     it('denies a hex-float duration form wrapping sudo', () => {
       expect(eval_('timeout 0x1p3 sudo ls').decision).toBe('deny');
@@ -249,6 +261,22 @@ describe('transparent command-runner bypass (PRD 00023)', () => {
 
     it('denies a valid numeric duration wrapping sudo, unaffected by this change', () => {
       expect(eval_('timeout 5 sudo rm -rf /').decision).toBe('deny');
+    });
+
+    it('denies a hex-without-exponent duration form wrapping sudo (0xFF, no p exponent)', () => {
+      expect(eval_('timeout 0xFF sudo ls').decision).toBe('deny');
+    });
+
+    it('denies an "infinity" duration token wrapping sudo', () => {
+      expect(eval_('timeout infinity sudo ls').decision).toBe('deny');
+    });
+
+    it('denies a "nan" duration token wrapping sudo', () => {
+      expect(eval_('timeout nan sudo ls').decision).toBe('deny');
+    });
+
+    it('denies a leading-whitespace duration form wrapping sudo', () => {
+      expect(eval_('timeout " 5" sudo ls').decision).toBe('deny');
     });
   });
 
