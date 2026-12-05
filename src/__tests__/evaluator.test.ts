@@ -1821,6 +1821,14 @@ describe('evaluator', () => {
       expect(evalWith('fly ssh console -a my-app -C "ls" --command "sudo reboot"', { trustedRemotes: toRemotes(apps, 'fly') }).decision).toBe('deny');
       expect(evalWith('fly ssh console -a my-app --command "sudo reboot" -C "ls"', { trustedRemotes: toRemotes(apps, 'fly') }).decision).toBe('allow');
     });
+
+    it('evaluates a post-"--" --app= token as an inner-command arg, not a re-capture of the target app', () => {
+      expect(evalWith('fly ssh console -a my-app -- echo --app=unknown-app', { trustedRemotes: toRemotes(apps, 'fly') }).decision).toBe('allow');
+    });
+
+    it('does not let a post-"--" --app= token substitute an untrusted target for the real -a app', () => {
+      expect(evalWith('fly ssh console -a unknown-app -- echo --app=my-app', { trustedRemotes: toRemotes(apps, 'fly') }).decision).toBe('ask');
+    });
   });
 
   describe('composio', () => {

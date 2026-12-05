@@ -401,6 +401,39 @@ describe('walkToTarget - bailed field', () => {
   });
 });
 
+describe('walkToTarget - trailing valueless capture flag deletes the stale capture', () => {
+  it('kubectl: --context --context leaves no stale captured value', () => {
+    const r = walk(['--context', 'trusted', '--context'], KUBECTL);
+    expect(r.captured.has('--context')).toBe(false);
+  });
+
+  it('sprite: -s trusted -s leaves no stale captured value', () => {
+    const r = walk(['-s', 'trusted', '-s', 'exec', 'host'], SPRITE);
+    expect(r.captured.has('-s')).toBe(false);
+  });
+
+  it('fly -a: -a trusted -a leaves no stale captured value', () => {
+    const r = walk(['-a', 'trusted', '-a'], FLY);
+    expect(r.captured.has('-a')).toBe(false);
+  });
+
+  it('fly -C: after the gate, -C trusted -C leaves no stale captured value', () => {
+    const r = walk(['ssh', 'console', '-C', 'trusted', '-C'], FLY);
+    expect(r.captured.has('-C')).toBe(false);
+  });
+
+  it('deletes only the trailing flag\'s own key, not an unrelated capture', () => {
+    const r = walk(['-a', 'app1', 'ssh', 'console', 'app1', '-C', 'ls', '-C'], FLY);
+    expect(r.captured.get('-a')).toBe('app1');
+    expect(r.captured.has('-C')).toBe(false);
+  });
+
+  it('a non-capturable value flag with no trailing value still bails, untouched by the delete path', () => {
+    const r = walk(['--namespace'], KUBECTL);
+    expect(r.captured.size).toBe(0);
+  });
+});
+
 describe('makeCommand - path-qualified normalization', () => {
   it('normalizes a path-qualified command to its basename and records originalPath', () => {
     const r = makeCommand('/usr/bin/sudo', ['ls']);

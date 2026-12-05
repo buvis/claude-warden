@@ -162,8 +162,13 @@ function consumeFlagToken(
     }
   }
   if (spec.withValue.has(arg) || spec.captureFlags?.has(arg) || spec.captureFlagsAfter?.has(arg)) {
-    if (i + 1 < args.length && capturable(arg)) {
-      captured.set(canonicalCaptureKey(arg, spec.captureAliasGroups), args[i + 1]);
+    if (capturable(arg)) {
+      const key = canonicalCaptureKey(arg, spec.captureAliasGroups);
+      if (i + 1 < args.length) {
+        captured.set(key, args[i + 1]);
+      } else {
+        captured.delete(key);
+      }
     }
     return i + 2;
   }
