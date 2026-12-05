@@ -13431,7 +13431,7 @@ function singleCommandHit(cmd, base, config, env) {
     if (operands2.some((p) => !PATH_LIKE.test(p) && RELATIVE_PATH_LIKE.test(p))) return true;
   }
   if (operands2.some((p) => cls(p) === "inside")) return true;
-  if (!unknownBase && isRecursive(cmd)) {
+  if (isRecursive(cmd)) {
     if (cmd.args.some((a) => cls(a) === "above")) return true;
     const hasPathArg = recursiveSearchOperands(cmd).some((a) => exists((0, import_path4.resolve)(cwd, expandHome2(a, env.HOME))));
     if (!hasPathArg && cls(cwd) !== "outside") return true;
