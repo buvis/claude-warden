@@ -379,13 +379,6 @@ describe('walkToTarget - inlineEqualsFlags and inlineEqualsLossy', () => {
     const r = walk(['ssh', 'console', 'app1', '--', 'tool', '--app=x'], FLY_APP_INLINE);
     expect(r.remaining).toEqual(['tool', '--app=x']);
   });
-
-  it('inlineEqualsLossy truncates the value at the first embedded =, matching a legacy split parser', () => {
-    const lossy: TargetWalkSpec = { ...KUBECTL, inlineEqualsLossy: true };
-    expect(walk(['--context=a=b', 'pod1'], lossy).captured.get('--context')).toBe('a');
-    const nonLossy: TargetWalkSpec = KUBECTL;
-    expect(walk(['--context=a=b', 'pod1'], nonLossy).captured.get('--context')).toBe('a=b');
-  });
 });
 
 describe('walkToTarget - bailed field', () => {

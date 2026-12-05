@@ -14,6 +14,7 @@
 
 ### Fixed
 
+- **remote-exec**: `kubectl --context=a=b` and `sprite --sprite=a=b` now name the context `a=b`, as the tools do, instead of matching a trusted `a`
 - **parser**: a shell `-c` bundled with other flags in any order (`bash -ce "sudo …"`, `sh -cl`, `bash -co posix`, `bash -O extglob -c`) is now evaluated as the inner command; before, `bash -ce "sudo rm -rf /"` was allowed
 - **remote-exec**: fly `-C`/`--command` and sprite `-s`/`--sprite` now key the shared walker's capture under one canonical slot, so the last occurrence wins across spelling again (`fly ssh console -a app -C "ls" --command "sudo reboot"` now evaluates "sudo reboot", not "ls")
 - **remote-exec**: fly's `--app=value` recognition moved into the shared walker so it respects `--` and a preceding value-taking flag's own value, instead of a pre-pass that mangled both

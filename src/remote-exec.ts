@@ -241,7 +241,6 @@ function parseKubectlExecArgs(args: string[]): { context: string | null; pod: st
   const result = walkToTarget(args, {
     withValue: KUBECTL_FLAGS_WITH_VALUE,
     inlineEquals: 'generic',
-    inlineEqualsLossy: true,
     stopAtFirstPositional: false,
     respectDoubleDash: true,
     captureFlags: new Set(['--context']),
@@ -282,7 +281,6 @@ function parseSpriteExecArgs(args: string[]): { spriteName: string | null; remot
   const result = walkToTarget(args, {
     withValue: SPRITE_FLAGS_WITH_VALUE,
     inlineEquals: 'generic',
-    inlineEqualsLossy: true,
     stopTokens: new Set(['exec', 'x', 'console', 'c']),
     bailOnUnmatchedPositional: true,
     stopAtFirstPositional: true,

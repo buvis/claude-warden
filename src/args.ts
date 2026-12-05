@@ -101,8 +101,6 @@ export interface TargetWalkSpec extends FlagWalkSpec {
   inlineEquals?: 'generic' | 'none';
   /** Restricts `inlineEquals: 'generic'` recognition to these flags. Omit to recognize any `--xxx=value`. */
   inlineEqualsFlags?: Set<string>;
-  /** When set, an inline `--xxx=value` value is truncated at the first embedded `=` (matches a legacy `value.split('=')[1]` parser) instead of taking the full remainder. */
-  inlineEqualsLossy?: boolean;
 }
 
 export interface TargetWalkResult {
@@ -135,7 +133,7 @@ function canonicalCaptureKey(flag: string, groups?: Set<string>[]): string {
 
 /**
  * Consume one flag token (`arg.startsWith('-')` already established) at index `i`:
- * recognizes `--flag=value` per `inlineEquals`/`inlineEqualsFlags`/`inlineEqualsLossy`,
+ * recognizes `--flag=value` per `inlineEquals`/`inlineEqualsFlags`,
  * a value-consuming flag's separate-token value, or a bare/unknown flag. Mutates
  * `captured` in place and returns the next index.
  */
@@ -155,9 +153,7 @@ function consumeFlagToken(
     const flag = arg.slice(0, eq);
     if (!spec.inlineEqualsFlags || spec.inlineEqualsFlags.has(flag)) {
       if (capturable(flag)) {
-        const rawValue = arg.slice(eq + 1);
-        const value = spec.inlineEqualsLossy ? rawValue.split('=')[0] : rawValue;
-        captured.set(canonicalCaptureKey(flag, spec.captureAliasGroups), value);
+        captured.set(canonicalCaptureKey(flag, spec.captureAliasGroups), arg.slice(eq + 1));
       }
       return i + 1;
     }

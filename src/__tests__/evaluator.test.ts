@@ -806,11 +806,13 @@ describe('evaluator', () => {
       expect(evalWith('kubectl exec --context=minikube my-pod -- ls', { trustedRemotes: toRemotes(contexts, 'kubectl') }).decision).toBe('allow');
     });
 
-    it('truncates --context=value at an embedded = like the pre-consolidation parser (parity, not a new feature)', () => {
-      // The old per-CLI loop took `value.split('=')[1]`, which is lossy for a
-      // context name that itself contains "=". A context literally named "a"
-      // must still match "--context=a=b" the same way it always did.
-      expect(evalWith('kubectl exec --context=a=b my-pod -- ls', { trustedRemotes: toRemotes(['a'], 'kubectl') }).decision).toBe('allow');
+    it('reads --context=a=b as the context "a=b", not the trusted "a"', () => {
+      // kubectl uses the full remainder as the context name, so "a=b" is not "a".
+      expect(evalWith('kubectl exec --context=a=b my-pod -- ls', { trustedRemotes: toRemotes(['a'], 'kubectl') }).decision).not.toBe('allow');
+    });
+
+    it('reads sprite --sprite=a=b as the sprite "a=b", not the trusted "a"', () => {
+      expect(evalWith('sprite --sprite=a=b exec ls', { trustedRemotes: toRemotes(['a'], 'sprite') }).decision).not.toBe('allow');
     });
 
     it('does not intercept non-exec kubectl commands', () => {
