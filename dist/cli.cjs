@@ -14433,7 +14433,7 @@ function parseUvRunSubcommand(args) {
     }
   };
 }
-function evaluateUvCommand(cmd, config, depth = 0, cwd) {
+function evaluateUvCommand(cmd, config, depth = 0, cwd, pathTampered = false) {
   const { command, args } = cmd;
   if (args[0] !== "run") return null;
   const { subcommand, unresolved } = parseUvRunSubcommand(args);
@@ -14449,7 +14449,7 @@ function evaluateUvCommand(cmd, config, depth = 0, cwd) {
     }
     return null;
   }
-  const result = evaluate(asParseResult(subcommand), config, depth + 1, cwd);
+  const result = evaluate(asParseResult(subcommand), config, depth + 1, cwd, pathTampered);
   return {
     command,
     args,
@@ -14535,7 +14535,7 @@ function parseXargsSubcommand(args) {
     subcommand: makeCommand(args[i], args.slice(i + 1))
   };
 }
-function evaluateXargsCommand(cmd, config, depth = 0, cwd) {
+function evaluateXargsCommand(cmd, config, depth = 0, cwd, pathTampered = false) {
   const { command, args } = cmd;
   const { subcommand, unresolved } = parseXargsSubcommand(args);
   if (unresolved || !subcommand) {
@@ -14555,7 +14555,7 @@ function evaluateXargsCommand(cmd, config, depth = 0, cwd) {
   } else {
     parsed = asParseResult(subcommand);
   }
-  const result = evaluate(parsed, config, depth + 1, cwd);
+  const result = evaluate(parsed, config, depth + 1, cwd, pathTampered);
   return {
     command,
     args,
@@ -14588,7 +14588,7 @@ function parseFindExecCommands(args) {
   }
   return commands;
 }
-function evaluateFindCommand(cmd, config, depth = 0, cwd) {
+function evaluateFindCommand(cmd, config, depth = 0, cwd, pathTampered = false) {
   const { command, args } = cmd;
   if (args.some((a) => a === "-delete")) {
     return { command, args, decision: "ask", reason: "find -delete can remove files", matchedRule: "find:delete" };
@@ -14601,7 +14601,7 @@ function evaluateFindCommand(cmd, config, depth = 0, cwd) {
     return { command, args, decision: "allow", reason: "find without dangerous flags", matchedRule: "find:safe" };
   }
   for (const execCmd of execCommands) {
-    const result = evaluate(asParseResult(execCmd), config, depth + 1, cwd);
+    const result = evaluate(asParseResult(execCmd), config, depth + 1, cwd, pathTampered);
     if (result.decision === "deny") {
       return { command, args, decision: "deny", reason: `find -exec: ${result.reason}`, matchedRule: "find:exec", ...result.fromProjectConfig && { fromProjectConfig: true } };
     }
@@ -14613,14 +14613,14 @@ function evaluateFindCommand(cmd, config, depth = 0, cwd) {
 }
 var COMMANDS_WITH_SCRIPT_EVALUATORS = /* @__PURE__ */ new Set(["node", "tsx", "ts-node", "python", "python3", "perl"]);
 var PKG_RUNNER_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set(["--package", "-p", "--call", "-c"]);
-function evaluatePkgRunnerSubcommand(cmd, config, depth, cwd) {
+function evaluatePkgRunnerSubcommand(cmd, config, depth, cwd, pathTampered = false) {
   const { command, args } = cmd;
   const { index } = skipLeadingFlags(args, { withValue: PKG_RUNNER_FLAGS_WITH_VALUE });
   if (index >= args.length) return null;
   const subcmd = args[index];
   if (!COMMANDS_WITH_SCRIPT_EVALUATORS.has(subcmd)) return null;
   const subArgs = args.slice(index + 1);
-  const subResult = evaluateCommand(makeCommand(subcmd, subArgs), config, depth + 1, void 0, cwd);
+  const subResult = evaluateCommand(makeCommand(subcmd, subArgs), config, depth + 1, void 0, cwd, pathTampered);
   return {
     command,
     args,
@@ -14749,15 +14749,19 @@ function resolveRunnerIndex(spec, args) {
   });
   if (unresolved) return { ask: true };
   let index = walkIndex + niceAdjustmentSkipped;
+  let envPathTampered = false;
   if (spec.envAssignments) {
-    while (index < args.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(args[index])) index++;
+    while (index < args.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(args[index])) {
+      if (/^PATH\+?=/.test(args[index])) envPathTampered = true;
+      index++;
+    }
   }
   const execMode = spec.singleStringArg ? args.slice(0, index).some((a) => a === "-x" || a === "--exec") : false;
   const durationResult = resolveDurationPositional(spec, args, index);
   if ("ask" in durationResult) return { ask: true };
-  return { index: durationResult.index, execMode };
+  return { index: durationResult.index, execMode, envPathTampered };
 }
-function evaluateRunnerCommand(cmd, spec, config, depth = 0, cwd) {
+function evaluateRunnerCommand(cmd, spec, config, depth = 0, cwd, pathTampered = false) {
   const { command, args } = cmd;
   const lookupAllow = checkCommandLookup(cmd);
   if (lookupAllow) return lookupAllow;
@@ -14765,7 +14769,7 @@ function evaluateRunnerCommand(cmd, spec, config, depth = 0, cwd) {
   if (splitStringAsk) return splitStringAsk;
   const resolved = resolveRunnerIndex(spec, args);
   if ("ask" in resolved) return unresolvedAskDetail(command, args, command);
-  const { index, execMode } = resolved;
+  const { index, execMode, envPathTampered } = resolved;
   if (index >= args.length) return null;
   if (!(spec.singleStringArg && !execMode) && hasAssignmentShape(args[index])) {
     return unresolvedAskDetail(command, args, command);
@@ -14773,7 +14777,7 @@ function evaluateRunnerCommand(cmd, spec, config, depth = 0, cwd) {
   if (UNRESOLVABLE_INNER_TOKEN.test(args[index])) return unresolvedAskDetail(command, args, command);
   const parsed = resolveInnerParsed(spec, execMode, args, index);
   if (!parsed) return unresolvedAskDetail(command, args, command);
-  const result = evaluate(parsed, config, depth + 1, cwd);
+  const result = evaluate(parsed, config, depth + 1, cwd, pathTampered || envPathTampered);
   const innerName = parsed.commands[0]?.command ?? args[index];
   return {
     command,
@@ -14784,18 +14788,18 @@ function evaluateRunnerCommand(cmd, spec, config, depth = 0, cwd) {
     ...result.fromProjectConfig && { fromProjectConfig: true }
   };
 }
-function trySubcommandRunner(cmd, config, depth, cwd) {
+function trySubcommandRunner(cmd, config, depth, cwd, pathTampered = false) {
   switch (cmd.command) {
     case "uv":
-      return evaluateUvCommand(cmd, config, depth, cwd);
+      return evaluateUvCommand(cmd, config, depth, cwd, pathTampered);
     case "xargs":
-      return evaluateXargsCommand(cmd, config, depth, cwd);
+      return evaluateXargsCommand(cmd, config, depth, cwd, pathTampered);
     case "find":
-      return evaluateFindCommand(cmd, config, depth, cwd);
+      return evaluateFindCommand(cmd, config, depth, cwd, pathTampered);
     case "npx":
     case "bunx":
     case "pnpx":
-      return evaluatePkgRunnerSubcommand(cmd, config, depth, cwd);
+      return evaluatePkgRunnerSubcommand(cmd, config, depth, cwd, pathTampered);
     case "command":
     case "env":
     case "time":
@@ -14803,7 +14807,7 @@ function trySubcommandRunner(cmd, config, depth, cwd) {
     case "nohup":
     case "nice":
     case "watch":
-      return evaluateRunnerCommand(cmd, RUNNER_SPECS[cmd.command], config, depth, cwd);
+      return evaluateRunnerCommand(cmd, RUNNER_SPECS[cmd.command], config, depth, cwd, pathTampered);
   }
   return null;
 }
@@ -15344,7 +15348,7 @@ function commandMatchesName(cmd, name) {
   return cmd.command === name;
 }
 var MAX_RECURSION_DEPTH = 10;
-function evaluate(parsed, config, depth = 0, cwd) {
+function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false) {
   if (depth > MAX_RECURSION_DEPTH) {
     return { decision: "ask", reason: "too many nested commands", details: [] };
   }
@@ -15365,7 +15369,7 @@ function evaluate(parsed, config, depth = 0, cwd) {
   if (parsed.hasSubshell && parsed.subshellCommands.length > 0) {
     for (const subCmd of parsed.subshellCommands) {
       const subParsed = parseCommand(subCmd);
-      const subResult = evaluate(subParsed, config, depth + 1, cwd);
+      const subResult = evaluate(subParsed, config, depth + 1, cwd, inheritedPathTampered);
       if (subResult.decision === "deny") {
         return { decision: "deny", reason: `Subshell command: ${subResult.reason}`, details: subResult.details };
       }
@@ -15379,7 +15383,7 @@ function evaluate(parsed, config, depth = 0, cwd) {
   if (parsed.commands.length === 0) {
     return { decision: "allow", reason: "Empty command", details: [] };
   }
-  const pathTampered = chainPathTampered(parsed.commands, parsed.chainAssignments);
+  const pathTampered = inheritedPathTampered || chainPathTampered(parsed.commands, parsed.chainAssignments);
   const details = [];
   for (const cmd of parsed.commands) {
     details.push(evaluateCommand(cmd, config, depth, parsed.chainAssignments, cwd, pathTampered));
@@ -15408,7 +15412,7 @@ function evaluate(parsed, config, depth = 0, cwd) {
 function chainPathTampered(commands, chainAssignments) {
   if (chainAssignments.has("PATH")) return true;
   return commands.some(
-    (c) => c.command === "hash" || c.command === "export" && c.args.some((a) => /^PATH=/.test(a))
+    (c) => c.command === "hash" || c.command === "command" && c.args[0] === "hash" || c.command === "export" && c.args.some((a) => /^PATH\+?=/.test(a)) || c.command === "unset" && c.args.includes("PATH")
   );
 }
 var scopedAlwaysPolicy = ({ cmd, config }) => {
@@ -15439,7 +15443,7 @@ var localBinary = ({ cmd, config }) => {
 };
 var tempDirRmLayer = ({ cmd, config }) => cmd.command === "rm" && cmd.effectiveCwd ? evaluateRmTempDir(cmd, config) : null;
 var chainLocalRmLayer = ({ cmd, config, chain, cwd }) => cmd.command === "rm" && chain?.size ? evaluateRmChainLocal(cmd, chain, config, cwd) : null;
-var specializedLayer = ({ cmd, config, depth, cwd }) => tryRemoteExec(cmd, config, depth) ?? trySubcommandRunner(cmd, config, depth, cwd) ?? tryScriptEval(cmd, config, cwd);
+var specializedLayer = ({ cmd, config, depth, cwd, pathTampered }) => tryRemoteExec(cmd, config, depth) ?? trySubcommandRunner(cmd, config, depth, cwd, pathTampered) ?? tryScriptEval(cmd, config, cwd);
 var commandRulesLayer = ({ cmd, config }) => {
   const merged = collectMergedRule(cmd, config);
   return merged ? evaluateRule(cmd, merged) : null;
