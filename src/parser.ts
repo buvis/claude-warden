@@ -5,12 +5,15 @@ import type {
   Function as UnbashFunction,
   Subshell, BraceGroup, CompoundList,
   Select, Coproc, ArithmeticFor,
-  Word, WordPart, DoubleQuotedChild, CommandExpansionPart, Redirect,
+  Word, WordPart, DoubleQuotedChild, CommandExpansionPart,
   TestCommand, ArithmeticCommand, TestExpression, ArithmeticExpression,
 } from 'unbash';
 import { basename, resolve } from 'path';
 import { homedir } from 'os';
 import { SHELL_INTERPRETERS } from './shells';
+import {
+  bareReadRedirectTargets, bareRedirectTargets, readRedirectTargets, writeRedirectTargets,
+} from './redirects';
 import type { ParsedCommand, ParseResult, ChainAssignment } from './types';
 
 export interface WalkResult {
@@ -111,60 +114,6 @@ function isCatHeredocInterpolation(part: CommandExpansionPart): boolean {
   );
   if (!heredoc) return false;
   return heredoc.content != null && heredoc.content.includes('\n');
-}
-
-const WRITE_REDIRECT_OPERATORS = new Set<string>(['>', '>>', '>|', '&>', '&>>', '<>', '>&']);
-
-// Extract redirect targets from a source slice unbash reduced to no command
-// (a bare `> f`). Only reached for a statement that yielded zero commands, so
-// the slice is the redirect list itself; an fd-duplication target (`>&1`, `>&-`)
-// is not a file and is skipped.
-const BARE_REDIRECT_RE = /(?:\d+|&)?(?:>>|>\||&>>|&>|<>|>&|>)\s*("[^"]*"|'[^']*'|[^\s;&|<>]+)/g;
-function bareRedirectTargets(slice: string): string[] {
-  const targets: string[] = [];
-  for (const m of slice.matchAll(BARE_REDIRECT_RE)) {
-    const raw = m[1].replace(/^["']|["']$/g, '');
-    if (raw && !/^(\d+|-)$/.test(raw)) targets.push(raw);
-  }
-  return targets;
-}
-
-// Extract redirect targets from a source slice unbash reduced to no command
-// (a bare `< f`). Mirrors BARE_REDIRECT_RE/bareRedirectTargets above, for the
-// read-side operators; a herestring (`<<<`) is a string value, not a path,
-// and is excluded by requiring no adjacent `<`.
-const BARE_READ_REDIRECT_RE = /(?:\d+)?(?<!<)(?:<>|<&|<)(?!<)\s*("[^"]*"|'[^']*'|[^\s;&|<>]+)/g;
-function bareReadRedirectTargets(slice: string): string[] {
-  const targets: string[] = [];
-  for (const m of slice.matchAll(BARE_READ_REDIRECT_RE)) {
-    const raw = m[1].replace(/^["']|["']$/g, '');
-    if (raw && !/^(\d+|-)$/.test(raw)) targets.push(raw);
-  }
-  return targets;
-}
-
-/** Files a redirect list writes to; fd duplications (`2>&1`, `>&-`) are not files. */
-function writeRedirectTargets(redirects: Redirect[]): string[] {
-  const targets: string[] = [];
-  for (const r of redirects) {
-    if (!WRITE_REDIRECT_OPERATORS.has(r.operator) || !r.target) continue;
-    const value = r.target.value;
-    if (r.operator === '>&' && /^(\d+|-)$/.test(value)) continue;
-    targets.push(value);
-  }
-  return targets;
-}
-
-const READ_REDIRECT_OPERATORS = new Set<string>(['<', '<>']);
-
-/** Files a redirect list reads from; heredocs, herestrings and fd duplications (`<&3`) are not files. */
-function readRedirectTargets(redirects: Redirect[]): string[] {
-  const targets: string[] = [];
-  for (const r of redirects) {
-    if (!READ_REDIRECT_OPERATORS.has(r.operator) || !r.target) continue;
-    targets.push(r.target.value);
-  }
-  return targets;
 }
 
 function extractHeredoc(

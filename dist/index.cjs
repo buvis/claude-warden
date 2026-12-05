@@ -3788,6 +3788,52 @@ var init_shells = __esm({
   }
 });
 
+// src/redirects.ts
+function bareRedirectTargets(slice) {
+  const targets = [];
+  for (const m of slice.matchAll(BARE_REDIRECT_RE)) {
+    const raw = m[1].replace(/^["']|["']$/g, "");
+    if (raw && !/^(\d+|-)$/.test(raw)) targets.push(raw);
+  }
+  return targets;
+}
+function bareReadRedirectTargets(slice) {
+  const targets = [];
+  for (const m of slice.matchAll(BARE_READ_REDIRECT_RE)) {
+    const raw = m[1].replace(/^["']|["']$/g, "");
+    if (raw && !/^(\d+|-)$/.test(raw)) targets.push(raw);
+  }
+  return targets;
+}
+function writeRedirectTargets(redirects) {
+  const targets = [];
+  for (const r of redirects) {
+    if (!WRITE_REDIRECT_OPERATORS.has(r.operator) || !r.target) continue;
+    const value = r.target.value;
+    if (r.operator === ">&" && /^(\d+|-)$/.test(value)) continue;
+    targets.push(value);
+  }
+  return targets;
+}
+function readRedirectTargets(redirects) {
+  const targets = [];
+  for (const r of redirects) {
+    if (!READ_REDIRECT_OPERATORS.has(r.operator) || !r.target) continue;
+    targets.push(r.target.value);
+  }
+  return targets;
+}
+var WRITE_REDIRECT_OPERATORS, BARE_REDIRECT_RE, BARE_READ_REDIRECT_RE, READ_REDIRECT_OPERATORS;
+var init_redirects = __esm({
+  "src/redirects.ts"() {
+    "use strict";
+    WRITE_REDIRECT_OPERATORS = /* @__PURE__ */ new Set([">", ">>", ">|", "&>", "&>>", "<>", ">&"]);
+    BARE_REDIRECT_RE = /(?:\d+|&)?(?:>>|>\||&>>|&>|<>|>&|>)\s*("[^"]*"|'[^']*'|[^\s;&|<>]+)/g;
+    BARE_READ_REDIRECT_RE = /(?:\d+)?(?<!<)(?:<>|<&|<)(?!<)\s*("[^"]*"|'[^']*'|[^\s;&|<>]+)/g;
+    READ_REDIRECT_OPERATORS = /* @__PURE__ */ new Set(["<", "<>"]);
+  }
+});
+
 // src/parser.ts
 var parser_exports = {};
 __export(parser_exports, {
@@ -3841,40 +3887,6 @@ function isCatHeredocInterpolation(part) {
   );
   if (!heredoc) return false;
   return heredoc.content != null && heredoc.content.includes("\n");
-}
-function bareRedirectTargets(slice) {
-  const targets = [];
-  for (const m of slice.matchAll(BARE_REDIRECT_RE)) {
-    const raw = m[1].replace(/^["']|["']$/g, "");
-    if (raw && !/^(\d+|-)$/.test(raw)) targets.push(raw);
-  }
-  return targets;
-}
-function bareReadRedirectTargets(slice) {
-  const targets = [];
-  for (const m of slice.matchAll(BARE_READ_REDIRECT_RE)) {
-    const raw = m[1].replace(/^["']|["']$/g, "");
-    if (raw && !/^(\d+|-)$/.test(raw)) targets.push(raw);
-  }
-  return targets;
-}
-function writeRedirectTargets(redirects) {
-  const targets = [];
-  for (const r of redirects) {
-    if (!WRITE_REDIRECT_OPERATORS.has(r.operator) || !r.target) continue;
-    const value = r.target.value;
-    if (r.operator === ">&" && /^(\d+|-)$/.test(value)) continue;
-    targets.push(value);
-  }
-  return targets;
-}
-function readRedirectTargets(redirects) {
-  const targets = [];
-  for (const r of redirects) {
-    if (!READ_REDIRECT_OPERATORS.has(r.operator) || !r.target) continue;
-    targets.push(r.target.value);
-  }
-  return targets;
 }
 function extractHeredoc(cmd) {
   const heredocs = cmd.redirects.filter(
@@ -4412,7 +4424,7 @@ function parseCommand(input) {
     incompleteNodeTypes: result.incompleteNodeTypes
   };
 }
-var import_path, import_os, NO_COMMAND_NODE_TYPES, VAR_REF_REGEX, KNOWN_VALUELESS_LONG_FLAGS, KNOWN_VALUE_TAKING_LONG_FLAGS, KNOWN_VALUE_TAKING_SHORT_FLAGS, WRITE_REDIRECT_OPERATORS, BARE_REDIRECT_RE, BARE_READ_REDIRECT_RE, READ_REDIRECT_OPERATORS;
+var import_path, import_os, NO_COMMAND_NODE_TYPES, VAR_REF_REGEX, KNOWN_VALUELESS_LONG_FLAGS, KNOWN_VALUE_TAKING_LONG_FLAGS, KNOWN_VALUE_TAKING_SHORT_FLAGS;
 var init_parser2 = __esm({
   "src/parser.ts"() {
     "use strict";
@@ -4420,15 +4432,12 @@ var init_parser2 = __esm({
     import_path = require("path");
     import_os = require("os");
     init_shells();
+    init_redirects();
     NO_COMMAND_NODE_TYPES = /* @__PURE__ */ new Set([]);
     VAR_REF_REGEX = /^\$\{?(\w+)\}?$/;
     KNOWN_VALUELESS_LONG_FLAGS = /* @__PURE__ */ new Set(["--norc", "--noprofile", "--login"]);
     KNOWN_VALUE_TAKING_LONG_FLAGS = /* @__PURE__ */ new Set(["--rcfile", "--init-file"]);
     KNOWN_VALUE_TAKING_SHORT_FLAGS = /* @__PURE__ */ new Set(["-o", "+o", "-O", "+O"]);
-    WRITE_REDIRECT_OPERATORS = /* @__PURE__ */ new Set([">", ">>", ">|", "&>", "&>>", "<>", ">&"]);
-    BARE_REDIRECT_RE = /(?:\d+|&)?(?:>>|>\||&>>|&>|<>|>&|>)\s*("[^"]*"|'[^']*'|[^\s;&|<>]+)/g;
-    BARE_READ_REDIRECT_RE = /(?:\d+)?(?<!<)(?:<>|<&|<)(?!<)\s*("[^"]*"|'[^']*'|[^\s;&|<>]+)/g;
-    READ_REDIRECT_OPERATORS = /* @__PURE__ */ new Set(["<", "<>"]);
   }
 });
 
