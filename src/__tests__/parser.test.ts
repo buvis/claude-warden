@@ -163,6 +163,31 @@ describe('parseCommand', () => {
     expect(result.commands.some((c) => c.command === 'rm')).toBe(true);
   });
 
+  it('recognizes -c after a value-taking long flag (bash --rcfile FILE -c)', () => {
+    const result = parseCommand('bash --rcfile FILE -c "echo hi"');
+    expect(result.commands.some((c) => c.command === 'echo')).toBe(true);
+    expect(result.commands.some((c) => c.command === 'FILE')).toBe(false);
+  });
+
+  it('recognizes -c after a value-taking long flag (bash --init-file FILE -c)', () => {
+    const result = parseCommand('bash --init-file FILE -c "echo hi"');
+    expect(result.commands.some((c) => c.command === 'echo')).toBe(true);
+    expect(result.commands.some((c) => c.command === 'FILE')).toBe(false);
+  });
+
+  it('recognizes -c after a value-taking short flag (bash -o posix -c)', () => {
+    const result = parseCommand('bash -o posix -c "echo hi"');
+    expect(result.commands.some((c) => c.command === 'echo')).toBe(true);
+    expect(result.commands.some((c) => c.command === 'posix')).toBe(false);
+  });
+
+  it('stops the -c carrier scan at a lone - (bash - -c), pinned to current script-extraction behavior', () => {
+    const result = parseCommand('bash - -c "echo hi"');
+    expect(result.commands.some((c) => c.command === 'echo')).toBe(false);
+    expect(result.commands).toHaveLength(1);
+    expect(result.commands[0].command).toBe('echo hi');
+  });
+
   it('extracts script as command from bash script.sh', () => {
     const result = parseCommand('bash script.sh');
     expect(result.commands).toHaveLength(1);

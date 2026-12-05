@@ -208,6 +208,46 @@ describe('transparent command-runner bypass (PRD 00023)', () => {
     });
   });
 
+  describe('shell -c carriers inside runners use the parser carrier scan (PRD 00025)', () => {
+    it.each([
+      'timeout 5 bash -lc "sudo ls"',
+      'xargs bash -lc "sudo ls"',
+      'timeout 5 bash --rcfile FILE -c "sudo ls"',
+      'timeout 5 bash --init-file FILE -c "sudo ls"',
+      'timeout 5 bash -o posix -c "sudo ls"',
+      'xargs bash -o posix -c "sudo ls"',
+      'nohup sh -ec "sudo ls"',
+    ])('denies an alwaysDeny payload behind %s', cmd => {
+      expect(eval_(cmd).decision).toBe('deny');
+    });
+
+    it.each([
+      ['timeout 5 bash -lc "echo hi"', 'timeout 5 bash -c "echo hi"'],
+      ['xargs bash -lc "echo hi"', 'xargs bash -c "echo hi"'],
+      ['timeout 5 bash --rcfile FILE -c "echo hi"', 'timeout 5 bash -c "echo hi"'],
+    ])('judges a benign payload behind %s by the inner command, same as %s', (carrier, plain) => {
+      expect(eval_(carrier).decision).toBe('allow');
+      expect(eval_(carrier).decision).toBe(eval_(plain).decision);
+    });
+
+    it('does not treat a bare -l flag as a carrier (timeout 5 bash -l "sudo ls")', () => {
+      const result = eval_('timeout 5 bash -l "sudo ls"');
+      expect(result.decision).toBe('ask');
+      expect(result.reason).toContain('bash: needs review');
+    });
+
+    // A lone '-' ends shell option processing, so no carrier is found and the
+    // runner falls back to judging bash itself. Pinned to the master decision.
+    it.each([
+      'timeout 5 bash - -c "sudo ls"',
+      'xargs bash - -c "sudo ls"',
+    ])('keeps the no-carrier fallback ask for a lone - in %s', cmd => {
+      const result = eval_(cmd);
+      expect(result.decision).toBe('ask');
+      expect(result.reason).toContain('bash: needs review');
+    });
+  });
+
   describe('AUTO_ALLOW_LAYERS bypass closed', () => {
     it('denies sudo reached via a chain-local variable resolving to timeout', () => {
       const result = eval_('V=timeout; $V 5 sudo rm -rf /');
