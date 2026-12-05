@@ -354,11 +354,12 @@ export function commandPrivateHit(
   );
 }
 
-/** 'deny' for codex host or WARDEN_UNATTENDED=1/true; else 'ask'. */
+/** 'deny' for codex host, bypassPermissions (an ask is never shown), or WARDEN_UNATTENDED=1/true; else 'ask'. */
 export function privateDecision(
   host: 'claude' | 'codex' | 'copilot',
   env: NodeJS.ProcessEnv,
+  bypassPermissions = false,
 ): 'ask' | 'deny' {
-  if (host === 'codex') return 'deny';
+  if (host === 'codex' || bypassPermissions) return 'deny';
   return env.WARDEN_UNATTENDED === '1' || env.WARDEN_UNATTENDED === 'true' ? 'deny' : 'ask';
 }

@@ -101,16 +101,31 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
     expect(output.hookSpecificOutput.permissionDecisionReason).toContain('private-path');
   });
 
-  it('asks under bypassPermissions', () => {
-    const { stdout, exitCode } = runHook({
+  // bypassPermissions never shows an ask, so a private hit must deny there.
+  it('denies a private Read under bypassPermissions', () => {
+    const { stdout, stderr, exitCode } = runHook({
       tool_name: 'Read',
       tool_input: { file_path: join(vaultDir, 'secret.md') },
       permission_mode: 'bypassPermissions',
     } as Partial<HookInput> & Pick<HookInput, 'tool_name'>);
 
-    expect(exitCode).toBe(0);
+    expect(exitCode).toBe(2);
     const output = parseOutput(stdout);
-    expect(output.hookSpecificOutput.permissionDecision).toBe('ask');
+    expect(output.hookSpecificOutput.permissionDecision).toBe('deny');
+    expect(stderr).toContain('private-path');
+    expect(readAuditLines()).toMatchObject([{ host: 'claude', tool: 'Read', decision: 'deny' }]);
+  });
+
+  it('denies a private Bash read under bypassPermissions', () => {
+    const { stdout, exitCode } = runHook({
+      tool_name: 'Bash',
+      tool_input: { command: `cat ${vaultDir}/secret.md` },
+      permission_mode: 'bypassPermissions',
+    } as Partial<HookInput> & Pick<HookInput, 'tool_name'>);
+
+    expect(exitCode).toBe(2);
+    const output = parseOutput(stdout);
+    expect(output.hookSpecificOutput.permissionDecision).toBe('deny');
   });
 
   it('denies when unattended', () => {

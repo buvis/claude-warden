@@ -40,7 +40,9 @@ function emitPrivateDecision(
   forcedReason?: string,
 ): never {
   const toolName = input.tool_name ?? '';
-  const decision = forcedReason !== undefined ? 'deny' : privateDecision(host, process.env);
+  const decision = forcedReason !== undefined
+    ? 'deny'
+    : privateDecision(host, process.env, input.permission_mode === 'bypassPermissions');
   logPrivateDecision(config, {
     sid: input.session_id.slice(0, 12),
     host,

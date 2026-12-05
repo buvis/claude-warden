@@ -34,6 +34,13 @@
 - **diagnose**: `version-sync` now reports `unknown` (not `skip`) when a resolved installed plugin root is missing its `package.json` stamp, and still surfaces parse errors in the other stamp files instead of hiding them behind the early return
 - **diagnose**: `audit-writable` now also checks the audit directory's search (execute) permission, not just write permission, so a directory that is writable but not searchable now fails instead of silently reporting pass
 - **diagnose**: an installed plugin copy now reports itself as "installed plugin" and suggests reinstalling, instead of calling itself a dev checkout and suggesting `pnpm run build`
+- **parser**: a bare `< f` input redirect and a `$(< f)` subshell read now ask when the target is a private path, matching the existing named-command case
+- **private-paths**: a recursive search (`rg`/`grep`/`fd`) no longer miscounts a value-taking flag's argument as a root, closing a false-negative in the implicit-cwd fallback
+- **private-paths**: `classifyPath` now resolves the longest existing ancestor through a symlink before appending a missing tail, so a `..` after a symlinked directory component no longer escapes detection
+- **private-paths**: a Glob pattern's literal prefix is now cut at the last complete directory segment instead of mid-segment at the first glob character
+- **private-paths**: a relative Glob pattern or relative MCP path argument now resolves against `cwd` instead of being skipped outright
+- **private-paths**: the MCP input walk is now iterative with a depth and node cap, so it can no longer crash the hook process; a thrown error from the private-path check now denies (fail-closed) instead of asking, when private-path config is active
+- **private-paths**: deny a private-path hit under `bypassPermissions` instead of returning an ask that is never shown
 
 ## [0.14.1] - 2026-10-12
 

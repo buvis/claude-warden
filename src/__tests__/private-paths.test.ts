@@ -844,5 +844,38 @@ describe('privatePaths: matching', () => {
       expect(privateDecision('codex', { WARDEN_UNATTENDED: '0' })).toBe('deny');
       expect(privateDecision('claude', { CLAUDE_UNATTENDED: '1' })).toBe('ask');
     });
+
+    it('denies under bypassPermissions, where an ask is never shown', () => {
+      expect(privateDecision('claude', {}, true)).toBe('deny');
+      expect(privateDecision('copilot', {}, true)).toBe('deny');
+      expect(privateDecision('codex', {}, true)).toBe('deny');
+      expect(privateDecision('claude', { WARDEN_UNATTENDED: '0' }, true)).toBe('deny');
+      // Without bypassPermissions the attended claude host still asks.
+      expect(privateDecision('claude', {}, false)).toBe('ask');
+    });
+  });
+
+  // Pins the docs/guide/private-paths.md "Literal-text matching" examples:
+  // the gate classifies the literal argument text and never expands it.
+  describe('Bash arguments are matched as literal text', () => {
+    it('does not expand a $VAR, even one set in the environment', () => {
+      const env = { ...fx.env, NOTES: fx.privA };
+      expect(bash('cat $NOTES/secret.txt', fx.pub, env)).toBe(false);
+      expect(bash('cat ${NOTES}/secret.txt', fx.pub, env)).toBe(false);
+      // The same file named by root-shaped literal text is caught.
+      expect(bash('cat ~/private/secret.txt', fx.pub, env)).toBe(true);
+      // Exception: `cd $VAR` follows a literal absolute chain-local assignment.
+      expect(bash(`D=${fx.privA} && cd $D && cat secret.txt`)).toBe(true);
+    });
+
+    it('does not expand a glob', () => {
+      expect(bash('cat ~/priv*/secret.txt')).toBe(false);
+      expect(bash('cat ~/private/*.txt')).toBe(true);
+    });
+
+    it('does not expand a brace form', () => {
+      expect(bash('cat ~/{private,public}/secret.txt')).toBe(false);
+      expect(bash('cat ~/private/{secret,notes}.txt')).toBe(true);
+    });
   });
 });

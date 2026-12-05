@@ -45,6 +45,31 @@ A command that fails to parse is treated as a hit (fail closed) - this gate
 has no downstream "ask on parse error" safety net the way the main rules
 pipeline does.
 
+### Literal-text matching
+
+The gate classifies the literal text of a Bash argument. It does not expand
+it the way the shell will. A `$VAR`, a glob (`*`, `?`, `[...]`), or a brace
+form (`{a,b}`) stays as written, so a hit happens only when that literal
+text itself resolves into a root. One exception is the home token: `~`,
+`~/`, `$HOME/`, and `${HOME}/` expand against `HOME`, the same as in `roots`.
+A narrow second exception: `cd $D` follows a literal absolute value that the
+same command line assigns (`D=/abs/dir && cd $D && cat x`), so later relative
+paths resolve against `/abs/dir`.
+
+With `roots: [~/private]`:
+
+| Form | Command | Result |
+|------|---------|--------|
+| `$VAR` | `NOTES=~/private` in the environment, then `cat $NOTES/secret.txt` | **Not caught.** The literal text `$NOTES/secret.txt` is a relative path under the current directory, not under a root. |
+| Literal | `cat ~/private/secret.txt` | **Caught.** The same file, named by literal text that is root-shaped. |
+| Glob | `cat ~/priv*/secret.txt` | **Not caught.** The literal directory `priv*` is not `private`. |
+| Glob | `cat ~/private/*.txt` | **Caught.** The literal text is already inside `~/private`. |
+| Brace | `cat ~/{private,public}/secret.txt` | **Not caught.** The literal directory `{private,public}` is not `private`. |
+| Brace | `cat ~/private/{secret,notes}.txt` | **Caught.** The literal text is already inside `~/private`. |
+
+Treat this gate as a guard against plain, literal reads of a root, not
+against a command that builds the path at run time.
+
 ## Decision and host behavior
 
 A hit asks, except:
@@ -55,12 +80,21 @@ A hit asks, except:
 - **Unattended runs** (`WARDEN_UNATTENDED=1`/`true`, e.g. an autopilot batch):
   always denies, for the same reason `WARDEN_UNATTENDED` already converts any
   other `ask` to `deny` elsewhere in warden.
+- **`bypassPermissions`** (Claude Code, `permission_mode: bypassPermissions`):
+  always denies. In this mode an `ask` is not shown to anyone, so it cannot
+  protect the root - deny is the only outcome that does. The private-path
+  check runs before warden's own `bypassPermissions` early exit, so this
+  mode never lifts the gate. Copilot sends no permission mode, so on
+  Copilot this rule does not apply.
 
-**The Codex and Copilot `deny` behavior above is unverified.** The spike
-behind this feature tested Claude Code 2.1.332 only; whether a hook `ask`
-actually surfaces as a hook error on Codex, or is converted to `deny` by
-Copilot's autopilot integration, has not been confirmed against a live
-account. Until a dedicated fixture or spike confirms it, treat this as the
+**The Codex, Copilot, and `bypassPermissions` reasons above are unverified.**
+The spike behind this feature tested Claude Code 2.1.332 only; whether a hook
+`ask` actually surfaces as a hook error on Codex, is converted to `deny` by
+Copilot's autopilot integration, or is suppressed by Claude Code under
+`bypassPermissions`, has not been confirmed against a live account or
+session. Warden's own `deny` output under Codex and `bypassPermissions` is
+covered by hook tests; the host behavior that makes `deny` necessary is not.
+Until a dedicated fixture or spike confirms it, treat this as the
 safe-by-default assumption it is, not a verified fact.
 
 ## Audit
