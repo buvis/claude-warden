@@ -802,12 +802,12 @@ describe('privatePaths: matching', () => {
     ], '-r');
     genericValueFlagCases('fd', ['-e', '-E', '-t', '-d', '--max-depth']);
 
-    it('rg -f: the root-flag branch takes priority over the generic value-flag table', () => {
-      expect(bash(`rg -f ${patternFile} harmless-pattern`, fx.home, fx.env)).toBe(false);
+    it('rg -f: the pattern file is skipped, not a root, so the implicit cwd search still asks', () => {
+      expect(bash(`rg -f ${patternFile} harmless-pattern`, fx.home, fx.env)).toBe(true);
     });
 
-    it('grep -f: the root-flag branch takes priority over the generic value-flag table', () => {
-      expect(bash(`grep -r -f ${patternFile} harmless-pattern`, fx.home, fx.env)).toBe(false);
+    it('grep -f: the pattern file is skipped, not a root, so the implicit cwd search still asks', () => {
+      expect(bash(`grep -r -f ${patternFile} harmless-pattern`, fx.home, fx.env)).toBe(true);
     });
 
     for (const flag of ['-C', '--base-directory', '--search-path']) {
