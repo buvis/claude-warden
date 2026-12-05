@@ -8,23 +8,43 @@ import { join } from 'path';
 // every run. warden-test-home- is setup.ts's own sandbox HOME, already
 // cleaned per-worker via its own `process.on('exit', ...)` handler, but is
 // swept here too as a second line of defense for any run that skips that
-// handler (e.g. a hard kill).
-const PREFIXES = ['warden-test-home-', 'warden-pp-audit-', 'warden-pp-copilot-audit-'];
+// handler (e.g. a hard kill). warden-pp-throw- (throwIn() in
+// private-paths-hook.test.ts) holds a throw-simulation preload and
+// warden-pp-bare-home- (two tests in private-paths-hook.test.ts) is a bare HOME
+// fixture; neither is ever removed by its test.
+const PREFIXES = [
+  'warden-test-home-',
+  'warden-pp-audit-',
+  'warden-pp-copilot-audit-',
+  'warden-pp-throw-',
+  'warden-pp-bare-home-',
+];
 
-function matchingEntries(): string[] {
-  let entries: string[];
-  try {
-    entries = readdirSync(tmpdir());
-  } catch {
-    return [];
-  }
+// Throws when the listing fails: "could not list" must never read as "empty".
+export type Lister = () => string[];
+
+const defaultLister: Lister = () => readdirSync(tmpdir());
+
+function matching(entries: string[]): string[] {
   return entries.filter(name => PREFIXES.some(p => name.startsWith(p)));
 }
 
-export default function setup(): () => void {
-  const before = new Set(matchingEntries());
+export default function setup(list: Lister = defaultLister): () => void {
+  let before: Set<string> | null;
+  try {
+    before = new Set(matching(list()));
+  } catch {
+    before = null; // no baseline: every entry would look new, so sweep nothing
+  }
   return function teardown(): void {
-    for (const name of matchingEntries()) {
+    if (before === null) return;
+    let entries: string[];
+    try {
+      entries = matching(list());
+    } catch {
+      return;
+    }
+    for (const name of entries) {
       if (before.has(name)) continue; // existed before this run: leave it
       try {
         rmSync(join(tmpdir(), name), { recursive: true, force: true });
