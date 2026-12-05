@@ -3850,6 +3850,14 @@ function bareRedirectTargets(slice) {
   }
   return targets;
 }
+function bareReadRedirectTargets(slice) {
+  const targets = [];
+  for (const m of slice.matchAll(BARE_READ_REDIRECT_RE)) {
+    const raw = m[1].replace(/^["']|["']$/g, "");
+    if (raw && !/^(\d+|-)$/.test(raw)) targets.push(raw);
+  }
+  return targets;
+}
 function writeRedirectTargets(redirects) {
   const targets = [];
   for (const r of redirects) {
@@ -4143,15 +4151,18 @@ function walkNode(node, result) {
           });
         }
         const bareWrites = writeRedirectTargets(cmd.redirects);
-        if (bareWrites.length > 0) {
-          result.commands.push({
+        const bareReads = readRedirectTargets(cmd.redirects);
+        if (bareWrites.length > 0 || bareReads.length > 0) {
+          const synthetic = {
             command: "",
             originalCommand: "",
             args: [],
             envPrefixes: [],
-            raw: bareWrites.join(" "),
-            writeRedirects: bareWrites
-          });
+            raw: [...bareWrites, ...bareReads].join(" ")
+          };
+          if (bareWrites.length > 0) synthetic.writeRedirects = bareWrites;
+          if (bareReads.length > 0) synthetic.readRedirects = bareReads;
+          result.commands.push(synthetic);
         }
         break;
       }
@@ -4373,16 +4384,20 @@ function parseCommand(input) {
     const before = result.commands.length;
     walkNode(stmt, result);
     if (result.commands.length === before && typeof stmt.pos === "number" && typeof stmt.end === "number") {
-      const bareWrites = bareRedirectTargets(preprocessed.slice(stmt.pos, stmt.end));
-      if (bareWrites.length > 0) {
-        result.commands.push({
+      const slice = preprocessed.slice(stmt.pos, stmt.end);
+      const bareWrites = bareRedirectTargets(slice);
+      const bareReads = bareReadRedirectTargets(slice);
+      if (bareWrites.length > 0 || bareReads.length > 0) {
+        const synthetic = {
           command: "",
           originalCommand: "",
           args: [],
           envPrefixes: [],
-          raw: bareWrites.join(" "),
-          writeRedirects: bareWrites
-        });
+          raw: [...bareWrites, ...bareReads].join(" ")
+        };
+        if (bareWrites.length > 0) synthetic.writeRedirects = bareWrites;
+        if (bareReads.length > 0) synthetic.readRedirects = bareReads;
+        result.commands.push(synthetic);
       }
     }
   }
@@ -4397,7 +4412,7 @@ function parseCommand(input) {
     incompleteNodeTypes: result.incompleteNodeTypes
   };
 }
-var import_path, import_os, NO_COMMAND_NODE_TYPES, VAR_REF_REGEX, KNOWN_VALUELESS_LONG_FLAGS, KNOWN_VALUE_TAKING_LONG_FLAGS, KNOWN_VALUE_TAKING_SHORT_FLAGS, WRITE_REDIRECT_OPERATORS, BARE_REDIRECT_RE, READ_REDIRECT_OPERATORS;
+var import_path, import_os, NO_COMMAND_NODE_TYPES, VAR_REF_REGEX, KNOWN_VALUELESS_LONG_FLAGS, KNOWN_VALUE_TAKING_LONG_FLAGS, KNOWN_VALUE_TAKING_SHORT_FLAGS, WRITE_REDIRECT_OPERATORS, BARE_REDIRECT_RE, BARE_READ_REDIRECT_RE, READ_REDIRECT_OPERATORS;
 var init_parser2 = __esm({
   "src/parser.ts"() {
     "use strict";
@@ -4412,6 +4427,7 @@ var init_parser2 = __esm({
     KNOWN_VALUE_TAKING_SHORT_FLAGS = /* @__PURE__ */ new Set(["-o", "+o", "-O", "+O"]);
     WRITE_REDIRECT_OPERATORS = /* @__PURE__ */ new Set([">", ">>", ">|", "&>", "&>>", "<>", ">&"]);
     BARE_REDIRECT_RE = /(?:\d+|&)?(?:>>|>\||&>>|&>|<>|>&|>)\s*("[^"]*"|'[^']*'|[^\s;&|<>]+)/g;
+    BARE_READ_REDIRECT_RE = /(?:\d+)?(?<!<)(?:<>|<&|<)(?!<)\s*("[^"]*"|'[^']*'|[^\s;&|<>]+)/g;
     READ_REDIRECT_OPERATORS = /* @__PURE__ */ new Set(["<", "<>"]);
   }
 });
@@ -13277,6 +13293,22 @@ function joinLiteral(cwd, p) {
   if ((0, import_path4.isAbsolute)(p)) return p;
   return cwd.endsWith("/") ? cwd + p : `${cwd}/${p}`;
 }
+function longestExistingAncestorRealpath(litAbsPath) {
+  const parts = litAbsPath.split("/");
+  let i = parts.length;
+  let existing = null;
+  for (; i > 0; i--) {
+    const candidate = parts.slice(0, i).join("/") || "/";
+    if (exists(candidate)) {
+      existing = candidate;
+      break;
+    }
+  }
+  if (existing === null) return (0, import_path4.resolve)(litAbsPath);
+  const real = import_fs2.realpathSync.native(existing);
+  const missingTail = parts.slice(i);
+  return missingTail.length > 0 ? (0, import_path4.join)(real, ...missingTail) : real;
+}
 function classifyPath(candidate, cwd, config, env) {
   if (config.roots.length === 0) return "outside";
   const expanded = expandHome2(candidate, env.HOME);
@@ -13287,7 +13319,7 @@ function classifyPath(candidate, cwd, config, env) {
   try {
     real = import_fs2.realpathSync.native(litAbs);
   } catch {
-    real = realpathLenient(abs);
+    real = longestExistingAncestorRealpath(litAbs);
   }
   const forms = [abs, real];
   const roots = [...config.roots, ...config.rootsReal];
@@ -13296,15 +13328,34 @@ function classifyPath(candidate, cwd, config, env) {
   return "outside";
 }
 var PATH_LIKE = /^(\/|~|\$HOME|\$\{HOME\}|file:\/\/)/;
-function mcpHit(value, hit) {
-  if (typeof value === "string") {
-    if (!PATH_LIKE.test(value)) return false;
-    return hit(value.startsWith("file://") ? value.slice("file://".length) : value);
-  }
-  if (value && typeof value === "object") {
-    return Object.values(value).some((v) => mcpHit(v, hit));
+var RELATIVE_PATH_LIKE = /^(?!\w[\w+.-]*:\/\/).*\//;
+var MCP_WALK_MAX_DEPTH = 64;
+var MCP_WALK_MAX_NODES = 1e4;
+function mcpHit(root, hit) {
+  const stack = [{ value: root, depth: 0 }];
+  let visited = 0;
+  while (stack.length > 0) {
+    const { value, depth } = stack.pop();
+    visited++;
+    if (depth > MCP_WALK_MAX_DEPTH || visited > MCP_WALK_MAX_NODES) return true;
+    if (typeof value === "string") {
+      if (!PATH_LIKE.test(value) && !RELATIVE_PATH_LIKE.test(value)) continue;
+      const p = value.startsWith("file://") ? value.slice("file://".length) : value;
+      if (hit(p)) return true;
+      continue;
+    }
+    if (value && typeof value === "object") {
+      for (const v of Object.values(value)) stack.push({ value: v, depth: depth + 1 });
+    }
   }
   return false;
+}
+function globLiteralPrefix(pattern) {
+  const cut = pattern.search(/[*?[{]/);
+  const literal = cut === -1 ? pattern : pattern.slice(0, cut);
+  const lastSlash = literal.lastIndexOf("/");
+  if (lastSlash === -1) return null;
+  return lastSlash === 0 ? "/" : literal.slice(0, lastSlash);
 }
 function toolPrivateHit(toolName, toolInput, cwd, config, env) {
   if (config.roots.length === 0) return false;
@@ -13323,8 +13374,8 @@ function toolPrivateHit(toolName, toolInput, cwd, config, env) {
       if (reaches(toolInput.path ?? cwd)) return true;
       const pattern = toolInput.pattern;
       if (toolName !== "Glob" || typeof pattern !== "string") return false;
-      if (!/^(\/|~|\$HOME|\$\{HOME\})/.test(pattern)) return false;
-      return reaches(expandHome2(pattern, env.HOME).split(/[*?[{]/)[0]);
+      const prefix = globLiteralPrefix(expandHome2(pattern, env.HOME));
+      return prefix !== null && reaches(expandHome2(prefix, env.HOME));
     }
   }
   if (!toolName.startsWith("mcp__")) return false;
@@ -13340,6 +13391,37 @@ function isRecursive(cmd) {
   if (name === "ls") return cmd.args.some((a) => a === "--recursive" || cluster(a, /R/));
   return false;
 }
+var RG_VALUE_FLAGS = /* @__PURE__ */ new Set([
+  "-e",
+  "-f",
+  "-g",
+  "-t",
+  "-T",
+  "--type-add",
+  "-m",
+  "-A",
+  "-B",
+  "-C",
+  "-j",
+  "--glob",
+  "--iglob"
+]);
+var GREP_VALUE_FLAGS = /* @__PURE__ */ new Set([
+  "-e",
+  "-f",
+  "-m",
+  "-A",
+  "-B",
+  "-C",
+  "--include",
+  "--exclude",
+  "--exclude-dir"
+]);
+var FD_VALUE_FLAGS = /* @__PURE__ */ new Set(["-e", "-E", "-t", "-d", "--max-depth"]);
+var FD_EXEC_FLAGS = /* @__PURE__ */ new Set(["-x", "-X", "--exec", "--exec-batch"]);
+var RG_ROOT_FLAGS = /* @__PURE__ */ new Set(["-f"]);
+var GREP_ROOT_FLAGS = /* @__PURE__ */ new Set(["-f"]);
+var FD_ROOT_FLAGS = /* @__PURE__ */ new Set(["-C", "--base-directory", "--search-path"]);
 function recursiveSearchOperands(cmd) {
   const name = (0, import_path4.basename)(cmd.command);
   if (name === "find") {
@@ -13353,7 +13435,45 @@ function recursiveSearchOperands(cmd) {
   if (name === "tree" || name === "ls") {
     return cmd.args.filter((a) => !a.startsWith("-"));
   }
-  return cmd.args.filter((a) => !a.startsWith("-")).slice(1);
+  const valueFlags = name === "grep" ? GREP_VALUE_FLAGS : name === "fd" ? FD_VALUE_FLAGS : RG_VALUE_FLAGS;
+  const rootFlags = name === "grep" ? GREP_ROOT_FLAGS : name === "fd" ? FD_ROOT_FLAGS : RG_ROOT_FLAGS;
+  const args = cmd.args;
+  const roots = [];
+  let patternAlreadyConsumed = name === "rg" && args.includes("--files");
+  let flagParsingDisabled = false;
+  let i = 0;
+  while (i < args.length) {
+    const a = args[i];
+    if (!flagParsingDisabled && a === "--") {
+      flagParsingDisabled = true;
+      i += 1;
+      continue;
+    }
+    if (!flagParsingDisabled) {
+      if (name === "fd" && FD_EXEC_FLAGS.has(a)) break;
+      const flagKey = a.split("=")[0];
+      if (rootFlags.has(flagKey) && i + 1 < args.length) {
+        roots.push(args[i + 1]);
+        i += 2;
+        continue;
+      }
+      if (valueFlags.has(flagKey) && !a.includes("=")) {
+        i += 2;
+        continue;
+      }
+      if (a.startsWith("-")) {
+        i += 1;
+        continue;
+      }
+    }
+    if (!patternAlreadyConsumed) {
+      patternAlreadyConsumed = true;
+    } else {
+      roots.push(a);
+    }
+    i += 1;
+  }
+  return roots;
 }
 function exists(p) {
   try {
@@ -15908,9 +16028,9 @@ function buildConfigHealthNote(warnings) {
   const first = userWarnings[0];
   return `[warden] config: ${warnings.length} warning(s) (${perFile}). First: ${first.message} [${first.path}]. Run \`warden validate\` for details.`;
 }
-function emitPrivateDecision(config, input, host) {
+function emitPrivateDecision(config, input, host, forcedReason) {
   const toolName = input.tool_name ?? "";
-  const decision = privateDecision(host, process.env);
+  const decision = forcedReason !== void 0 ? "deny" : privateDecision(host, process.env);
   logPrivateDecision(config, {
     sid: input.session_id.slice(0, 12),
     host,
@@ -15918,7 +16038,7 @@ function emitPrivateDecision(config, input, host) {
     call: input.tool_use_id ?? null,
     decision
   });
-  const reason = `[warden] private-path: ${toolName} touches a private root`;
+  const reason = forcedReason ?? `[warden] private-path: ${toolName} touches a private root`;
   if (decision === "deny") {
     if (config.notifyOnDeny) {
       sendNotification("Claude Warden", `Private path: ${input.tool_name}`, config);
@@ -15947,6 +16067,12 @@ function emitPrivateDecision(config, input, host) {
   };
   process.stdout.write(JSON.stringify(output));
   process.exit(0);
+}
+function failPrivateCheck(config, input, host, err) {
+  if ((config.privatePaths?.roots.length ?? 0) > 0 || (config.privatePaths?.commands.length ?? 0) > 0) {
+    emitPrivateDecision(config, input, host, "[warden] private-path: check failed, denying fail-closed");
+  }
+  throw err;
 }
 function handleSessionStart(config) {
   if (config.sessionGuidance === false) process.exit(0);
@@ -16013,15 +16139,23 @@ async function main() {
       process.exit(2);
     }
     const parsed = parseCommand(command);
-    privateHit = commandPrivateHit(parsed, input.cwd, config.privatePaths ?? EMPTY_PRIVATE_PATHS, process.env);
+    try {
+      privateHit = commandPrivateHit(parsed, input.cwd, config.privatePaths ?? EMPTY_PRIVATE_PATHS, process.env);
+    } catch (err) {
+      failPrivateCheck(config, input, host, err);
+    }
   } else if (input.tool_name !== "Bash" && input.tool_name) {
-    privateHit = config.privatePaths ? toolPrivateHit(
-      input.tool_name,
-      input.tool_input ?? {},
-      input.cwd,
-      config.privatePaths,
-      process.env
-    ) : false;
+    try {
+      privateHit = config.privatePaths ? toolPrivateHit(
+        input.tool_name,
+        input.tool_input ?? {},
+        input.cwd,
+        config.privatePaths,
+        process.env
+      ) : false;
+    } catch (err) {
+      failPrivateCheck(config, input, host, err);
+    }
   }
   if (privateHit) emitPrivateDecision(config, input, host);
   if (input.tool_name !== "Bash") {

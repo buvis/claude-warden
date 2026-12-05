@@ -3840,6 +3840,14 @@ function bareRedirectTargets(slice) {
   }
   return targets;
 }
+function bareReadRedirectTargets(slice) {
+  const targets = [];
+  for (const m of slice.matchAll(BARE_READ_REDIRECT_RE)) {
+    const raw = m[1].replace(/^["']|["']$/g, "");
+    if (raw && !/^(\d+|-)$/.test(raw)) targets.push(raw);
+  }
+  return targets;
+}
 function writeRedirectTargets(redirects) {
   const targets = [];
   for (const r of redirects) {
@@ -4133,15 +4141,18 @@ function walkNode(node, result) {
           });
         }
         const bareWrites = writeRedirectTargets(cmd.redirects);
-        if (bareWrites.length > 0) {
-          result.commands.push({
+        const bareReads = readRedirectTargets(cmd.redirects);
+        if (bareWrites.length > 0 || bareReads.length > 0) {
+          const synthetic = {
             command: "",
             originalCommand: "",
             args: [],
             envPrefixes: [],
-            raw: bareWrites.join(" "),
-            writeRedirects: bareWrites
-          });
+            raw: [...bareWrites, ...bareReads].join(" ")
+          };
+          if (bareWrites.length > 0) synthetic.writeRedirects = bareWrites;
+          if (bareReads.length > 0) synthetic.readRedirects = bareReads;
+          result.commands.push(synthetic);
         }
         break;
       }
@@ -4363,16 +4374,20 @@ function parseCommand(input) {
     const before = result.commands.length;
     walkNode(stmt, result);
     if (result.commands.length === before && typeof stmt.pos === "number" && typeof stmt.end === "number") {
-      const bareWrites = bareRedirectTargets(preprocessed.slice(stmt.pos, stmt.end));
-      if (bareWrites.length > 0) {
-        result.commands.push({
+      const slice = preprocessed.slice(stmt.pos, stmt.end);
+      const bareWrites = bareRedirectTargets(slice);
+      const bareReads = bareReadRedirectTargets(slice);
+      if (bareWrites.length > 0 || bareReads.length > 0) {
+        const synthetic = {
           command: "",
           originalCommand: "",
           args: [],
           envPrefixes: [],
-          raw: bareWrites.join(" "),
-          writeRedirects: bareWrites
-        });
+          raw: [...bareWrites, ...bareReads].join(" ")
+        };
+        if (bareWrites.length > 0) synthetic.writeRedirects = bareWrites;
+        if (bareReads.length > 0) synthetic.readRedirects = bareReads;
+        result.commands.push(synthetic);
       }
     }
   }
@@ -4387,7 +4402,7 @@ function parseCommand(input) {
     incompleteNodeTypes: result.incompleteNodeTypes
   };
 }
-var import_path, import_os, NO_COMMAND_NODE_TYPES, VAR_REF_REGEX, KNOWN_VALUELESS_LONG_FLAGS, KNOWN_VALUE_TAKING_LONG_FLAGS, KNOWN_VALUE_TAKING_SHORT_FLAGS, WRITE_REDIRECT_OPERATORS, BARE_REDIRECT_RE, READ_REDIRECT_OPERATORS;
+var import_path, import_os, NO_COMMAND_NODE_TYPES, VAR_REF_REGEX, KNOWN_VALUELESS_LONG_FLAGS, KNOWN_VALUE_TAKING_LONG_FLAGS, KNOWN_VALUE_TAKING_SHORT_FLAGS, WRITE_REDIRECT_OPERATORS, BARE_REDIRECT_RE, BARE_READ_REDIRECT_RE, READ_REDIRECT_OPERATORS;
 var init_parser2 = __esm({
   "src/parser.ts"() {
     "use strict";
@@ -4402,6 +4417,7 @@ var init_parser2 = __esm({
     KNOWN_VALUE_TAKING_SHORT_FLAGS = /* @__PURE__ */ new Set(["-o", "+o", "-O", "+O"]);
     WRITE_REDIRECT_OPERATORS = /* @__PURE__ */ new Set([">", ">>", ">|", "&>", "&>>", "<>", ">&"]);
     BARE_REDIRECT_RE = /(?:\d+|&)?(?:>>|>\||&>>|&>|<>|>&|>)\s*("[^"]*"|'[^']*'|[^\s;&|<>]+)/g;
+    BARE_READ_REDIRECT_RE = /(?:\d+)?(?<!<)(?:<>|<&|<)(?!<)\s*("[^"]*"|'[^']*'|[^\s;&|<>]+)/g;
     READ_REDIRECT_OPERATORS = /* @__PURE__ */ new Set(["<", "<>"]);
   }
 });
