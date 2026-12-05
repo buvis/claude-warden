@@ -257,8 +257,9 @@ describe('transparent command-runner bypass (PRD 00023)', () => {
 
     it('denies the default, non -x watch form that reparses the quoted string', () => {
       // The default path joins and reparses the quoted string as shell syntax, so
-      // `;rm -rf /` becomes a second, denied command in the chain.
-      expect(eval_("watch 'echo ls;rm -rf /'").decision).toBe('deny');
+      // `;sudo ls` becomes a second, alwaysDeny command in the chain.
+      // (`rm -rf /` is an argPattern ask, not a deny, so it cannot pin this.)
+      expect(eval_("watch 'echo ls;sudo ls'").decision).toBe('deny');
     });
   });
 
