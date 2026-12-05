@@ -111,9 +111,10 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
     return { decision: 'allow', reason: 'Empty command', details: [] };
   }
 
+  const pathTampered = chainPathTampered(parsed.commands, parsed.chainAssignments);
   const details: CommandEvalDetail[] = [];
   for (const cmd of parsed.commands) {
-    details.push(evaluateCommand(cmd, config, depth, parsed.chainAssignments, cwd));
+    details.push(evaluateCommand(cmd, config, depth, parsed.chainAssignments, cwd, pathTampered));
   }
 
   // Combine: deny > ask > allow
@@ -149,6 +150,22 @@ interface EvalContext {
   depth: number;
   chain?: Map<string, ChainAssignment>;
   cwd?: string;
+  pathTampered: boolean;
+}
+
+// PATH/hash poisoning: a chain that assigns/exports PATH or runs `hash` can redirect
+// which binary a later bare command resolves to, so project-CLI classification (which
+// trusts the resolved path) must not fire. Command-name-only, deliberately conservative.
+function chainPathTampered(
+  commands: ParsedCommand[],
+  chainAssignments: Map<string, ChainAssignment>,
+): boolean {
+  if (chainAssignments.has('PATH')) return true;
+  return commands.some(
+    c =>
+      c.command === 'hash' ||
+      (c.command === 'export' && c.args.some(a => /^PATH=/.test(a))),
+  );
 }
 
 /** A rung in the decision hierarchy: returns a decision, or null to defer to the next. */
@@ -215,14 +232,15 @@ const commandRulesLayer: DecisionLayer = ({ cmd, config }) => {
 
 // Last rung before the configured default: an otherwise-unknown bare command whose
 // PATH-resolved executable lies inside the cwd's project root. Never allows under
-// defaultDecision 'deny'; with no cwd it defers (no process.cwd() fallback).
-const projectCliLayer: DecisionLayer = ({ cmd, config, cwd }) => {
-  if (!cwd) return null;
+// defaultDecision 'deny'; with no cwd, or when the chain/env tampered PATH, it defers.
+const projectCliLayer: DecisionLayer = ({ cmd, config, cwd, pathTampered }) => {
+  if (!cwd || pathTampered) return null;
   const match = resolveProjectCli(cmd, cwd, process.env);
   if (!match) return null;
-  if (config.projectCliDefault === 'allow' && config.defaultDecision !== 'deny') {
+  if (config.projectCliDefault === 'allow') {
     return { command: cmd.command, args: cmd.args, decision: 'allow', reason: 'project-cli', matchedRule: 'project-cli', realPath: match.realPath };
   }
+  if (config.defaultDecision === 'allow') return null;
   return { command: cmd.command, args: cmd.args, decision: 'ask', reason: `project CLI: ${match.realPath} (repo-built tool)`, matchedRule: 'project-cli', realPath: match.realPath };
 };
 
@@ -235,14 +253,22 @@ const PRE_LAYERS: DecisionLayer[] = [scopedAlwaysPolicy, targetPolicyLayer];
 const AUTO_ALLOW_LAYERS: DecisionLayer[] = [chainResolvedBinary, localBinary, tempDirRmLayer, chainLocalRmLayer];
 
 // Real evaluations that run regardless of defaultDecision.
-const RESOLVE_LAYERS: DecisionLayer[] = [specializedLayer, commandRulesLayer, projectCliLayer];
+const RESOLVE_LAYERS: DecisionLayer[] = [specializedLayer, commandRulesLayer];
 
-export function evaluateCommand(cmd: ParsedCommand, config: WardenConfig, depth: number = 0, chainAssignments?: Map<string, ChainAssignment>, cwd?: string): CommandEvalDetail {
-  const ctx: EvalContext = { cmd, config, depth, chain: chainAssignments, cwd };
+// Runs after RESOLVE_LAYERS (so a built-in rule or specialized evaluator always wins over
+// project-CLI classification), gated by the SAME defaultDecision==='deny' check as
+// AUTO_ALLOW_LAYERS — one boolean decides whether either group participates.
+const POST_RESOLVE_AUTO_ALLOW_LAYERS: DecisionLayer[] = [projectCliLayer];
 
-  const autoAllow = config.defaultDecision === 'deny' ? [] : AUTO_ALLOW_LAYERS;
+export function evaluateCommand(cmd: ParsedCommand, config: WardenConfig, depth: number = 0, chainAssignments?: Map<string, ChainAssignment>, cwd?: string, chainTampered: boolean = false): CommandEvalDetail {
+  const pathTampered = chainTampered || cmd.envPrefixes.some(p => /^PATH=/.test(p));
+  const ctx: EvalContext = { cmd, config, depth, chain: chainAssignments, cwd, pathTampered };
+
+  const autoAllowGated = config.defaultDecision === 'deny';
+  const autoAllow = autoAllowGated ? [] : AUTO_ALLOW_LAYERS;
+  const postResolveAutoAllow = autoAllowGated ? [] : POST_RESOLVE_AUTO_ALLOW_LAYERS;
   let result: CommandEvalDetail | null = null;
-  for (const layer of [...PRE_LAYERS, ...autoAllow, ...RESOLVE_LAYERS]) {
+  for (const layer of [...PRE_LAYERS, ...autoAllow, ...RESOLVE_LAYERS, ...postResolveAutoAllow]) {
     const r = layer(ctx);
     if (r) {
       result = r;
