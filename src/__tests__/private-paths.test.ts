@@ -532,6 +532,16 @@ describe('privatePaths: matching', () => {
       expect(g(`${fx.sibling}/*`)).toBe(false);
       expect(g('**/*.md')).toBe(false);
       expect(g('private/**')).toBe(false);
+      // The literal prefix must be cut at the last `/` before the first glob
+      // character, not at the first glob character itself: `~/b*/**` must
+      // keep `~` (the last complete directory segment, home itself), not
+      // the mid-segment `~/b`, which matches no root and misses the hit.
+      expect(g('~/b*/**')).toBe(true);
+      expect(g('~/b*/**', fx.env2)).toBe(false);
+      // No `/` before the first glob character at all: no complete
+      // directory segment to test, so the prefix check is skipped (preserved
+      // no-op behavior, not a new false positive).
+      expect(g('*/foo')).toBe(false);
       // Grep's pattern is a regex, not a path: only Glob reads it.
       expect(tool('Grep', { pattern: `${fx.privA}/**`, path: fx.pub }, fx.pub)).toBe(false);
     });

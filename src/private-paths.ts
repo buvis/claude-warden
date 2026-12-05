@@ -140,6 +140,19 @@ function mcpHit(value: unknown, hit: (p: string) => boolean): boolean {
   return false;
 }
 
+// Cuts a glob pattern's literal prefix at the last `/` before the first glob
+// metacharacter, so a mid-segment cut (e.g. `b` from `b*`) never gets treated
+// as a real, complete directory segment. Expects an already home-expanded
+// pattern (see the Glob branch below) so a `{` inside a `${HOME}` token is
+// never mistaken for a brace-glob start.
+function globLiteralPrefix(pattern: string): string | null {
+  const cut = pattern.search(/[*?[{]/);
+  const literal = cut === -1 ? pattern : pattern.slice(0, cut);
+  const lastSlash = literal.lastIndexOf('/');
+  if (lastSlash === -1) return null; // no complete directory segment at all
+  return lastSlash === 0 ? '/' : literal.slice(0, lastSlash);
+}
+
 /** Non-Bash tool_input hit test (Read/Edit/Write/MultiEdit/NotebookEdit/Grep/Glob/mcp__*). */
 export function toolPrivateHit(
   toolName: string,
@@ -167,7 +180,8 @@ export function toolPrivateHit(
       if (!/^(\/|~|\$HOME|\$\{HOME\})/.test(pattern)) return false;
       // Expand the home token before splitting on glob metacharacters - the
       // `{` in `${HOME}` would otherwise be mistaken for a brace-glob start.
-      return reaches(expandHome(pattern, env.HOME).split(/[*?[{]/)[0]);
+      const prefix = globLiteralPrefix(expandHome(pattern, env.HOME));
+      return prefix !== null && reaches(expandHome(prefix, env.HOME));
     }
   }
   if (!toolName.startsWith('mcp__')) return false;
