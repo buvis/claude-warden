@@ -3837,6 +3837,7 @@ var init_redirects = __esm({
 // src/parser.ts
 var parser_exports = {};
 __export(parser_exports, {
+  findShellCommandStringIndex: () => findShellCommandStringIndex,
   parseCommand: () => parseCommand,
   walkNode: () => walkNode
 });
@@ -12245,6 +12246,7 @@ var DEFAULT_CONFIG = {
       "doas",
       "eval",
       "mkfs",
+      "mkfs.*",
       "fdisk",
       "dd",
       "shutdown",
@@ -12826,12 +12828,15 @@ var import_path4 = require("path");
 
 // src/args.ts
 function makeCommand(command, args) {
+  const isPathQualified = command.includes("/");
+  const basename4 = isPathQualified ? command.slice(command.lastIndexOf("/") + 1) : command;
   return {
-    command,
+    command: basename4,
     originalCommand: command,
     args,
     envPrefixes: [],
-    raw: [command, ...args].join(" ")
+    raw: [command, ...args].join(" "),
+    ...isPathQualified ? { originalPath: command } : {}
   };
 }
 function skipLeadingFlags(args, spec) {
@@ -14812,10 +14817,10 @@ function evaluateXargsCommand(cmd, config, depth = 0, cwd) {
       matchedRule: "xargs:subcommand"
     };
   }
-  const isShellExec = SHELL_INTERPRETERS.has(subcommand.command) && subcommand.args.length >= 2 && subcommand.args[0] === "-c";
+  const cmdStringIndex = SHELL_INTERPRETERS.has(subcommand.command) ? findShellCommandStringIndex(subcommand.args) : -1;
   let parsed;
-  if (isShellExec) {
-    const innerResult = parseCommand(subcommand.args[1]);
+  if (cmdStringIndex !== -1 && cmdStringIndex < subcommand.args.length) {
+    const innerResult = parseCommand(subcommand.args[cmdStringIndex]);
     parsed = innerResult.parseError ? asParseResult(subcommand) : innerResult;
   } else {
     parsed = asParseResult(subcommand);
@@ -14895,10 +14900,10 @@ function evaluatePkgRunnerSubcommand(cmd, config, depth, cwd) {
     ...subResult.fromProjectConfig && { fromProjectConfig: true }
   };
 }
-var TIMEOUT_DURATION_SHAPE = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?[smhd]?$/;
+var TIMEOUT_DURATION_SHAPE = /^\s*[+-]?(?:(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|0[xX][0-9a-fA-F]+(?:\.[0-9a-fA-F]*)?(?:[pP][+-]?\d+)?|0[xX]\.[0-9a-fA-F]+(?:[pP][+-]?\d+)?|[iI][nN][fF](?:[iI][nN][iI][tT][yY])?|[nN][aA][nN])[smhd]?$/;
 var UNRESOLVABLE_INNER_TOKEN = /^[+-]?(0[xX][0-9a-fA-F]+|[\d.,]+([eE][+-]?\d+)?|inf(inity)?|nan)$/i;
-function isUnresolvableInnerToken(token) {
-  return token.includes("=") || UNRESOLVABLE_INNER_TOKEN.test(token);
+function hasAssignmentShape(token) {
+  return token.includes("=");
 }
 var RUNNER_SPECS = {
   command: {
@@ -14954,9 +14959,9 @@ var RUNNER_SPECS = {
 };
 function extractInnerCommand(innerCommand, innerArgs) {
   const subcommand = makeCommand(innerCommand, innerArgs);
-  const isShellExec = SHELL_INTERPRETERS.has(subcommand.command) && subcommand.args.length >= 2 && subcommand.args[0] === "-c";
-  if (!isShellExec) return asParseResult(subcommand);
-  const innerResult = parseCommand(subcommand.args[1]);
+  const cmdStringIndex = SHELL_INTERPRETERS.has(subcommand.command) ? findShellCommandStringIndex(subcommand.args) : -1;
+  if (cmdStringIndex === -1 || cmdStringIndex >= subcommand.args.length) return asParseResult(subcommand);
+  const innerResult = parseCommand(subcommand.args[cmdStringIndex]);
   return innerResult.parseError ? asParseResult(subcommand) : innerResult;
 }
 function unresolvedAskDetail(command, args, reasonPrefix) {
@@ -14982,13 +14987,22 @@ function skipNiceBareAdjustment(spec, args) {
   }
   return { walkArgs: args, skipped: 0 };
 }
-function skipDurationPositional(spec, args, index) {
-  if (!spec.positionalShape) return index;
-  const positional = args[index];
-  return positional !== void 0 && spec.positionalShape.test(positional) ? index + 1 : index;
+function resolveDurationPositional(spec, args, index) {
+  if (!spec.positionalShape) return { index };
+  if (index >= args.length) return { index };
+  return spec.positionalShape.test(args[index]) ? { index: index + 1 } : { ask: true };
+}
+function checkCommandLookup(command, args) {
+  if (command !== "command") return null;
+  if (args[0] === "-v" || args[0] === "-V") {
+    return { command, args, decision: "allow", reason: "command -v/-V is a lookup, not execution", matchedRule: "command:lookup" };
+  }
+  return null;
 }
 function evaluateRunnerCommand(cmd, spec, config, depth = 0, cwd) {
   const { command, args } = cmd;
+  const lookupAllow = checkCommandLookup(command, args);
+  if (lookupAllow) return lookupAllow;
   const splitStringAsk = checkEnvSplitString(spec, command, args);
   if (splitStringAsk) return splitStringAsk;
   const { walkArgs, skipped: niceAdjustmentSkipped } = skipNiceBareAdjustment(spec, args);
@@ -15005,14 +15019,20 @@ function evaluateRunnerCommand(cmd, spec, config, depth = 0, cwd) {
     }
   }
   const execMode = spec.singleStringArg ? args.slice(0, index).some((a) => a === "-x" || a === "--exec") : false;
-  index = skipDurationPositional(spec, args, index);
+  const durationResult = resolveDurationPositional(spec, args, index);
+  if ("ask" in durationResult) return unresolvedAskDetail(command, args, command);
+  index = durationResult.index;
   if (index >= args.length) return null;
-  if (isUnresolvableInnerToken(args[index])) return unresolvedAskDetail(command, args, command);
+  if (!(spec.singleStringArg && !execMode) && hasAssignmentShape(args[index])) {
+    return unresolvedAskDetail(command, args, command);
+  }
+  if (UNRESOLVABLE_INNER_TOKEN.test(args[index])) return unresolvedAskDetail(command, args, command);
   let parsed;
   if (spec.singleStringArg && !execMode) {
     const joined = args.slice(index).join(" ");
     const parseResult = parseCommand(joined);
-    parsed = parseResult.parseError ? asParseResult(makeCommand(args[index], args.slice(index + 1))) : parseResult;
+    if (parseResult.parseError) return unresolvedAskDetail(command, args, command);
+    parsed = parseResult;
   } else {
     parsed = extractInnerCommand(args[index], args.slice(index + 1));
   }
