@@ -582,6 +582,32 @@ describe('privatePaths: matching', () => {
       expect(m(deep)).toBe(true);
     });
 
+    // Wraps a path-free leaf in `levels` objects, so the leaf sits at depth `levels`.
+    const nested = (levels: number): Record<string, unknown> => {
+      let v: unknown = 'plain';
+      for (let i = 0; i < levels; i++) v = { a: v };
+      return v as Record<string, unknown>;
+    };
+    // Root object with `n` path-free scalar children.
+    const wide = (n: number): Record<string, unknown> =>
+      Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i}`, i]));
+
+    it('forces an MCP hit when the input nests past the 64-level depth cap', () => {
+      expect(tool('mcp__fs__read', nested(64))).toBe(false);
+      expect(tool('mcp__fs__read', nested(65))).toBe(true);
+    });
+
+    it('forces an MCP hit instead of crashing on a very deep MCP input', () => {
+      expect(() => tool('mcp__fs__read', nested(200_000))).not.toThrow();
+      expect(tool('mcp__fs__read', nested(200_000))).toBe(true);
+    });
+
+    it('forces an MCP hit when a wide but shallow input exceeds the node cap', () => {
+      // The root plus its children count toward the 10_000-node cap.
+      expect(tool('mcp__fs__read', wide(9_999))).toBe(false);
+      expect(tool('mcp__fs__read', wide(10_000))).toBe(true);
+    });
+
     it('flags a relative MCP path argument resolved against cwd, with or without ./', () => {
       expect(tool('mcp__fs__read', { path: 'vault/x' }, fx.base)).toBe(true);
       expect(tool('mcp__fs__read', { path: './vault/x' }, fx.base)).toBe(true);

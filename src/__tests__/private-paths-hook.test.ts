@@ -199,6 +199,99 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
     expect(output.hookSpecificOutput.permissionDecisionReason).toContain('unparseable command');
   });
 
+  describe('a thrown error inside the private-path check', () => {
+    const FORCED_REASON = '[warden] private-path: check failed, denying fail-closed';
+
+    // The hook is one bundle, so no module export can be mocked. A --require
+    // preload rewrites the bundle source as Node compiles it, inserting a
+    // throw at the top of the named function.
+    function throwIn(fn: 'commandPrivateHit' | 'toolPrivateHit'): NodeJS.ProcessEnv {
+      const preload = join(mkdtempSync(join(tmpdir(), 'warden-pp-throw-')), 'throw.cjs');
+      writeFileSync(preload, [
+        "const Module = require('module');",
+        'const orig = Module.prototype._compile;',
+        'Module.prototype._compile = function (content, filename) {',
+        `  if (filename === ${JSON.stringify(HOOK_BIN)}) {`,
+        `    const at = content.indexOf(${JSON.stringify(`function ${fn}(`)});`,
+        `    if (at === -1) throw new Error('throw-sim: ${fn} not found in bundle');`,
+        "    const brace = content.indexOf('{', at) + 1;",
+        `    content = content.slice(0, brace) + 'throw new Error("simulated ${fn} failure");' + content.slice(brace);`,
+        '  }',
+        '  return orig.call(this, content, filename);',
+        '};',
+      ].join('\n'));
+      return { NODE_OPTIONS: `--require ${preload}` };
+    }
+
+    function bareHome(): string {
+      const dir = mkdtempSync(join(tmpdir(), 'warden-pp-bare-home-'));
+      mkdirSync(join(dir, '.claude'), { recursive: true });
+      writeFileSync(join(dir, '.claude', 'warden.yaml'), 'audit: false\n');
+      return dir;
+    }
+
+    it('denies fail-closed when commandPrivateHit throws and privatePaths is configured', () => {
+      const { stdout, stderr, exitCode } = runHook({
+        tool_name: 'Bash',
+        tool_input: { command: 'ls' },
+      }, throwIn('commandPrivateHit'));
+
+      expect(exitCode).toBe(2);
+      const output = parseOutput(stdout);
+      expect(output.hookSpecificOutput.permissionDecision).toBe('deny');
+      expect(output.hookSpecificOutput.permissionDecisionReason).toBe(FORCED_REASON);
+      expect(stderr).toContain(FORCED_REASON);
+      expect(readAuditLines()).toMatchObject([{ tool: 'Bash', decision: 'deny' }]);
+    });
+
+    it('denies fail-closed when toolPrivateHit throws and privatePaths is configured', () => {
+      const { stdout, stderr, exitCode } = runHook({
+        tool_name: 'Read',
+        tool_input: { file_path: join(projectDir, 'ordinary.md') },
+      }, throwIn('toolPrivateHit'));
+
+      expect(exitCode).toBe(2);
+      const output = parseOutput(stdout);
+      expect(output.hookSpecificOutput.permissionDecision).toBe('deny');
+      expect(output.hookSpecificOutput.permissionDecisionReason).toBe(FORCED_REASON);
+      expect(stderr).toContain(FORCED_REASON);
+      expect(readAuditLines()).toMatchObject([{ tool: 'Read', decision: 'deny' }]);
+    });
+
+    it('keeps the fatal ask fallback when commandPrivateHit throws and privatePaths is not configured', () => {
+      const home = bareHome();
+      const { stdout, exitCode } = runHook({
+        tool_name: 'Bash',
+        tool_input: { command: 'ls' },
+      }, { HOME: home, ...throwIn('commandPrivateHit') });
+      rmSync(home, { recursive: true, force: true });
+
+      expect(exitCode).toBe(0);
+      const output = parseOutput(stdout);
+      expect(output.hookSpecificOutput.permissionDecision).toBe('ask');
+      expect(output.hookSpecificOutput.permissionDecisionReason)
+        .toBe('[warden] fatal: simulated commandPrivateHit failure');
+    });
+
+    it('keeps the fatal ask fallback when toolPrivateHit throws and privatePaths is not configured', () => {
+      // An empty privatePaths block: the config object exists, so the hook
+      // still calls toolPrivateHit, but no root or command is configured.
+      const home = bareHome();
+      writeFileSync(join(home, '.claude', 'warden.yaml'), 'audit: false\nprivatePaths: {}\n');
+      const { stdout, exitCode } = runHook({
+        tool_name: 'Read',
+        tool_input: { file_path: join(projectDir, 'ordinary.md') },
+      }, { HOME: home, ...throwIn('toolPrivateHit') });
+      rmSync(home, { recursive: true, force: true });
+
+      expect(exitCode).toBe(0);
+      const output = parseOutput(stdout);
+      expect(output.hookSpecificOutput.permissionDecision).toBe('ask');
+      expect(output.hookSpecificOutput.permissionDecisionReason)
+        .toBe('[warden] fatal: simulated toolPrivateHit failure');
+    });
+  });
+
   it('leaves bim create to the existing rules', () => {
     // No privatePaths hit (outside the vault) - the existing Bash rules
     // pipeline (not the private gate) decides this, exactly as before.

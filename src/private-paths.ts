@@ -131,13 +131,25 @@ const PATH_LIKE = /^(\/|~|\$HOME|\$\{HOME\}|file:\/\/)/;
 // src/private-paths.ts
 const RELATIVE_PATH_LIKE = /^(?!\w[\w+.-]*:\/\/).*\//;
 
-function mcpHit(value: unknown, hit: (p: string) => boolean): boolean {
-  if (typeof value === 'string') {
-    if (!(PATH_LIKE.test(value) || RELATIVE_PATH_LIKE.test(value))) return false;
-    return hit(value.startsWith('file://') ? value.slice('file://'.length) : value);
-  }
-  if (value && typeof value === 'object') {
-    return Object.values(value).some(v => mcpHit(v, hit));
+const MCP_WALK_MAX_DEPTH = 64;
+const MCP_WALK_MAX_NODES = 10_000; // total stack pushes across the whole walk
+
+function mcpHit(root: unknown, hit: (p: string) => boolean): boolean {
+  const stack: Array<{ value: unknown; depth: number }> = [{ value: root, depth: 0 }];
+  let visited = 0;
+  while (stack.length > 0) {
+    const { value, depth } = stack.pop()!;
+    visited++;
+    if (depth > MCP_WALK_MAX_DEPTH || visited > MCP_WALK_MAX_NODES) return true; // ask/deny
+    if (typeof value === 'string') {
+      if (!PATH_LIKE.test(value) && !RELATIVE_PATH_LIKE.test(value)) continue;
+      const p = value.startsWith('file://') ? value.slice('file://'.length) : value;
+      if (hit(p)) return true;
+      continue;
+    }
+    if (value && typeof value === 'object') {
+      for (const v of Object.values(value)) stack.push({ value: v, depth: depth + 1 });
+    }
   }
   return false;
 }

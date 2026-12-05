@@ -31,10 +31,16 @@ function buildConfigHealthNote(warnings: ConfigWarning[]): string {
 
 // Emits the ask/deny decision for a private-path hit and exits. Pulled out
 // of main() to keep it under the line-count limit - main() had grown ~75
-// lines with this inline.
-function emitPrivateDecision(config: WardenConfig, input: HookInput, host: 'claude' | 'codex'): never {
+// lines with this inline. A forcedReason (the check itself failed) skips
+// privateDecision and always denies with that reason.
+function emitPrivateDecision(
+  config: WardenConfig,
+  input: HookInput,
+  host: 'claude' | 'codex',
+  forcedReason?: string,
+): never {
   const toolName = input.tool_name ?? '';
-  const decision = privateDecision(host, process.env);
+  const decision = forcedReason !== undefined ? 'deny' : privateDecision(host, process.env);
   logPrivateDecision(config, {
     sid: input.session_id.slice(0, 12),
     host,
@@ -42,7 +48,7 @@ function emitPrivateDecision(config: WardenConfig, input: HookInput, host: 'clau
     call: input.tool_use_id ?? null,
     decision,
   });
-  const reason = `[warden] private-path: ${toolName} touches a private root`;
+  const reason = forcedReason ?? `[warden] private-path: ${toolName} touches a private root`;
   if (decision === 'deny') {
     if (config.notifyOnDeny) {
       sendNotification('Claude Warden', `Private path: ${input.tool_name}`, config);
@@ -70,6 +76,15 @@ function emitPrivateDecision(config: WardenConfig, input: HookInput, host: 'clau
   };
   process.stdout.write(JSON.stringify(output));
   process.exit(0);
+}
+
+// A private-path check threw. With privatePaths configured, deny fail-closed;
+// otherwise re-throw so main().catch keeps its ask fallback unchanged.
+function failPrivateCheck(config: WardenConfig, input: HookInput, host: 'claude' | 'codex', err: unknown): never {
+  if ((config.privatePaths?.roots.length ?? 0) > 0 || (config.privatePaths?.commands.length ?? 0) > 0) {
+    emitPrivateDecision(config, input, host, '[warden] private-path: check failed, denying fail-closed');
+  }
+  throw err;
 }
 
 function handleSessionStart(config: WardenConfig): never {
@@ -164,17 +179,25 @@ async function main() {
     // fast path and flag every unparseable command even with privatePaths
     // unconfigured.
     const parsed = parseCommand(command);
-    privateHit = commandPrivateHit(parsed, input.cwd, config.privatePaths ?? EMPTY_PRIVATE_PATHS, process.env);
+    try {
+      privateHit = commandPrivateHit(parsed, input.cwd, config.privatePaths ?? EMPTY_PRIVATE_PATHS, process.env);
+    } catch (err) {
+      failPrivateCheck(config, input, host, err);
+    }
   } else if (input.tool_name !== 'Bash' && input.tool_name) {
-    privateHit = config.privatePaths
-      ? toolPrivateHit(
-        input.tool_name,
-        (input.tool_input ?? {}) as Record<string, unknown>,
-        input.cwd,
-        config.privatePaths,
-        process.env,
-      )
-      : false;
+    try {
+      privateHit = config.privatePaths
+        ? toolPrivateHit(
+          input.tool_name,
+          (input.tool_input ?? {}) as Record<string, unknown>,
+          input.cwd,
+          config.privatePaths,
+          process.env,
+        )
+        : false;
+    } catch (err) {
+      failPrivateCheck(config, input, host, err);
+    }
   }
 
   if (privateHit) emitPrivateDecision(config, input, host);
