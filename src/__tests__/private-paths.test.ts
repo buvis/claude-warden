@@ -669,6 +669,81 @@ describe('privatePaths: matching', () => {
     });
   });
 
+  describe('recursiveSearchOperands: value-flag aware operand walk (fallback gate only)', () => {
+    // Exists on disk and doubles as the search PATTERN in most cases below.
+    // Pre-fix, a value-flag's consumed value shifted the naive
+    // filter+slice(1) split by one, so this PATTERN token was wrongly kept
+    // as a candidate root; since it exists, that wrongly suppressed the
+    // implicit-cwd fallback for an ancestor cwd (fx.home).
+    const patternFile = 'existing-pattern-file';
+
+    beforeAll(() => {
+      writeFileSync(join(fx.home, patternFile), 'p');
+    });
+
+    it('cd ~ && rg secret: a plain no-flag search is unaffected by the flag-aware walk', () => {
+      // '~' is not resolved by the parser's cd-chain tracking, so
+      // effectiveCwd falls back to the session cwd (fx.pub, outside all
+      // roots) here. This has no flags and is unaffected by this fix; it
+      // pins that the refactor leaves the plain no-operand case alone.
+      expect(bash('cd ~ && rg secret', fx.pub, fx.env)).toBe(false);
+      // From an ancestor cwd, the same no-flag search still reaches the
+      // implicit-cwd fallback via a chained cd to an absolute path.
+      expect(bash(`cd ${fx.home} && rg secret`, fx.pub, fx.env)).toBe(true);
+    });
+
+    it("rg -t md work: a value flag's consumed value must not be promoted to the pattern slot", () => {
+      writeFileSync(join(fx.home, 'work'), 'w');
+      // Pre-fix, 'md' (the -t value) was wrongly dropped as "the pattern"
+      // and 'work' (the real pattern) was wrongly kept as a candidate root;
+      // since 'work' exists on disk, that suppressed the fallback.
+      expect(bash('rg -t md work', fx.home, fx.env)).toBe(true);
+      // Run from a genuinely outside cwd, the same command never asks.
+      expect(bash('rg -t md work', fx.pub, fx.env)).toBe(false);
+    });
+
+    function genericValueFlagCases(cmdName: string, flags: string[], prefixArgs = ''): void {
+      const prefix = prefixArgs ? `${cmdName} ${prefixArgs}` : cmdName;
+      for (const flag of flags) {
+        it(`${prefix} ${flag}: its value is skipped, the pattern is not promoted to a root`, () => {
+          expect(bash(`${prefix} ${flag} someval ${patternFile}`, fx.home, fx.env)).toBe(true);
+        });
+      }
+    }
+
+    genericValueFlagCases('rg', [
+      '-e', '-g', '-t', '-T', '--type-add', '-m', '-A', '-B', '-C', '-j', '--glob', '--iglob',
+    ]);
+    genericValueFlagCases('grep', [
+      '-e', '-m', '-A', '-B', '-C', '--include', '--exclude', '--exclude-dir',
+    ], '-r');
+    genericValueFlagCases('fd', ['-e', '-E', '-t', '-d', '--max-depth']);
+
+    it('rg -f: the root-flag branch takes priority over the generic value-flag table', () => {
+      expect(bash(`rg -f ${patternFile} harmless-pattern`, fx.home, fx.env)).toBe(false);
+    });
+
+    it('grep -f: the root-flag branch takes priority over the generic value-flag table', () => {
+      expect(bash(`grep -r -f ${patternFile} harmless-pattern`, fx.home, fx.env)).toBe(false);
+    });
+
+    for (const flag of ['-C', '--base-directory', '--search-path']) {
+      it(`fd ${flag}: contributes its value as a root`, () => {
+        expect(bash(`fd ${flag} ${fx.pub} harmless-pattern`, fx.home, fx.env)).toBe(false);
+      });
+    }
+
+    for (const flag of ['-x', '-X']) {
+      it(`fd ${flag}: stops the walk (no false root from the exec'd command's own args)`, () => {
+        expect(bash(`fd harmless-pattern ${flag} ${fx.pub}`, fx.home, fx.env)).toBe(true);
+      });
+    }
+
+    it('rg --files dir: detects dir as a root', () => {
+      expect(bash(`rg --files ${fx.pub}`, fx.home, fx.env)).toBe(false);
+    });
+  });
+
   describe('privateDecision', () => {
     it('decides deny for codex and unattended', () => {
       expect(privateDecision('codex', {})).toBe('deny');

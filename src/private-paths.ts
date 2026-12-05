@@ -167,9 +167,24 @@ function isRecursive(cmd: ParsedCommand): boolean {
   return false;
 }
 
+const RG_VALUE_FLAGS = new Set([
+  '-e', '-f', '-g', '-t', '-T', '--type-add', '-m', '-A', '-B', '-C', '-j',
+  '--glob', '--iglob',
+]);
+const GREP_VALUE_FLAGS = new Set([
+  '-e', '-f', '-m', '-A', '-B', '-C', '--include', '--exclude', '--exclude-dir',
+]);
+const FD_VALUE_FLAGS = new Set(['-e', '-E', '-t', '-d', '--max-depth']);
+const FD_EXEC_FLAGS = new Set(['-x', '-X', '--exec', '--exec-batch']);
+const RG_ROOT_FLAGS = new Set(['-f']);
+const GREP_ROOT_FLAGS = new Set(['-f']);
+const FD_ROOT_FLAGS = new Set(['-C', '--base-directory', '--search-path']);
+
 // The path operands of a recursive-search command, excluding its search
 // pattern/expression - so a pattern that happens to name an existing sibling
-// file is never mistaken for an explicit search root.
+// file is never mistaken for an explicit search root. For rg/fd/grep this
+// walks the args so a value-taking flag's value is skipped instead of
+// shifting which operand is the pattern vs. a root.
 function recursiveSearchOperands(cmd: ParsedCommand): string[] {
   const name = basename(cmd.command);
   if (name === 'find') {
@@ -184,8 +199,53 @@ function recursiveSearchOperands(cmd: ParsedCommand): string[] {
   if (name === 'tree' || name === 'ls') {
     return cmd.args.filter(a => !a.startsWith('-'));
   }
-  // rg, fd: PATTERN [path...] - the first non-flag operand is the pattern.
-  return cmd.args.filter(a => !a.startsWith('-')).slice(1);
+
+  // rg, fd, grep: PATTERN [path...] - the first non-flag operand is the
+  // pattern, except for `rg --files` which has no pattern positional.
+  const valueFlags = name === 'grep' ? GREP_VALUE_FLAGS : name === 'fd' ? FD_VALUE_FLAGS : RG_VALUE_FLAGS;
+  const rootFlags = name === 'grep' ? GREP_ROOT_FLAGS : name === 'fd' ? FD_ROOT_FLAGS : RG_ROOT_FLAGS;
+  const args = cmd.args;
+  const roots: string[] = [];
+  let patternAlreadyConsumed = name === 'rg' && args.includes('--files');
+  let flagParsingDisabled = false;
+  let i = 0;
+  while (i < args.length) {
+    const a = args[i];
+
+    if (!flagParsingDisabled && a === '--') {
+      flagParsingDisabled = true;
+      i += 1;
+      continue;
+    }
+
+    if (!flagParsingDisabled) {
+      if (name === 'fd' && FD_EXEC_FLAGS.has(a)) break;
+
+      const flagKey = a.split('=')[0];
+      if (rootFlags.has(flagKey) && i + 1 < args.length) {
+        roots.push(args[i + 1]);
+        i += 2;
+        continue;
+      }
+      if (valueFlags.has(flagKey) && !a.includes('=')) {
+        i += 2;
+        continue;
+      }
+      if (a.startsWith('-')) {
+        i += 1;
+        continue;
+      }
+    }
+
+    // positional
+    if (!patternAlreadyConsumed) {
+      patternAlreadyConsumed = true;
+    } else {
+      roots.push(a);
+    }
+    i += 1;
+  }
+  return roots;
 }
 
 function exists(p: string): boolean {
