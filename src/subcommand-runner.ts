@@ -312,8 +312,17 @@ interface RunnerSpec {
   singleStringArg?: boolean;
 }
 
-/** GNU timeout's accepted DURATION shape: bare/decimal/leading-dot seconds, optional sign, optional exponent, optional unit suffix. */
-const TIMEOUT_DURATION_SHAPE = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?[smhd]?$/;
+/** GNU timeout's accepted DURATION shape (strtod-like): any leading
+ * whitespace (\s, matching glibc strtod's isspace: space, tab, LF, CR, VT,
+ * FF) and sign, decimal or hex-float mantissa (hex float may lead with a
+ * hex digit, a dot, or both; the `p` binary exponent is optional, matching
+ * glibc's strtod), inf/infinity/nan (allowing the common case
+ * variants, but NOT a blanket case-insensitive match - GNU timeout's own
+ * unit suffix is lowercase-only, so the regex must not fold its case too),
+ * and an optional lowercase s/m/h/d unit suffix - the suffix applies
+ * even to inf (infs = infinite seconds). No global /i flag.
+ */
+const TIMEOUT_DURATION_SHAPE = /^\s*[+-]?(?:(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|0[xX][0-9a-fA-F]+(?:\.[0-9a-fA-F]*)?(?:[pP][+-]?\d+)?|0[xX]\.[0-9a-fA-F]+(?:[pP][+-]?\d+)?|[iI][nN][fF](?:[iI][nN][iI][tT][yY])?|[nN][aA][nN])[smhd]?$/;
 
 /** A token that cannot be a real command name: a `KEY=VALUE` assignment GNU env would accept, or a bare numeric/hex/inf/nan literal GNU timeout would accept as a duration. Judging either as a command name would fall through to `defaultDecision`, so callers must fail safe to `ask` instead. */
 const UNRESOLVABLE_INNER_TOKEN = /^[+-]?(0[xX][0-9a-fA-F]+|[\d.,]+([eE][+-]?\d+)?|inf(inity)?|nan)$/i;
@@ -405,11 +414,16 @@ function skipNiceBareAdjustment(spec: RunnerSpec, args: string[]): { walkArgs: s
   return { walkArgs: args, skipped: 0 };
 }
 
-/** Skip the runner's single DURATION-shaped positional (timeout only); any other spec has none to skip. */
-function skipDurationPositional(spec: RunnerSpec, args: string[], index: number): number {
-  if (!spec.positionalShape) return index;
-  const positional = args[index];
-  return positional !== undefined && spec.positionalShape.test(positional) ? index + 1 : index;
+/** Resolve the runner's single DURATION-shaped positional (timeout only; a
+ * no-op for every other spec). The slot is always either consumed as a
+ * duration or rejected - never left for the inner-command extraction to
+ * misread as the command name. */
+function resolveDurationPositional(
+  spec: RunnerSpec, args: string[], index: number,
+): { index: number } | { ask: true } {
+  if (!spec.positionalShape) return { index };
+  if (index >= args.length) return { index }; // nothing to judge yet
+  return spec.positionalShape.test(args[index]) ? { index: index + 1 } : { ask: true };
 }
 
 function checkCommandLookup(command: string, args: string[]): CommandEvalDetail | null {
@@ -451,7 +465,9 @@ function evaluateRunnerCommand(cmd: ParsedCommand, spec: RunnerSpec, config: War
     ? args.slice(0, index).some(a => a === '-x' || a === '--exec')
     : false;
 
-  index = skipDurationPositional(spec, args, index);
+  const durationResult = resolveDurationPositional(spec, args, index);
+  if ('ask' in durationResult) return unresolvedAskDetail(command, args, command);
+  index = durationResult.index;
 
   if (index >= args.length) return null;
   if (!(spec.singleStringArg && !execMode) && hasAssignmentShape(args[index])) {
