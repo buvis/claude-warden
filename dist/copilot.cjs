@@ -14182,7 +14182,8 @@ function evaluateTargetPolicies(cmd, cwd, config) {
     decision: winningPolicy.decision,
     reason: winningPolicy.reason ?? `target policy (${winningPolicy.type})`,
     matchedRule: `targetPolicy:${winningPolicy.type}`,
-    resolvedFrom: cmd.resolvedFrom
+    resolvedFrom: cmd.resolvedFrom,
+    ...winningPolicy.fromProject && { fromProjectConfig: true }
   };
 }
 
@@ -14339,7 +14340,8 @@ function evaluateSSHCommand(cmd, config, targets, depth = 0) {
     args,
     decision: result.decision,
     reason: `Trusted SSH host "${host}": ${result.reason}`,
-    matchedRule: "trustedRemotes:ssh"
+    matchedRule: "trustedRemotes:ssh",
+    ...result.fromProjectConfig && { fromProjectConfig: true }
   };
 }
 var DOCKER_EXEC_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set([
@@ -14374,7 +14376,8 @@ function evaluateDockerExec(cmd, config, targets, depth = 0) {
     args,
     decision: result.decision,
     reason: `Trusted Docker container "${containerName}" (${result.reason})`,
-    matchedRule: "trustedRemotes:docker"
+    matchedRule: "trustedRemotes:docker",
+    ...result.fromProjectConfig && { fromProjectConfig: true }
   };
 }
 var KUBECTL_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set([
@@ -14430,7 +14433,8 @@ function evaluateKubectlExec(cmd, config, targets, depth = 0) {
     args,
     decision: result.decision,
     reason: `Trusted kubectl context "${context}"${pod ? `, pod "${pod}"` : ""} (${result.reason})`,
-    matchedRule: "trustedRemotes:kubectl"
+    matchedRule: "trustedRemotes:kubectl",
+    ...result.fromProjectConfig && { fromProjectConfig: true }
   };
 }
 var SPRITE_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set([
@@ -14467,7 +14471,8 @@ function evaluateSpriteExec(cmd, config, targets, depth = 0) {
     args,
     decision: result.decision,
     reason: `Trusted sprite "${spriteName}" (${result.reason})`,
-    matchedRule: "trustedRemotes:sprite"
+    matchedRule: "trustedRemotes:sprite",
+    ...result.fromProjectConfig && { fromProjectConfig: true }
   };
 }
 var FLY_SSH_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set([
@@ -14532,7 +14537,8 @@ function evaluateFlyCommand(cmd, config, targets, depth = 0) {
     args,
     decision: result.decision,
     reason: `Trusted Fly app "${app}" (${result.reason})`,
-    matchedRule: "trustedRemotes:fly"
+    matchedRule: "trustedRemotes:fly",
+    ...result.fromProjectConfig && { fromProjectConfig: true }
   };
 }
 function tryRemoteExec(cmd, config, depth) {
@@ -14637,7 +14643,8 @@ function evaluateUvCommand(cmd, config, depth = 0, cwd) {
     args,
     decision: result.decision,
     reason: `uv run: ${result.reason}`,
-    matchedRule: "uv:run"
+    matchedRule: "uv:run",
+    ...result.fromProjectConfig && { fromProjectConfig: true }
   };
 }
 var XARGS_SHORT_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set(["E", "I", "L", "n", "P", "s", "S", "d", "a"]);
@@ -14742,7 +14749,8 @@ function evaluateXargsCommand(cmd, config, depth = 0, cwd) {
     args,
     decision: result.decision,
     reason: `xargs subcommand "${subcommand.command}": ${result.reason}`,
-    matchedRule: "xargs:subcommand"
+    matchedRule: "xargs:subcommand",
+    ...result.fromProjectConfig && { fromProjectConfig: true }
   };
 }
 function parseFindExecCommands(args) {
@@ -14783,10 +14791,10 @@ function evaluateFindCommand(cmd, config, depth = 0, cwd) {
   for (const execCmd of execCommands) {
     const result = evaluate(asParseResult(execCmd), config, depth + 1, cwd);
     if (result.decision === "deny") {
-      return { command, args, decision: "deny", reason: `find -exec: ${result.reason}`, matchedRule: "find:exec" };
+      return { command, args, decision: "deny", reason: `find -exec: ${result.reason}`, matchedRule: "find:exec", ...result.fromProjectConfig && { fromProjectConfig: true } };
     }
     if (result.decision === "ask") {
-      return { command, args, decision: "ask", reason: `find -exec: ${result.reason}`, matchedRule: "find:exec" };
+      return { command, args, decision: "ask", reason: `find -exec: ${result.reason}`, matchedRule: "find:exec", ...result.fromProjectConfig && { fromProjectConfig: true } };
     }
   }
   return { command, args, decision: "allow", reason: "find -exec commands are safe", matchedRule: "find:exec" };
@@ -14806,7 +14814,8 @@ function evaluatePkgRunnerSubcommand(cmd, config, depth, cwd) {
     args,
     decision: subResult.decision,
     reason: `${command} ${subcmd}: ${subResult.reason}`,
-    matchedRule: `${command}:subcommand`
+    matchedRule: `${command}:subcommand`,
+    ...subResult.fromProjectConfig && { fromProjectConfig: true }
   };
 }
 var TIMEOUT_DURATION_SHAPE = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?[smhd]?$/;
@@ -14937,7 +14946,8 @@ function evaluateRunnerCommand(cmd, spec, config, depth = 0, cwd) {
     args,
     decision: result.decision,
     reason: `${command} "${innerName}": ${result.reason}`,
-    matchedRule: `${command}:subcommand`
+    matchedRule: `${command}:subcommand`,
+    ...result.fromProjectConfig && { fromProjectConfig: true }
   };
 }
 function trySubcommandRunner(cmd, config, depth, cwd) {
@@ -15536,7 +15546,8 @@ function evaluate(parsed, config, depth = 0, cwd) {
     return {
       decision: "deny",
       reason: denied.map((d) => `${d.command}: ${d.reason}`).join("; "),
-      details
+      details,
+      ...denied.every((d) => d.fromProjectConfig) && { fromProjectConfig: true }
     };
   }
   if (decisions.includes("ask")) {
@@ -15544,7 +15555,8 @@ function evaluate(parsed, config, depth = 0, cwd) {
     return {
       decision: "ask",
       reason: asked.map((d) => `${d.command}: ${d.reason}`).join("; "),
-      details
+      details,
+      ...asked.every((d) => d.fromProjectConfig) && { fromProjectConfig: true }
     };
   }
   return { decision: "allow", reason: "ok", details };
