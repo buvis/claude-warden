@@ -13206,10 +13206,11 @@ function resolveTarget(target, base, env, assignments) {
   if (base === null) return null;
   return realpathLenient((0, import_path3.join)(base, homed));
 }
-var NO_SCOPE_REASON = "enforce_write_scope: no usable write scope (every candidate root was $HOME or above); refusing all writes";
-function writeScopeBreach(commands, roots, cwd, env = process.env, assignments = /* @__PURE__ */ new Map()) {
+function cdChainBases(commands, cwd, env, assignments) {
+  const bases = [];
   let base = realpathLenient(cwd);
   for (const cmd of commands) {
+    bases.push(base);
     if (cmd.command === "cd" || cmd.command === "pushd") {
       const arg = cmd.args.find((a) => a === "-" || a !== "" && !a.startsWith("-"));
       if (cmd.command === "cd" && arg === void 0) {
@@ -13219,12 +13220,19 @@ function writeScopeBreach(commands, roots, cwd, env = process.env, assignments =
       } else {
         base = resolveTarget(arg, base, env, assignments);
       }
-      continue;
-    }
-    if (cmd.command === "popd") {
+    } else if (cmd.command === "popd") {
       base = null;
-      continue;
     }
+  }
+  return bases;
+}
+var NO_SCOPE_REASON = "enforce_write_scope: no usable write scope (every candidate root was $HOME or above); refusing all writes";
+function writeScopeBreach(commands, roots, cwd, env = process.env, assignments = /* @__PURE__ */ new Map()) {
+  const bases = cdChainBases(commands, cwd, env, assignments);
+  for (let i = 0; i < commands.length; i++) {
+    const cmd = commands[i];
+    if (cmd.command === "cd" || cmd.command === "pushd" || cmd.command === "popd") continue;
+    const base = bases[i];
     for (const target of writeTargets(cmd)) {
       if (roots.length === 0) return NO_SCOPE_REASON;
       const resolved = resolveTarget(target, base, env, assignments);
@@ -13483,19 +13491,21 @@ function exists(p) {
     return false;
   }
 }
-function singleCommandHit(cmd, sessionCwd, config, env) {
-  const cwd = cmd.effectiveCwd ?? sessionCwd;
+function singleCommandHit(cmd, base, config, env) {
+  const unknownBase = base === null && config.roots.length > 0;
+  const cwd = base ?? "/";
   const cls = (p) => classifyPath(p, cwd, config, env);
   if (cmd.originalPath?.includes("/") && cls(cmd.originalPath) === "inside") return true;
   const flagValues = cmd.args.filter((a) => a.startsWith("-") && a.includes("=")).map((a) => a.slice(a.indexOf("=") + 1));
-  const operands2 = [
-    ...cmd.args,
-    ...flagValues,
-    ...cmd.writeRedirects ?? [],
-    ...cmd.readRedirects ?? []
-  ];
+  const redirects = [...cmd.writeRedirects ?? [], ...cmd.readRedirects ?? []];
+  const operands2 = [...cmd.args, ...flagValues, ...redirects];
+  if (unknownBase) {
+    if (isRecursive(cmd)) return true;
+    if (redirects.some((p) => !PATH_LIKE.test(p))) return true;
+    if (operands2.some((p) => !PATH_LIKE.test(p) && RELATIVE_PATH_LIKE.test(p))) return true;
+  }
   if (operands2.some((p) => cls(p) === "inside")) return true;
-  if (isRecursive(cmd)) {
+  if (!unknownBase && isRecursive(cmd)) {
     if (cmd.args.some((a) => cls(a) === "above")) return true;
     const hasPathArg = recursiveSearchOperands(cmd).some((a) => exists((0, import_path4.resolve)(cwd, expandHome2(a, env.HOME))));
     if (!hasPathArg && cls(cwd) !== "outside") return true;
@@ -13511,7 +13521,8 @@ function singleCommandHit(cmd, sessionCwd, config, env) {
 function commandPrivateHit(parsed, cwd, config, env) {
   if (config.roots.length === 0 && config.commands.length === 0) return false;
   if (parsed.parseError) return true;
-  return parsed.commands.some((cmd) => singleCommandHit(cmd, cwd, config, env)) || parsed.subshellCommands.some((s) => commandPrivateHit(parseCommand(s), cwd, config, env));
+  const bases = cdChainBases(parsed.commands, cwd, env, parsed.chainAssignments);
+  return parsed.commands.some((cmd, i) => singleCommandHit(cmd, bases[i], config, env)) || parsed.subshellCommands.some((s) => commandPrivateHit(parseCommand(s), cwd, config, env));
 }
 function privateDecision(host, env, bypassPermissions = false) {
   if (host === "codex" || bypassPermissions) return "deny";

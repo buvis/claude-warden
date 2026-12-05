@@ -13192,10 +13192,11 @@ function resolveTarget(target, base, env, assignments) {
   if (base === null) return null;
   return realpathLenient((0, import_path3.join)(base, homed));
 }
-var NO_SCOPE_REASON = "enforce_write_scope: no usable write scope (every candidate root was $HOME or above); refusing all writes";
-function writeScopeBreach(commands, roots, cwd, env = process.env, assignments = /* @__PURE__ */ new Map()) {
+function cdChainBases(commands, cwd, env, assignments) {
+  const bases = [];
   let base = realpathLenient(cwd);
   for (const cmd of commands) {
+    bases.push(base);
     if (cmd.command === "cd" || cmd.command === "pushd") {
       const arg = cmd.args.find((a) => a === "-" || a !== "" && !a.startsWith("-"));
       if (cmd.command === "cd" && arg === void 0) {
@@ -13205,12 +13206,19 @@ function writeScopeBreach(commands, roots, cwd, env = process.env, assignments =
       } else {
         base = resolveTarget(arg, base, env, assignments);
       }
-      continue;
-    }
-    if (cmd.command === "popd") {
+    } else if (cmd.command === "popd") {
       base = null;
-      continue;
     }
+  }
+  return bases;
+}
+var NO_SCOPE_REASON = "enforce_write_scope: no usable write scope (every candidate root was $HOME or above); refusing all writes";
+function writeScopeBreach(commands, roots, cwd, env = process.env, assignments = /* @__PURE__ */ new Map()) {
+  const bases = cdChainBases(commands, cwd, env, assignments);
+  for (let i = 0; i < commands.length; i++) {
+    const cmd = commands[i];
+    if (cmd.command === "cd" || cmd.command === "pushd" || cmd.command === "popd") continue;
+    const base = bases[i];
     for (const target of writeTargets(cmd)) {
       if (roots.length === 0) return NO_SCOPE_REASON;
       const resolved = resolveTarget(target, base, env, assignments);
