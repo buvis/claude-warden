@@ -1134,4 +1134,34 @@ describe('records input redirect targets', () => {
     expect(result.commands[0].command).toBe('script.sh');
     expect(result.commands[0].readRedirects).toEqual(['in.txt']);
   });
+
+  it('records readRedirects for a bare input redirect with no command', () => {
+    const result = parseCommand('< a.txt');
+    expect(result.commands).toHaveLength(1);
+    expect(result.commands[0].command).toBe('');
+    expect(result.commands[0].readRedirects).toEqual(['a.txt']);
+  });
+
+  it('records readRedirects for a bare fd-numbered input redirect with no command', () => {
+    const result = parseCommand('0< a.txt');
+    expect(result.commands).toHaveLength(1);
+    expect(result.commands[0].readRedirects).toEqual(['a.txt']);
+  });
+
+  it('records readRedirects alongside writeRedirects on a bare mixed redirect with no command', () => {
+    const result = parseCommand('< in.txt > out.txt');
+    expect(result.commands).toHaveLength(1);
+    expect(result.commands[0].readRedirects).toEqual(['in.txt']);
+    expect(result.commands[0].writeRedirects).toEqual(['out.txt']);
+  });
+
+  it('extracts the command text inside $(< f) as a subshell command for recursive parsing', () => {
+    const result = parseCommand('echo $(< a.txt)');
+    expect(result.hasSubshell).toBe(true);
+    expect(result.subshellCommands).toEqual(['< a.txt']);
+  });
+
+  it('does not treat a herestring operand as a readRedirects target (preserved)', () => {
+    expect(parseCommand('cat <<< in.txt').commands[0].readRedirects).toBeUndefined();
+  });
 });

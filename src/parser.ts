@@ -129,6 +129,20 @@ function bareRedirectTargets(slice: string): string[] {
   return targets;
 }
 
+// Extract redirect targets from a source slice unbash reduced to no command
+// (a bare `< f`). Mirrors BARE_REDIRECT_RE/bareRedirectTargets above, for the
+// read-side operators; a herestring (`<<<`) is a string value, not a path,
+// and is excluded by requiring no adjacent `<`.
+const BARE_READ_REDIRECT_RE = /(?:\d+)?(?<!<)(?:<>|<&|<)(?!<)\s*("[^"]*"|'[^']*'|[^\s;&|<>]+)/g;
+function bareReadRedirectTargets(slice: string): string[] {
+  const targets: string[] = [];
+  for (const m of slice.matchAll(BARE_READ_REDIRECT_RE)) {
+    const raw = m[1].replace(/^["']|["']$/g, '');
+    if (raw && !/^(\d+|-)$/.test(raw)) targets.push(raw);
+  }
+  return targets;
+}
+
 /** Files a redirect list writes to; fd duplications (`2>&1`, `>&-`) are not files. */
 function writeRedirectTargets(redirects: Redirect[]): string[] {
   const targets: string[] = [];
@@ -486,11 +500,15 @@ export function walkNode(node: Node, result: WalkResult): void {
         // without this a bare redirect parsed to zero commands and evaluated as
         // "Empty command: allow".
         const bareWrites = writeRedirectTargets(cmd.redirects);
-        if (bareWrites.length > 0) {
-          result.commands.push({
+        const bareReads = readRedirectTargets(cmd.redirects);
+        if (bareWrites.length > 0 || bareReads.length > 0) {
+          const synthetic: ParsedCommand = {
             command: '', originalCommand: '', args: [], envPrefixes: [],
-            raw: bareWrites.join(' '), writeRedirects: bareWrites,
-          });
+            raw: [...bareWrites, ...bareReads].join(' '),
+          };
+          if (bareWrites.length > 0) synthetic.writeRedirects = bareWrites;
+          if (bareReads.length > 0) synthetic.readRedirects = bareReads;
+          result.commands.push(synthetic);
         }
         break;
       }
@@ -780,12 +798,17 @@ export function parseCommand(input: string): ParseResult {
     // targets from the statement's own source slice so the fence still sees the
     // file the shell would truncate/create.
     if (result.commands.length === before && typeof stmt.pos === 'number' && typeof stmt.end === 'number') {
-      const bareWrites = bareRedirectTargets(preprocessed.slice(stmt.pos, stmt.end));
-      if (bareWrites.length > 0) {
-        result.commands.push({
+      const slice = preprocessed.slice(stmt.pos, stmt.end);
+      const bareWrites = bareRedirectTargets(slice);
+      const bareReads = bareReadRedirectTargets(slice);
+      if (bareWrites.length > 0 || bareReads.length > 0) {
+        const synthetic: ParsedCommand = {
           command: '', originalCommand: '', args: [], envPrefixes: [],
-          raw: bareWrites.join(' '), writeRedirects: bareWrites,
-        });
+          raw: [...bareWrites, ...bareReads].join(' '),
+        };
+        if (bareWrites.length > 0) synthetic.writeRedirects = bareWrites;
+        if (bareReads.length > 0) synthetic.readRedirects = bareReads;
+        result.commands.push(synthetic);
       }
     }
   }

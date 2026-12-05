@@ -553,6 +553,18 @@ describe('privatePaths: matching', () => {
       expect(bash(`cat ${notes} ${secret} ${notes}`)).toBe(true);
       expect(bash(`wc -l < ${secret}`)).toBe(true);
       expect(bash(`wc -l < ${notes}`)).toBe(false);
+      // Preserved: a named command's own `<` / `0<` redirect already asked
+      // before the bare-redirect fix; these pin that existing behavior.
+      expect(bash(`cat < ${secret}`)).toBe(true);
+      expect(bash(`cat 0< ${secret}`)).toBe(true);
+      // A bare `< f` with no command still asks for a private target.
+      expect(bash(`< ${secret}`)).toBe(true);
+      expect(bash(`< ${notes}`)).toBe(false);
+      // Inside $(< f) command substitution, re-parsed via subshellCommands.
+      expect(bash(`echo $(< ${secret})`)).toBe(true);
+      expect(bash(`echo $(< ${notes})`)).toBe(false);
+      // Out of scope: a herestring operand is a string value, not a path.
+      expect(bash(`cat <<< ${secret}`)).toBe(false);
       expect(bash(`echo hi > ${join(fx.privB, 'out.txt')}`)).toBe(true);
       expect(bash(`echo hi > ${join(fx.pub, 'out.txt')}`)).toBe(false);
       expect(bash(`grep --file=${secret} x`)).toBe(true);
