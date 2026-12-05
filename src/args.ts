@@ -121,11 +121,6 @@ export interface TargetWalkResult {
   remaining: string[];
 }
 
-/**
- * Walk a remote-exec CLI's argv to locate its target token and the remaining
- * command argv, per a declarative per-CLI spec.
- * Shared by ssh, docker exec, kubectl exec, sprite exec, and fly ssh console.
- */
 /** Resolves a flag's canonical capture key: the alias group's first member, or the flag itself. */
 function canonicalCaptureKey(flag: string, groups?: Set<string>[]): string {
   for (const group of groups ?? []) {
@@ -175,6 +170,11 @@ function consumeFlagToken(
   return i + 1;
 }
 
+/**
+ * Walk a remote-exec CLI's argv to locate its target token and the remaining
+ * command argv, per a declarative per-CLI spec.
+ * Shared by ssh, docker exec, kubectl exec, sprite exec, and fly ssh console.
+ */
 export function walkToTarget(args: string[], spec: TargetWalkSpec): TargetWalkResult {
   let found = !spec.stopTokens;
   let prefixSeen = !spec.prefixToken;

@@ -408,7 +408,7 @@ describe('walkToTarget - trailing valueless capture flag deletes the stale captu
   });
 
   it('sprite: -s trusted -s leaves no stale captured value', () => {
-    const r = walk(['-s', 'trusted', '-s', 'exec', 'host'], SPRITE);
+    const r = walk(['-s', 'trusted', '-s'], SPRITE);
     expect(r.captured.has('-s')).toBe(false);
   });
 
