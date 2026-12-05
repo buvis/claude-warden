@@ -2,12 +2,15 @@ import type { ParsedCommand } from './types';
 
 /** Build a bare ParsedCommand from a command name + args (no env/path metadata). */
 export function makeCommand(command: string, args: string[]): ParsedCommand {
+  const isPathQualified = command.includes('/');
+  const basename = isPathQualified ? command.slice(command.lastIndexOf('/') + 1) : command;
   return {
-    command,
+    command: basename,
     originalCommand: command,
     args,
     envPrefixes: [],
     raw: [command, ...args].join(' '),
+    ...(isPathQualified ? { originalPath: command } : {}),
   };
 }
 
