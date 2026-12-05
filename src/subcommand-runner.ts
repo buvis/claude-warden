@@ -319,8 +319,12 @@ const TIMEOUT_DURATION_SHAPE = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?[smhd]?$/;
 /** A token that cannot be a real command name: a `KEY=VALUE` assignment GNU env would accept, or a bare numeric/hex/inf/nan literal GNU timeout would accept as a duration. Judging either as a command name would fall through to `defaultDecision`, so callers must fail safe to `ask` instead. */
 const UNRESOLVABLE_INNER_TOKEN = /^[+-]?(0[xX][0-9a-fA-F]+|[\d.,]+([eE][+-]?\d+)?|inf(inity)?|nan)$/i;
 
-function isUnresolvableInnerToken(token: string): boolean {
-  return token.includes('=') || UNRESOLVABLE_INNER_TOKEN.test(token);
+/** A `KEY=VALUE`-shaped token: never a real command name when it occupies
+ * the inner-command slot directly (not inside a singleStringArg body, where
+ * it may legitimately be one of the wrapped command's own arguments — see
+ * `watch 'dd if=/dev/zero of=/dev/sda'`). */
+function hasAssignmentShape(token: string): boolean {
+  return token.includes('=');
 }
 
 const RUNNER_SPECS: Record<string, RunnerSpec> = {
@@ -441,13 +445,17 @@ function evaluateRunnerCommand(cmd: ParsedCommand, spec: RunnerSpec, config: War
   index = skipDurationPositional(spec, args, index);
 
   if (index >= args.length) return null;
-  if (isUnresolvableInnerToken(args[index])) return unresolvedAskDetail(command, args, command);
+  if (!(spec.singleStringArg && !execMode) && hasAssignmentShape(args[index])) {
+    return unresolvedAskDetail(command, args, command);
+  }
+  if (UNRESOLVABLE_INNER_TOKEN.test(args[index])) return unresolvedAskDetail(command, args, command);
 
   let parsed: ParseResult;
   if (spec.singleStringArg && !execMode) {
     const joined = args.slice(index).join(' ');
     const parseResult = parseCommand(joined);
-    parsed = parseResult.parseError ? asParseResult(makeCommand(args[index], args.slice(index + 1))) : parseResult;
+    if (parseResult.parseError) return unresolvedAskDetail(command, args, command);
+    parsed = parseResult;
   } else {
     parsed = extractInnerCommand(args[index], args.slice(index + 1));
   }
