@@ -379,11 +379,9 @@ describe('privatePaths: matching', () => {
       expect(tool('Read', { file_path: 'secret.txt' }, fx.pub)).toBe(false);
       expect(bash('cat secret.txt', fx.privA)).toBe(true);
       expect(bash('cat secret.txt', fx.pub)).toBe(false);
-      // A command's own effectiveCwd overrides the session cwd.
-      const inPriv = { ...makeCommand('cat', ['secret.txt']), effectiveCwd: fx.privA };
-      const inPub = { ...makeCommand('cat', ['secret.txt']), effectiveCwd: fx.pub };
-      expect(hitParsed(result([inPriv]), fx.pub)).toBe(true);
-      expect(hitParsed(result([inPub]), fx.privA)).toBe(false);
+      // The per-command base now comes from cdChainBases, never from the
+      // parser's own effectiveCwd - see private-paths-cd.test.ts for the
+      // chain-tracking table that replaced this override.
     });
 
     it('flags tilde and HOME forms', () => {

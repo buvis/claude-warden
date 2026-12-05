@@ -3,7 +3,7 @@ import { basename, isAbsolute, join, resolve } from 'path';
 import { skipLeadingFlags } from './args';
 import { parseCommand } from './parser';
 import type { ParsedCommand, ParseResult } from './types';
-import { realpathLenient as realpathFollow } from './write-scope';
+import { cdChainBases, realpathLenient as realpathFollow } from './write-scope';
 
 export interface PrivateCommandRule {
   command: string;
@@ -308,23 +308,36 @@ function exists(p: string): boolean {
 
 function singleCommandHit(
   cmd: ParsedCommand,
-  sessionCwd: string,
+  base: string | null,
   config: PrivatePathsConfig,
   env: NodeJS.ProcessEnv,
 ): boolean {
-  const cwd = cmd.effectiveCwd ?? sessionCwd;
+  // An unfollowable cd leaves the directory unknown, so anything resolved
+  // against it fails closed. With no root configured there is no directory to
+  // be wrong about, so the arm stays inert.
+  const unknownBase = base === null && config.roots.length > 0;
+  // On the unknown-base arm only absolute/`~` candidates are classified, and
+  // for those classifyPath never uses its cwd argument.
+  const cwd = base ?? '/';
   const cls = (p: string) => classifyPath(p, cwd, config, env);
   // A bare command name is a PATH lookup, not a cwd-relative file.
   if (cmd.originalPath?.includes('/') && cls(cmd.originalPath) === 'inside') return true;
   const flagValues = cmd.args
     .filter(a => a.startsWith('-') && a.includes('='))
     .map(a => a.slice(a.indexOf('=') + 1));
-  const operands = [
-    ...cmd.args, ...flagValues, ...(cmd.writeRedirects ?? []), ...(cmd.readRedirects ?? []),
-  ];
+  const redirects = [...(cmd.writeRedirects ?? []), ...(cmd.readRedirects ?? [])];
+  const operands = [...cmd.args, ...flagValues, ...redirects];
+  if (unknownBase) {
+    // A recursive search from an unknown directory may descend into a root.
+    if (isRecursive(cmd)) return true;
+    // A redirect operand is always a path, so a relative one counts even
+    // without a slash; any other operand must look like a relative path.
+    if (redirects.some(p => !PATH_LIKE.test(p))) return true;
+    if (operands.some(p => !PATH_LIKE.test(p) && RELATIVE_PATH_LIKE.test(p))) return true;
+  }
   if (operands.some(p => cls(p) === 'inside')) return true;
 
-  if (isRecursive(cmd)) {
+  if (!unknownBase && isRecursive(cmd)) {
     if (cmd.args.some(a => cls(a) === 'above')) return true;
     const hasPathArg = recursiveSearchOperands(cmd).some(a => exists(resolve(cwd, expandHome(a, env.HOME))));
     if (!hasPathArg && cls(cwd) !== 'outside') return true;
@@ -348,8 +361,9 @@ export function commandPrivateHit(
 ): boolean {
   if (config.roots.length === 0 && config.commands.length === 0) return false;
   if (parsed.parseError) return true;
+  const bases = cdChainBases(parsed.commands, cwd, env, parsed.chainAssignments);
   return (
-    parsed.commands.some(cmd => singleCommandHit(cmd, cwd, config, env)) ||
+    parsed.commands.some((cmd, i) => singleCommandHit(cmd, bases[i], config, env)) ||
     parsed.subshellCommands.some(s => commandPrivateHit(parseCommand(s), cwd, config, env))
   );
 }

@@ -371,6 +371,41 @@ function resolveTarget(
   return realpathLenient(join(base, homed));
 }
 
+/**
+ * The effective cwd in force for each command in `commands`, by index.
+ * `null` means unknown: the chain contains a cd this walker cannot follow
+ * (`cd -`, `pushd` with no dir, `popd`, an unresolved `$VAR`), so every later
+ * relative path must fail closed. Index i is the base BEFORE commands[i] runs,
+ * so a `cd` command's own entry is its pre-cd base.
+ */
+export function cdChainBases(
+  commands: ParsedCommand[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  assignments: Map<string, ChainAssignment>,
+): (string | null)[] {
+  const bases: (string | null)[] = [];
+  let base: string | null = realpathLenient(cwd);
+  for (const cmd of commands) {
+    bases.push(base);
+    if (cmd.command === 'cd' || cmd.command === 'pushd') {
+      // First operand that is a directory: `-` (previous dir) or a non-flag.
+      // positionals() would drop the literal `-`, so scan the raw args.
+      const arg = cmd.args.find(a => a === '-' || (a !== '' && !a.startsWith('-')));
+      if (cmd.command === 'cd' && arg === undefined) {
+        base = realpathLenient(homeOf(env)); // bare `cd` -> $HOME (out of scope; caught on write)
+      } else if (arg === undefined || arg === '-') {
+        base = null; // `cd -`/`pushd` with no dir: cannot follow the destination
+      } else {
+        base = resolveTarget(arg, base, env, assignments);
+      }
+    } else if (cmd.command === 'popd') {
+      base = null;
+    }
+  }
+  return bases;
+}
+
 const NO_SCOPE_REASON =
   'enforce_write_scope: no usable write scope (every candidate root was $HOME or above); refusing all writes';
 
@@ -389,22 +424,13 @@ export function writeScopeBreach(
   env: NodeJS.ProcessEnv = process.env,
   assignments: Map<string, ChainAssignment> = new Map(),
 ): string | null {
-  let base: string | null = realpathLenient(cwd);
-  for (const cmd of commands) {
-    if (cmd.command === 'cd' || cmd.command === 'pushd') {
-      // First operand that is a directory: `-` (previous dir) or a non-flag.
-      // positionals() would drop the literal `-`, so scan the raw args.
-      const arg = cmd.args.find(a => a === '-' || (a !== '' && !a.startsWith('-')));
-      if (cmd.command === 'cd' && arg === undefined) {
-        base = realpathLenient(homeOf(env)); // bare `cd` -> $HOME (out of scope; caught on write)
-      } else if (arg === undefined || arg === '-') {
-        base = null; // `cd -`/`pushd` with no dir: cannot follow the destination
-      } else {
-        base = resolveTarget(arg, base, env, assignments);
-      }
-      continue;
-    }
-    if (cmd.command === 'popd') { base = null; continue; }
+  const bases = cdChainBases(commands, cwd, env, assignments);
+  for (let i = 0; i < commands.length; i++) {
+    const cmd = commands[i];
+    // A directory-change command owns no write target: its own redirect is
+    // never judged (unchanged behavior - `cd /x > out.txt` stays allowed).
+    if (cmd.command === 'cd' || cmd.command === 'pushd' || cmd.command === 'popd') continue;
+    const base = bases[i];
     for (const target of writeTargets(cmd)) {
       if (roots.length === 0) return NO_SCOPE_REASON;
       const resolved = resolveTarget(target, base, env, assignments);
