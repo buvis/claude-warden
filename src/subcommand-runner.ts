@@ -412,8 +412,19 @@ function skipDurationPositional(spec: RunnerSpec, args: string[], index: number)
   return positional !== undefined && spec.positionalShape.test(positional) ? index + 1 : index;
 }
 
+function checkCommandLookup(command: string, args: string[]): CommandEvalDetail | null {
+  if (command !== 'command') return null;
+  if (args[0] === '-v' || args[0] === '-V') {
+    return { command, args, decision: 'allow', reason: 'command -v/-V is a lookup, not execution', matchedRule: 'command:lookup' };
+  }
+  return null;
+}
+
 function evaluateRunnerCommand(cmd: ParsedCommand, spec: RunnerSpec, config: WardenConfig, depth: number = 0, cwd?: string): CommandEvalDetail | null {
   const { command, args } = cmd;
+
+  const lookupAllow = checkCommandLookup(command, args);
+  if (lookupAllow) return lookupAllow;
 
   const splitStringAsk = checkEnvSplitString(spec, command, args);
   if (splitStringAsk) return splitStringAsk;
