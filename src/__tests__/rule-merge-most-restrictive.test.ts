@@ -1,0 +1,158 @@
+import { describe, it, expect } from 'vitest';
+import { collectMergedRule, evaluateCommand } from '../evaluator';
+import { DEFAULT_CONFIG } from '../defaults';
+import type { WardenConfig, ConfigLayer, ParsedCommand, ArgPattern, ChainAssignment } from '../types';
+
+function layer(overrides: Partial<ConfigLayer> = {}): ConfigLayer {
+  return { alwaysAllow: [], alwaysDeny: [], rules: [], ...overrides };
+}
+
+function config(layers: ConfigLayer[]): WardenConfig {
+  return { ...structuredClone(DEFAULT_CONFIG), layers, targetPolicies: [], trustedRemotes: [], defaultDecision: 'ask' };
+}
+
+function cmd(command: string, args: string[], extra: Partial<ParsedCommand> = {}): ParsedCommand {
+  return { command, originalCommand: command, args, envPrefixes: [], raw: [command, ...args].join(' '), ...extra };
+}
+
+describe('collectMergedRule: default merge is most-restrictive', () => {
+  const userDeny = layer({ rules: [{ command: 'widget', default: 'deny' }] });
+  // filterProjectLayer shape: project rule carries no `default` key.
+  const projectNoDefault = layer({
+    fromProject: true,
+    rules: [{ command: 'widget', argPatterns: [] }],
+  });
+
+  it('keeps the user deny default when the project layer is scanned first', () => {
+    const merged = collectMergedRule(cmd('widget', []), config([projectNoDefault, userDeny]));
+    expect(merged?.default).toBe('deny');
+    expect(merged?.defaultFromProject).toBe(false);
+  });
+
+  it('keeps the user deny default when the user layer is scanned first', () => {
+    const merged = collectMergedRule(cmd('widget', []), config([userDeny, projectNoDefault]));
+    expect(merged?.default).toBe('deny');
+    expect(merged?.defaultFromProject).toBe(false);
+  });
+
+  it('a project ask default cannot weaken a lower-layer deny default', () => {
+    const projectAsk = layer({ fromProject: true, rules: [{ command: 'widget', default: 'ask' }] });
+    const merged = collectMergedRule(cmd('widget', []), config([projectAsk, userDeny]));
+    expect(merged?.default).toBe('deny');
+  });
+});
+
+describe('argPattern merge: most-restrictive matching pattern wins across layers', () => {
+  const allowLayer = layer({
+    fromProject: true,
+    rules: [{ command: 'widget', default: 'ask', argPatterns: [{ match: { anyArgMatches: ['^go$'] }, decision: 'allow' }] }],
+  });
+  const denyLayer = layer({
+    rules: [{ command: 'widget', default: 'ask', argPatterns: [{ match: { anyArgMatches: ['^go$'] }, decision: 'deny' }] }],
+  });
+
+  it('denies when the allow layer is scanned first', () => {
+    const result = evaluateCommand(cmd('widget', ['go']), config([allowLayer, denyLayer]));
+    expect(result.decision).toBe('deny');
+    expect(result.fromProjectConfig).toBeUndefined();
+  });
+
+  it('denies when the deny layer is scanned first', () => {
+    const result = evaluateCommand(cmd('widget', ['go']), config([denyLayer, allowLayer]));
+    expect(result.decision).toBe('deny');
+  });
+
+  it('tags project provenance when the winning pattern came from the project layer', () => {
+    const projectDeny = layer({
+      fromProject: true,
+      rules: [{ command: 'widget', argPatterns: [{ match: { anyArgMatches: ['^go$'] }, decision: 'deny' }] }],
+    });
+    const userAllow = layer({
+      rules: [{ command: 'widget', argPatterns: [{ match: { anyArgMatches: ['^go$'] }, decision: 'allow' }] }],
+    });
+    const result = evaluateCommand(cmd('widget', ['go']), config([projectDeny, userAllow]));
+    expect(result.decision).toBe('deny');
+    expect(result.fromProjectConfig).toBe(true);
+  });
+});
+
+describe('rm auto-allow layers never fire over a lower-layer deny pattern', () => {
+  const projectRmAsk = layer({ fromProject: true, rules: [{ command: 'rm', default: 'ask' }] });
+
+  it('temp-dir rm cleanup falls through to deny', () => {
+    const userRmDeny = layer({
+      rules: [{ command: 'rm', argPatterns: [{ match: { anyArgMatches: ['^build$'] }, decision: 'deny' }] }],
+    });
+    const result = evaluateCommand(
+      cmd('rm', ['-rf', 'build'], { effectiveCwd: '/tmp/work' }),
+      config([projectRmAsk, userRmDeny]),
+    );
+    expect(result.matchedRule).not.toBe('tempDirRm');
+    expect(result.decision).toBe('deny');
+  });
+
+  it('chain-local rm cleanup falls through to deny', () => {
+    const userRmDeny = layer({
+      rules: [{ command: 'rm', argPatterns: [{ match: { argsMatch: ['^-rf \\$D$'] }, decision: 'deny' }] }],
+    });
+    const chain = new Map<string, ChainAssignment>([['D', { value: 'build', isDynamic: false }]]);
+    const result = evaluateCommand(cmd('rm', ['-rf', '$D']), config([projectRmAsk, userRmDeny]), 0, chain);
+    expect(result.matchedRule).not.toBe('chainLocalRm');
+    expect(result.decision).toBe('deny');
+  });
+
+  it('temp-dir rm cleanup still auto-allows when no rule denies', () => {
+    const result = evaluateCommand(
+      cmd('rm', ['-rf', 'build'], { effectiveCwd: '/tmp/work' }),
+      config([projectRmAsk]),
+    );
+    expect(result.decision).toBe('allow');
+    expect(result.matchedRule).toBe('tempDirRm');
+  });
+});
+
+describe('single rule: matching argPatterns resolve most-restrictive, not first-match', () => {
+  it('narrow allow first, broad ask second resolves to ask', () => {
+    const rules = layer({
+      rules: [{
+        command: 'widget',
+        default: 'allow',
+        argPatterns: [
+          { match: { anyArgMatches: ['^status$'] }, decision: 'allow' },
+          { match: { argCount: { min: 1 } }, decision: 'ask' },
+        ],
+      }],
+    });
+    expect(evaluateCommand(cmd('widget', ['status']), config([rules])).decision).toBe('ask');
+  });
+
+  it('broad deny first, narrow allow second resolves to deny', () => {
+    const rules = layer({
+      rules: [{
+        command: 'widget',
+        default: 'allow',
+        argPatterns: [
+          { match: { argCount: { min: 1 } }, decision: 'deny' },
+          { match: { anyArgMatches: ['^status$'] }, decision: 'allow' },
+        ],
+      }],
+    });
+    expect(evaluateCommand(cmd('widget', ['status']), config([rules])).decision).toBe('deny');
+  });
+});
+
+describe('match-less argPattern', () => {
+  it('is skipped and the rule default applies without throwing', () => {
+    const matchless = { decision: 'allow', match: undefined } as unknown as ArgPattern;
+    const rules = layer({ rules: [{ command: 'widget', default: 'deny', argPatterns: [matchless] }] });
+    const result = evaluateCommand(cmd('widget', ['x']), config([rules]));
+    expect(result.decision).toBe('deny');
+    expect(result.matchedRule).toBe('widget:default');
+  });
+
+  it('is skipped when the match key is omitted entirely', () => {
+    const matchless = { decision: 'allow' } as unknown as ArgPattern;
+    const rules = layer({ rules: [{ command: 'widget', default: 'deny', argPatterns: [matchless] }] });
+    expect(evaluateCommand(cmd('widget', []), config([rules])).decision).toBe('deny');
+  });
+});
