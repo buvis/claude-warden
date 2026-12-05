@@ -12877,8 +12877,13 @@ function consumeFlagToken(args, i, spec, captured, matchedStopToken) {
     }
   }
   if (spec.withValue.has(arg) || spec.captureFlags?.has(arg) || spec.captureFlagsAfter?.has(arg)) {
-    if (i + 1 < args.length && capturable(arg)) {
-      captured.set(canonicalCaptureKey(arg, spec.captureAliasGroups), args[i + 1]);
+    if (capturable(arg)) {
+      const key = canonicalCaptureKey(arg, spec.captureAliasGroups);
+      if (i + 1 < args.length) {
+        captured.set(key, args[i + 1]);
+      } else {
+        captured.delete(key);
+      }
     }
     return i + 2;
   }
@@ -14542,7 +14547,7 @@ function evaluateXargsCommand(cmd, config, depth = 0, cwd) {
       matchedRule: "xargs:subcommand"
     };
   }
-  const cmdStringIndex = SHELL_INTERPRETERS.has(subcommand.command) ? findShellCommandStringIndex(subcommand.args) : -1;
+  const cmdStringIndex = isUnwrappableShell(subcommand) ? findShellCommandStringIndex(subcommand.args) : -1;
   let parsed;
   if (cmdStringIndex !== -1 && cmdStringIndex < subcommand.args.length) {
     const innerResult = parseCommand(subcommand.args[cmdStringIndex]);
@@ -14682,9 +14687,12 @@ var RUNNER_SPECS = {
     singleStringArg: true
   }
 };
+function isUnwrappableShell(cmd) {
+  return SHELL_INTERPRETERS.has(cmd.command) && !cmd.originalPath;
+}
 function extractInnerCommand(innerCommand, innerArgs) {
   const subcommand = makeCommand(innerCommand, innerArgs);
-  const cmdStringIndex = SHELL_INTERPRETERS.has(subcommand.command) ? findShellCommandStringIndex(subcommand.args) : -1;
+  const cmdStringIndex = isUnwrappableShell(subcommand) ? findShellCommandStringIndex(subcommand.args) : -1;
   if (cmdStringIndex === -1 || cmdStringIndex >= subcommand.args.length) return asParseResult(subcommand);
   const innerResult = parseCommand(subcommand.args[cmdStringIndex]);
   return innerResult.parseError ? asParseResult(subcommand) : innerResult;
@@ -14717,50 +14725,54 @@ function resolveDurationPositional(spec, args, index) {
   if (index >= args.length) return { index };
   return spec.positionalShape.test(args[index]) ? { index: index + 1 } : { ask: true };
 }
-function checkCommandLookup(command, args) {
-  if (command !== "command") return null;
+function resolveInnerParsed(spec, execMode, args, index) {
+  if (spec.singleStringArg && !execMode) {
+    const parseResult = parseCommand(args.slice(index).join(" "));
+    return parseResult.parseError ? null : parseResult;
+  }
+  return extractInnerCommand(args[index], args.slice(index + 1));
+}
+function checkCommandLookup(cmd) {
+  const { command, args, originalPath } = cmd;
+  if (command !== "command" || originalPath) return null;
   if (args[0] === "-v" || args[0] === "-V") {
     return { command, args, decision: "allow", reason: "command -v/-V is a lookup, not execution", matchedRule: "command:lookup" };
   }
   return null;
 }
-function evaluateRunnerCommand(cmd, spec, config, depth = 0, cwd) {
-  const { command, args } = cmd;
-  const lookupAllow = checkCommandLookup(command, args);
-  if (lookupAllow) return lookupAllow;
-  const splitStringAsk = checkEnvSplitString(spec, command, args);
-  if (splitStringAsk) return splitStringAsk;
+function resolveRunnerIndex(spec, args) {
   const { walkArgs, skipped: niceAdjustmentSkipped } = skipNiceBareAdjustment(spec, args);
   const { index: walkIndex, unresolved } = skipLeadingFlags(walkArgs, {
     withValue: spec.withValue,
     noValue: spec.noValue,
     strictUnknown: true
   });
-  if (unresolved) return unresolvedAskDetail(command, args, command);
+  if (unresolved) return { ask: true };
   let index = walkIndex + niceAdjustmentSkipped;
   if (spec.envAssignments) {
-    while (index < args.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(args[index])) {
-      index++;
-    }
+    while (index < args.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(args[index])) index++;
   }
   const execMode = spec.singleStringArg ? args.slice(0, index).some((a) => a === "-x" || a === "--exec") : false;
   const durationResult = resolveDurationPositional(spec, args, index);
-  if ("ask" in durationResult) return unresolvedAskDetail(command, args, command);
-  index = durationResult.index;
+  if ("ask" in durationResult) return { ask: true };
+  return { index: durationResult.index, execMode };
+}
+function evaluateRunnerCommand(cmd, spec, config, depth = 0, cwd) {
+  const { command, args } = cmd;
+  const lookupAllow = checkCommandLookup(cmd);
+  if (lookupAllow) return lookupAllow;
+  const splitStringAsk = checkEnvSplitString(spec, command, args);
+  if (splitStringAsk) return splitStringAsk;
+  const resolved = resolveRunnerIndex(spec, args);
+  if ("ask" in resolved) return unresolvedAskDetail(command, args, command);
+  const { index, execMode } = resolved;
   if (index >= args.length) return null;
   if (!(spec.singleStringArg && !execMode) && hasAssignmentShape(args[index])) {
     return unresolvedAskDetail(command, args, command);
   }
   if (UNRESOLVABLE_INNER_TOKEN.test(args[index])) return unresolvedAskDetail(command, args, command);
-  let parsed;
-  if (spec.singleStringArg && !execMode) {
-    const joined = args.slice(index).join(" ");
-    const parseResult = parseCommand(joined);
-    if (parseResult.parseError) return unresolvedAskDetail(command, args, command);
-    parsed = parseResult;
-  } else {
-    parsed = extractInnerCommand(args[index], args.slice(index + 1));
-  }
+  const parsed = resolveInnerParsed(spec, execMode, args, index);
+  if (!parsed) return unresolvedAskDetail(command, args, command);
   const result = evaluate(parsed, config, depth + 1, cwd);
   const innerName = parsed.commands[0]?.command ?? args[index];
   return {
@@ -15255,8 +15267,17 @@ function isExecutableForUser(st) {
   const uid = process.getuid();
   if (uid === 0) return (st.mode & 73) !== 0;
   if (st.uid === uid) return (st.mode & 64) !== 0;
-  if (typeof process.getgid === "function" && st.gid === process.getgid()) return (st.mode & 8) !== 0;
+  if (isInGroup(st.gid)) return (st.mode & 8) !== 0;
   return (st.mode & 1) !== 0;
+}
+function isInGroup(gid) {
+  if (typeof process.getgid === "function" && gid === process.getgid()) return true;
+  if (typeof process.getgroups !== "function") return false;
+  try {
+    return process.getgroups().includes(gid);
+  } catch {
+    return false;
+  }
 }
 function isExecutableFile(candidate) {
   let st;
@@ -15358,9 +15379,10 @@ function evaluate(parsed, config, depth = 0, cwd) {
   if (parsed.commands.length === 0) {
     return { decision: "allow", reason: "Empty command", details: [] };
   }
+  const pathTampered = chainPathTampered(parsed.commands, parsed.chainAssignments);
   const details = [];
   for (const cmd of parsed.commands) {
-    details.push(evaluateCommand(cmd, config, depth, parsed.chainAssignments, cwd));
+    details.push(evaluateCommand(cmd, config, depth, parsed.chainAssignments, cwd, pathTampered));
   }
   const decisions = details.map((d) => d.decision);
   if (decisions.includes("deny")) {
@@ -15382,6 +15404,12 @@ function evaluate(parsed, config, depth = 0, cwd) {
     };
   }
   return { decision: "allow", reason: "ok", details };
+}
+function chainPathTampered(commands, chainAssignments) {
+  if (chainAssignments.has("PATH")) return true;
+  return commands.some(
+    (c) => c.command === "hash" || c.command === "export" && c.args.some((a) => /^PATH=/.test(a))
+  );
 }
 var scopedAlwaysPolicy = ({ cmd, config }) => {
   for (const layer of config.layers) {
@@ -15416,23 +15444,28 @@ var commandRulesLayer = ({ cmd, config }) => {
   const merged = collectMergedRule(cmd, config);
   return merged ? evaluateRule(cmd, merged) : null;
 };
-var projectCliLayer = ({ cmd, config, cwd }) => {
-  if (!cwd) return null;
+var projectCliLayer = ({ cmd, config, cwd, pathTampered }) => {
+  if (!cwd || pathTampered) return null;
   const match = resolveProjectCli(cmd, cwd, process.env);
   if (!match) return null;
-  if (config.projectCliDefault === "allow" && config.defaultDecision !== "deny") {
+  if (config.projectCliDefault === "allow") {
     return { command: cmd.command, args: cmd.args, decision: "allow", reason: "project-cli", matchedRule: "project-cli", realPath: match.realPath };
   }
+  if (config.defaultDecision === "allow") return null;
   return { command: cmd.command, args: cmd.args, decision: "ask", reason: `project CLI: ${match.realPath} (repo-built tool)`, matchedRule: "project-cli", realPath: match.realPath };
 };
 var PRE_LAYERS = [scopedAlwaysPolicy, targetPolicyLayer];
 var AUTO_ALLOW_LAYERS = [chainResolvedBinary, localBinary, tempDirRmLayer, chainLocalRmLayer];
-var RESOLVE_LAYERS = [specializedLayer, commandRulesLayer, projectCliLayer];
-function evaluateCommand(cmd, config, depth = 0, chainAssignments, cwd) {
-  const ctx = { cmd, config, depth, chain: chainAssignments, cwd };
-  const autoAllow = config.defaultDecision === "deny" ? [] : AUTO_ALLOW_LAYERS;
+var RESOLVE_LAYERS = [specializedLayer, commandRulesLayer];
+var POST_RESOLVE_AUTO_ALLOW_LAYERS = [projectCliLayer];
+function evaluateCommand(cmd, config, depth = 0, chainAssignments, cwd, chainTampered = false) {
+  const pathTampered = chainTampered || cmd.envPrefixes.some((p) => /^PATH=/.test(p));
+  const ctx = { cmd, config, depth, chain: chainAssignments, cwd, pathTampered };
+  const autoAllowGated = config.defaultDecision === "deny";
+  const autoAllow = autoAllowGated ? [] : AUTO_ALLOW_LAYERS;
+  const postResolveAutoAllow = autoAllowGated ? [] : POST_RESOLVE_AUTO_ALLOW_LAYERS;
   let result = null;
-  for (const layer of [...PRE_LAYERS, ...autoAllow, ...RESOLVE_LAYERS]) {
+  for (const layer of [...PRE_LAYERS, ...autoAllow, ...RESOLVE_LAYERS, ...postResolveAutoAllow]) {
     const r = layer(ctx);
     if (r) {
       result = r;
@@ -15874,7 +15907,7 @@ function projectCliHint(groups) {
   }
   return [
     `# ${pcGroups.length} command(s) classified project-cli (${commands.join(", ")}):`,
-    "# set projectCliDefault: allow in ~/.claude/warden.yaml or .claude/warden.yaml",
+    "# set projectCliDefault: allow in ~/.claude/warden.yaml",
     "# to stop asking for repo-built tools instead of adding per-name rules."
   ].join("\n");
 }
