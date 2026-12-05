@@ -550,6 +550,50 @@ describe('transparent command-runner bypass (PRD 00023)', () => {
     });
   });
 
+  describe('command -v/-V lookup requires an unqualified shell builtin (R4)', () => {
+    it('does not grant the lookup shortcut for a path-qualified command -v', () => {
+      const result = eval_('/usr/bin/command -v frobnicate-unknown-tool');
+      expect(result.details[0]?.matchedRule).not.toBe('command:lookup');
+      expect(result.decision).toBe('ask');
+    });
+
+    it('does not grant the lookup shortcut for a path-qualified command -V', () => {
+      const result = eval_('/usr/bin/command -V frobnicate-unknown-tool');
+      expect(result.details[0]?.matchedRule).not.toBe('command:lookup');
+      expect(result.decision).toBe('ask');
+    });
+
+    it('still grants the lookup shortcut for the unqualified command builtin', () => {
+      const result = eval_('command -v ls');
+      expect(result.details[0]?.matchedRule).toBe('command:lookup');
+      expect(result.decision).toBe('allow');
+    });
+  });
+
+  describe('shell -c unwrap requires an unqualified shell executable (R5)', () => {
+    it('does not unwrap a path-qualified bash -c body behind timeout', () => {
+      const result = eval_('timeout 5 /bin/bash -c "sudo rm -rf /"');
+      expect(result.decision).not.toBe('deny');
+      expect(result.details[0]?.reason).not.toContain('sudo');
+    });
+
+    it('does not unwrap a path-qualified bash -c body behind xargs', () => {
+      const result = eval_('xargs /bin/bash -c "sudo rm -rf /"');
+      expect(result.decision).not.toBe('deny');
+      expect(result.details[0]?.reason).not.toContain('sudo');
+    });
+
+    it('still unwraps the unqualified bash -c body behind timeout', () => {
+      const result = eval_('timeout 5 bash -c "sudo rm -rf /"');
+      expect(result.decision).toBe('deny');
+    });
+
+    it('still unwraps the unqualified bash -c body behind xargs', () => {
+      const result = eval_('xargs bash -c "sudo rm -rf /"');
+      expect(result.decision).toBe('deny');
+    });
+  });
+
   describe('watch single-quoted body: assignment-shape guard gated off, numeric guard stays', () => {
     it('denies a single-quoted dd invocation reparsed as the inner command', () => {
       expect(eval_("watch 'dd if=/dev/zero of=/dev/sda'").decision).toBe('deny');
