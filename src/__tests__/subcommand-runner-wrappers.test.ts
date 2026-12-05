@@ -318,4 +318,25 @@ describe('transparent command-runner bypass (PRD 00023)', () => {
       expect(result.reason).toContain('dangerous environment variable');
     });
   });
+
+  describe('fromProjectConfig propagation through the uv run wrapper', () => {
+    it('propagates fromProjectConfig from the inner evaluation to the uv-run-wrapped result', () => {
+      const projectLayer = {
+        fromProject: true,
+        alwaysAllow: [],
+        alwaysDeny: [],
+        rules: [{ command: 'my-custom-tool', default: 'ask' as const }],
+      };
+      const result = evalWith('uv run my-custom-tool --danger', {
+        layers: [projectLayer, ...DEFAULT_CONFIG.layers],
+      });
+      expect(result.decision).toBe('ask');
+      expect(result.fromProjectConfig).toBe(true);
+    });
+
+    it('does not mark fromProjectConfig when the inner evaluation is sourced purely from defaults', () => {
+      const result = eval_('uv run ls');
+      expect(result.fromProjectConfig).not.toBe(true);
+    });
+  });
 });

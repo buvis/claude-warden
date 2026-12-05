@@ -81,6 +81,7 @@ function evaluateUvCommand(cmd: ParsedCommand, config: WardenConfig, depth: numb
     decision: result.decision,
     reason: `uv run: ${result.reason}`,
     matchedRule: 'uv:run',
+    ...(result.fromProjectConfig && { fromProjectConfig: true }),
   };
 }
 
@@ -208,6 +209,7 @@ function evaluateXargsCommand(cmd: ParsedCommand, config: WardenConfig, depth: n
     decision: result.decision,
     reason: `xargs subcommand "${subcommand.command}": ${result.reason}`,
     matchedRule: 'xargs:subcommand',
+    ...(result.fromProjectConfig && { fromProjectConfig: true }),
   };
 }
 
@@ -260,10 +262,10 @@ function evaluateFindCommand(cmd: ParsedCommand, config: WardenConfig, depth: nu
   for (const execCmd of execCommands) {
     const result = evaluate(asParseResult(execCmd), config, depth + 1, cwd);
     if (result.decision === 'deny') {
-      return { command, args, decision: 'deny', reason: `find -exec: ${result.reason}`, matchedRule: 'find:exec' };
+      return { command, args, decision: 'deny', reason: `find -exec: ${result.reason}`, matchedRule: 'find:exec', ...(result.fromProjectConfig && { fromProjectConfig: true }) };
     }
     if (result.decision === 'ask') {
-      return { command, args, decision: 'ask', reason: `find -exec: ${result.reason}`, matchedRule: 'find:exec' };
+      return { command, args, decision: 'ask', reason: `find -exec: ${result.reason}`, matchedRule: 'find:exec', ...(result.fromProjectConfig && { fromProjectConfig: true }) };
     }
   }
 
@@ -296,6 +298,7 @@ function evaluatePkgRunnerSubcommand(cmd: ParsedCommand, config: WardenConfig, d
     decision: subResult.decision,
     reason: `${command} ${subcmd}: ${subResult.reason}`,
     matchedRule: `${command}:subcommand`,
+    ...(subResult.fromProjectConfig && { fromProjectConfig: true }),
   };
 }
 
@@ -457,6 +460,7 @@ function evaluateRunnerCommand(cmd: ParsedCommand, spec: RunnerSpec, config: War
     decision: result.decision,
     reason: `${command} "${innerName}": ${result.reason}`,
     matchedRule: `${command}:subcommand`,
+    ...(result.fromProjectConfig && { fromProjectConfig: true }),
   };
 }
 
