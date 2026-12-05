@@ -2,7 +2,9 @@ import { homedir } from 'os';
 import type {
   ParseResult, WardenConfig, EvalResult,
   CommandEvalDetail, ParsedCommand, CommandRule, ChainAssignment,
+  ArgPattern, Decision,
 } from './types';
+import { DECISION_RANK } from './decision-rank';
 import { parseCommand } from './parser';
 import { pathGlobToRegex } from './glob';
 import { evaluateTargetPolicies } from './targets';
@@ -309,17 +311,8 @@ function evaluateRmTempDir(cmd: ParsedCommand, config: WardenConfig): CommandEva
     if (t.includes('..')) return null;
   }
 
-  // Respect user rules: if any layer has rm rule with default deny or
-  // argPattern-based deny, don't auto-allow.
-  for (const layer of config.layers) {
-    const rule = layer.rules.find(r => commandMatchesName(cmd, r.command));
-    if (rule) {
-      if (rule.default === 'deny') return null;
-      const ruleResult = evaluateRule(cmd, rule);
-      if (ruleResult.decision === 'deny') return null;
-      break;
-    }
-  }
+  // Respect user rules: if any layer (or the merged rule) denies, don't auto-allow.
+  if (anyRuleDenies(cmd, config)) return null;
 
   return { command, args, decision: 'allow', reason: `temp directory cleanup (${cmd.effectiveCwd})`, matchedRule: 'tempDirRm' };
 }
@@ -351,19 +344,8 @@ function evaluateRmChainLocal(cmd: ParsedCommand, chainAssignments: Map<string, 
     if (!chainAssignments.has(varName)) return null;
   }
 
-  // Respect user rules: if any layer's rule default is deny, don't override.
-  // Check layer rules directly - merged argPatterns from lower layers shouldn't
-  // mask a higher-priority layer's intent to deny.
-  for (const layer of config.layers) {
-    const rule = layer.rules.find(r => commandMatchesName(cmd, r.command));
-    if (rule) {
-      if (rule.default === 'deny') return null;
-      // Also check if any argPattern explicitly denies this specific invocation
-      const ruleResult = evaluateRule(cmd, rule);
-      if (ruleResult.decision === 'deny') return null;
-      break; // highest-priority layer wins
-    }
-  }
+  // Respect user rules: if any layer (or the merged rule) denies, don't auto-allow.
+  if (anyRuleDenies(cmd, config)) return null;
 
   // Check target policies against resolved variable values
   if (cwd && config.targetPolicies?.length) {
@@ -387,81 +369,102 @@ function evaluateRmChainLocal(cmd: ParsedCommand, chainAssignments: Map<string, 
 }
 
 /**
- * Collect matching rules across all layers and merge them.
- * Rules are merged by concatenating argPatterns in layer priority order.
- * The `default` decision comes from the highest-priority layer that defines a rule.
+ * Collect matching rules across all layers and merge them most-restrictively.
+ * argPatterns are concatenated in layer priority order (project-layer patterns
+ * are tagged `fromProject` on a shallow copy). The merged `default` is the most
+ * restrictive default any contributor defines (first contributor wins a tie).
  * If any rule has `override: true`, stop collecting from lower layers.
  */
 export function collectMergedRule(cmd: ParsedCommand, config: WardenConfig): CommandRule | null {
-  const matchingRules: CommandRule[] = [];
-
+  const matching: Array<{ rule: CommandRule; fromProject: boolean }> = [];
   for (const layer of config.layers) {
     const rule = layer.rules.find(r => commandMatchesName(cmd, r.command));
     if (rule) {
-      matchingRules.push(rule);
+      matching.push({ rule, fromProject: !!layer.fromProject });
       if (rule.override) break;
     }
   }
+  if (matching.length === 0) return null;
 
-  if (matchingRules.length === 0) return null;
-  if (matchingRules.length === 1) return matchingRules[0];
-
-  const mergedPatterns: CommandRule['argPatterns'] = [];
-  for (const rule of matchingRules) {
-    if (rule.argPatterns) {
-      mergedPatterns.push(...rule.argPatterns);
+  const mergedPatterns: ArgPattern[] = [];
+  let mergedDefault: Decision | undefined;
+  let mergedDefaultFromProject = false;
+  for (const { rule, fromProject } of matching) {
+    for (const p of rule.argPatterns ?? []) {
+      mergedPatterns.push(fromProject ? { ...p, fromProject: true } : p);
+    }
+    if (rule.default !== undefined) {
+      if (mergedDefault === undefined || DECISION_RANK[rule.default] > DECISION_RANK[mergedDefault]) {
+        mergedDefault = rule.default;
+        mergedDefaultFromProject = fromProject;
+      }
     }
   }
-
   return {
-    command: matchingRules[0].command,
-    default: matchingRules[0].default,
+    command: matching[0].rule.command,
+    default: mergedDefault,
+    defaultFromProject: mergedDefaultFromProject,
     argPatterns: mergedPatterns,
   };
 }
 
-function evaluateRule(cmd: ParsedCommand, rule: CommandRule): CommandEvalDetail {
+// Most-restrictive matching argPattern wins (not first-match); with no match,
+// the rule default applies, or null when the rule defines none.
+function evaluateRule(cmd: ParsedCommand, rule: CommandRule): CommandEvalDetail | null {
   const { command, args } = cmd;
   const argsJoined = args.join(' ');
+  let winner: ArgPattern | null = null;
 
-  for (const pattern of rule.argPatterns || []) {
+  for (const pattern of rule.argPatterns ?? []) {
     const m = pattern.match;
+    if (!m) continue; // a match-less pattern is never a match, never a crash
     let matched = true;
-
-    if (m.noArgs !== undefined) {
-      matched = matched && (m.noArgs === (args.length === 0));
-    }
-
-    if (m.argsMatch && matched) {
-      matched = m.argsMatch.some(re => safeRegexTest(re, argsJoined));
-    }
-
-    if (m.anyArgMatches && matched) {
-      matched = args.some(arg => m.anyArgMatches!.some(re => safeRegexTest(re, arg)));
-    }
-
+    if (m.noArgs !== undefined) matched = matched && (m.noArgs === (args.length === 0));
+    if (m.argsMatch && matched) matched = m.argsMatch.some(re => safeRegexTest(re, argsJoined));
+    if (m.anyArgMatches && matched) matched = args.some(arg => m.anyArgMatches!.some(re => safeRegexTest(re, arg)));
     if (m.argCount && matched) {
       if (m.argCount.min !== undefined) matched = matched && args.length >= m.argCount.min;
       if (m.argCount.max !== undefined) matched = matched && args.length <= m.argCount.max;
     }
-
     if (m.not) matched = !matched;
-
-    if (matched) {
-      return {
-        command, args,
-        decision: pattern.decision,
-        reason: pattern.reason || pattern.description || `Matched pattern for "${command}"`,
-        matchedRule: `${command}:argPattern`,
-      };
-    }
+    if (!matched) continue;
+    if (!winner || DECISION_RANK[pattern.decision] > DECISION_RANK[winner.decision]) winner = pattern;
   }
 
-  // No pattern matched → use rule default
+  if (winner) {
+    return {
+      command, args,
+      decision: winner.decision,
+      reason: winner.reason || winner.description || `Matched pattern for "${command}"`,
+      matchedRule: `${command}:argPattern`,
+      ...(winner.fromProject && { fromProjectConfig: true }),
+    };
+  }
+  if (rule.default === undefined) return null;
   return {
     command, args,
     decision: rule.default,
     reason: 'needs review',
     matchedRule: `${command}:default`,
+    ...(rule.defaultFromProject && { fromProjectConfig: true }),
   };
+}
+
+// True when any layer's own rule, or the merged rule, denies this invocation.
+// Unlike collectMergedRule, the per-layer scan ignores `override: true` on
+// purpose: it can only make the rm auto-allow layers more conservative.
+function anyRuleDenies(cmd: ParsedCommand, config: WardenConfig): boolean {
+  for (const layer of config.layers) {
+    const rule = layer.rules.find(r => commandMatchesName(cmd, r.command));
+    if (!rule) continue;
+    if (rule.default === 'deny') return true;
+    const result = evaluateRule(cmd, rule);
+    if (result?.decision === 'deny') return true;
+  }
+  const merged = collectMergedRule(cmd, config);
+  if (merged) {
+    const result = evaluateRule(cmd, merged);
+    if (result?.decision === 'deny') return true;
+  }
+  return false;
 }

@@ -14,6 +14,9 @@
 
 ### Fixed
 
+- **rule-merge**: the rm auto-allow layers now check every config layer's matching rule, not just the first one, so a project `rm` rule can no longer hide a user or built-in deny
+- **rule-merge**: an argPattern with no `match` is dropped with a warning instead of crashing evaluation into a fail-open `ask`
+- **rule-merge**: the cross-layer `default` and argPattern merge now picks the most restrictive decision (deny > ask > allow) across layers, instead of the first matching layer's
 - **private-paths**: a failure while selecting the decision for a confirmed private-root hit now denies fail-closed instead of degrading to a prompt (which `bypassPermissions` never shows)
 - **private-paths**: `rg -f pats.txt` and `grep -r -f pats.txt` no longer treat the pattern file as a search root, so they ask again instead of being allowed whenever the pattern file happens to exist
 - **private-paths**: a write through a dangling symlink that points into a private root is classified as inside again, instead of failing open

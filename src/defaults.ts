@@ -243,8 +243,11 @@ export const DEFAULT_CONFIG: WardenConfig = {
             description: 'PATH extension (preserves existing PATH)',
           },
           {
+            // Excludes the PATH-preserving form above by negative lookahead —
+            // under most-restrictive-wins merge, an overlapping broad pattern
+            // must not out-rank a narrower allow for the SAME invocation.
             match: { anyArgMatches: [
-              '^PATH=',
+              '^PATH=(?!.*\\$(PATH|\\{PATH\\}))',
             ]},
             decision: 'ask',
             description: 'PATH replacement (drops existing PATH)',
