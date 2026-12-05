@@ -128,10 +128,12 @@ export function classifyPath(
 }
 
 const PATH_LIKE = /^(\/|~|\$HOME|\$\{HOME\}|file:\/\/)/;
+// src/private-paths.ts
+const RELATIVE_PATH_LIKE = /^(?!\w[\w+.-]*:\/\/).*\//;
 
 function mcpHit(value: unknown, hit: (p: string) => boolean): boolean {
   if (typeof value === 'string') {
-    if (!PATH_LIKE.test(value)) return false;
+    if (!(PATH_LIKE.test(value) || RELATIVE_PATH_LIKE.test(value))) return false;
     return hit(value.startsWith('file://') ? value.slice('file://'.length) : value);
   }
   if (value && typeof value === 'object') {
@@ -177,7 +179,9 @@ export function toolPrivateHit(
       if (reaches(toolInput.path ?? cwd)) return true;
       const pattern = toolInput.pattern;
       if (toolName !== 'Glob' || typeof pattern !== 'string') return false;
-      if (!/^(\/|~|\$HOME|\$\{HOME\})/.test(pattern)) return false;
+      // Glob.pattern is always a path by this switch arm's own contract, so
+      // no absolute/home-only gate here: a relative pattern must still reach
+      // classifyPath's cwd resolution below.
       // Expand the home token before splitting on glob metacharacters - the
       // `{` in `${HOME}` would otherwise be mistaken for a brace-glob start.
       const prefix = globLiteralPrefix(expandHome(pattern, env.HOME));

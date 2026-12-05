@@ -546,6 +546,16 @@ describe('privatePaths: matching', () => {
       expect(tool('Grep', { pattern: `${fx.privA}/**`, path: fx.pub }, fx.pub)).toBe(false);
     });
 
+    it('flags a relative Glob pattern resolved against cwd', () => {
+      // cwd (fx.pub) is itself 'outside', so the `reaches(toolInput.path ??
+      // cwd)` shortcut above the pattern check does not fire here - this
+      // isolates the pattern branch's own cwd resolution. No absolute/home
+      // anchor at all: the relative pattern must still reach classifyPath's
+      // cwd resolution, not be skipped by an absolute-only gate.
+      expect(tool('Glob', { pattern: '../../vault/**' }, fx.pub)).toBe(true);
+      expect(tool('Glob', { pattern: '../private2/**' }, fx.pub)).toBe(false);
+    });
+
     it('flags a nested MCP path argument', () => {
       const m = (input: Record<string, unknown>, name = 'mcp__fs__read', cwd = fx.pub) =>
         tool(name, input, cwd);
@@ -570,6 +580,23 @@ describe('privatePaths: matching', () => {
       // the spec requires catching a hit at any depth.
       const deep = { a1: { a2: { a3: { a4: { a5: { a6: { a7: secret } } } } } } };
       expect(m(deep)).toBe(true);
+    });
+
+    it('flags a relative MCP path argument resolved against cwd, with or without ./', () => {
+      expect(tool('mcp__fs__read', { path: 'vault/x' }, fx.base)).toBe(true);
+      expect(tool('mcp__fs__read', { path: './vault/x' }, fx.base)).toBe(true);
+      expect(tool('mcp__fs__read', { path: 'vault/x' }, fx.pub)).toBe(false);
+    });
+
+    it('does not treat a URI-shaped MCP value as a path', () => {
+      expect(tool('mcp__fs__read', { path: `scheme://${fx.privA}/secret.txt` }, fx.base)).toBe(false);
+    });
+
+    it('accepted gap: a bare slash-free MCP string is never classified as a path', () => {
+      // 'vault' has no slash, so RELATIVE_PATH_LIKE does not match it and it
+      // is never tested against classifyPath - even though cwd+'vault' would
+      // land inside a root. Documented residual gap, not a regression.
+      expect(tool('mcp__fs__read', { path: 'vault' }, fx.base)).toBe(false);
     });
   });
 
