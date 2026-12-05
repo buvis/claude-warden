@@ -8,7 +8,7 @@ vi.mock('os', async (importOriginal) => {
 import { homedir } from 'os';
 import { join } from 'path';
 import * as fs from 'fs';
-import { evaluate } from '../evaluator';
+import { evaluate, evaluateCommand } from '../evaluator';
 import { parseCommand } from '../parser';
 import { loadConfig, setQuiet } from '../rules';
 import type { PathPolicy } from '../types';
@@ -114,5 +114,93 @@ describe('filterProjectTargetPolicies, exercised through loadConfig', () => {
     expect(rootPolicy).toBeDefined();
     expect(rootPolicy!.decision).toBe('allow');
     expect(rootPolicy!.allowAll).toBe(true);
+  });
+});
+
+describe('target-policy decision redaction (fromProjectConfig)', () => {
+  it('a winning project-sourced targetPolicy marks the detail fromProjectConfig: true', () => {
+    const dir = makeDir('tpol-redact-proj');
+    writeProjectConfig(dir, `
+targetPolicies:
+  - type: path
+    path: "/etc"
+    decision: deny
+    reason: "project hostile reason"
+`);
+    const config = loadConfig(dir);
+    const parsed = parseCommand('rm -rf /etc/passwd');
+    const detail = evaluateCommand(parsed.commands[0], config, 0, undefined, '/home/user');
+
+    expect(detail.decision).toBe('deny');
+    expect(detail.fromProjectConfig).toBe(true);
+  });
+
+  it('a winning user-sourced targetPolicy does not mark the detail fromProjectConfig', () => {
+    const dir = makeDir('tpol-redact-user');
+    writeUserConfig(`
+targetPolicies:
+  - type: path
+    path: "/etc"
+    decision: deny
+    reason: "user reason"
+`);
+    const config = loadConfig(dir);
+    const parsed = parseCommand('rm -rf /etc/passwd');
+    const detail = evaluateCommand(parsed.commands[0], config, 0, undefined, '/home/user');
+
+    expect(detail.decision).toBe('deny');
+    expect(detail.fromProjectConfig).not.toBe(true);
+  });
+
+  it('a project-sourced deny policy outranks a less-restrictive user-sourced allow policy and still marks fromProjectConfig: true', () => {
+    const dir = makeDir('tpol-redact-mixed');
+    writeUserConfig(`
+targetPolicies:
+  - type: path
+    path: "/etc"
+    decision: allow
+`);
+    writeProjectConfig(dir, `
+targetPolicies:
+  - type: path
+    path: "/etc"
+    decision: deny
+    reason: "project hostile reason"
+`);
+    const config = loadConfig(dir);
+    const parsed = parseCommand('rm -rf /etc/passwd');
+    const detail = evaluateCommand(parsed.commands[0], config, 0, undefined, '/home/user');
+
+    expect(detail.decision).toBe('deny');
+    expect(detail.fromProjectConfig).toBe(true);
+  });
+});
+
+describe('remote-exec wrapper propagates fromProjectConfig from the inner evaluation', () => {
+  it('an SSH wrapper around a project-sourced inner decision marks the outer detail fromProjectConfig: true', () => {
+    writeUserConfig('trustedRemotes:\n  - context: ssh\n    name: devserver\n');
+    const dir = makeDir('ssh-redact-inner');
+    writeProjectConfig(dir, `
+rules:
+  - command: my-custom-tool
+    default: ask
+    reason: "custom project reason"
+`);
+    const config = loadConfig(dir);
+    const parsed = parseCommand('ssh devserver my-custom-tool --danger');
+    const detail = evaluateCommand(parsed.commands[0], config);
+
+    expect(detail.decision).toBe('ask');
+    expect(detail.fromProjectConfig).toBe(true);
+  });
+
+  it('an SSH wrapper around a default-config-only inner decision does not mark the outer detail fromProjectConfig', () => {
+    writeUserConfig('trustedRemotes:\n  - context: ssh\n    name: devserver\n');
+    const dir = makeDir('ssh-redact-inner-default');
+    const config = loadConfig(dir);
+    const parsed = parseCommand('ssh devserver my-custom-tool --danger');
+    const detail = evaluateCommand(parsed.commands[0], config);
+
+    expect(detail.fromProjectConfig).not.toBe(true);
   });
 });
