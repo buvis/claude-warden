@@ -13232,6 +13232,7 @@ function writeScopeBreach(commands, roots, cwd, env = process.env, assignments =
 }
 
 // src/private-paths.ts
+var MAX_DANGLING_HOPS = 40;
 var HOME_PREFIX = /^(~|\$HOME|\$\{HOME\})\//;
 function expandHome2(root, home) {
   if (!home) return root;
@@ -13279,7 +13280,7 @@ function joinLiteral(cwd, p) {
   if ((0, import_path4.isAbsolute)(p)) return p;
   return cwd.endsWith("/") ? cwd + p : `${cwd}/${p}`;
 }
-function longestExistingAncestorRealpath(litAbsPath) {
+function longestExistingAncestorRealpath(litAbsPath, hops = 0) {
   const parts = litAbsPath.split("/");
   let i = parts.length;
   let existing = null;
@@ -13293,7 +13294,18 @@ function longestExistingAncestorRealpath(litAbsPath) {
   if (existing === null) return (0, import_path4.resolve)(litAbsPath);
   const real = import_fs2.realpathSync.native(existing);
   const missingTail = parts.slice(i);
-  return missingTail.length > 0 ? (0, import_path4.join)(real, ...missingTail) : real;
+  if (missingTail.length === 0) return real;
+  if (hops < MAX_DANGLING_HOPS) {
+    try {
+      const first = (0, import_path4.join)(real, missingTail[0]);
+      if ((0, import_fs2.lstatSync)(first).isSymbolicLink()) {
+        const target = (0, import_path4.resolve)(real, (0, import_fs2.readlinkSync)(first));
+        return longestExistingAncestorRealpath([target, ...missingTail.slice(1)].join("/"), hops + 1);
+      }
+    } catch {
+    }
+  }
+  return (0, import_path4.join)(real, ...missingTail);
 }
 function classifyPath(candidate, cwd, config, env) {
   if (config.roots.length === 0) return "outside";
@@ -13353,25 +13365,9 @@ var GREP_VALUE_FLAGS = /* @__PURE__ */ new Set([
 ]);
 var FD_VALUE_FLAGS = /* @__PURE__ */ new Set(["-e", "-E", "-t", "-d", "--max-depth"]);
 var FD_EXEC_FLAGS = /* @__PURE__ */ new Set(["-x", "-X", "--exec", "--exec-batch"]);
-var RG_ROOT_FLAGS = /* @__PURE__ */ new Set(["-f"]);
-var GREP_ROOT_FLAGS = /* @__PURE__ */ new Set(["-f"]);
 var FD_ROOT_FLAGS = /* @__PURE__ */ new Set(["-C", "--base-directory", "--search-path"]);
-function recursiveSearchOperands(cmd) {
-  const name = (0, import_path4.basename)(cmd.command);
-  if (name === "find") {
-    const paths = [];
-    for (const a of cmd.args) {
-      if (a.startsWith("-")) break;
-      paths.push(a);
-    }
-    return paths;
-  }
-  if (name === "tree" || name === "ls") {
-    return cmd.args.filter((a) => !a.startsWith("-"));
-  }
+function walkSearchOperands(name, args) {
   const valueFlags = name === "grep" ? GREP_VALUE_FLAGS : name === "fd" ? FD_VALUE_FLAGS : RG_VALUE_FLAGS;
-  const rootFlags = name === "grep" ? GREP_ROOT_FLAGS : name === "fd" ? FD_ROOT_FLAGS : RG_ROOT_FLAGS;
-  const args = cmd.args;
   const roots = [];
   let patternAlreadyConsumed = name === "rg" && args.includes("--files");
   let flagParsingDisabled = false;
@@ -13386,11 +13382,19 @@ function recursiveSearchOperands(cmd) {
     if (!flagParsingDisabled) {
       if (name === "fd" && FD_EXEC_FLAGS.has(a)) break;
       const flagKey = a.split("=")[0];
-      if (rootFlags.has(flagKey) && i + 1 < args.length) {
-        roots.push(args[i + 1]);
-        i += 2;
+      if (name === "fd" && FD_ROOT_FLAGS.has(flagKey)) {
+        if (a.includes("=")) {
+          roots.push(a.slice(a.indexOf("=") + 1));
+          i += 1;
+        } else if (i + 1 < args.length) {
+          roots.push(args[i + 1]);
+          i += 2;
+        } else {
+          i += 1;
+        }
         continue;
       }
+      if (flagKey === "-f" && name !== "fd") patternAlreadyConsumed = true;
       if (valueFlags.has(flagKey) && !a.includes("=")) {
         i += 2;
         continue;
@@ -13408,6 +13412,21 @@ function recursiveSearchOperands(cmd) {
     i += 1;
   }
   return roots;
+}
+function recursiveSearchOperands(cmd) {
+  const name = (0, import_path4.basename)(cmd.command);
+  if (name === "find") {
+    const paths = [];
+    for (const a of cmd.args) {
+      if (a.startsWith("-")) break;
+      paths.push(a);
+    }
+    return paths;
+  }
+  if (name === "tree" || name === "ls") {
+    return cmd.args.filter((a) => !a.startsWith("-"));
+  }
+  return walkSearchOperands(name, cmd.args);
 }
 function exists(p) {
   try {
