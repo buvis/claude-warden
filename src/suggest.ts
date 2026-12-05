@@ -86,6 +86,10 @@ export interface FormattedMessage {
   systemMessage?: string;
 }
 
+function displayReason(d: CommandEvalDetail): string {
+  return d.fromProjectConfig ? `project rule for ${d.command}` : d.reason;
+}
+
 export function formatSystemMessage(
   decision: 'deny' | 'ask',
   rawCommand: string,
@@ -98,7 +102,7 @@ export function formatSystemMessage(
     // Compact 1-line reason - use resolved name if available
     const parts = relevant.map(d => {
       const displayName = d.resolvedFrom ? `${d.command} (via ${d.resolvedFrom})` : d.command;
-      return `${displayName}: ${d.reason}`;
+      return `${displayName}: ${displayReason(d)}`;
     });
     const cmds = [...new Set(relevant.map(d => d.command))];
     const allowHint = cmds.length === 1 ? `/warden:allow ${cmds[0]}` : '/warden:allow';
@@ -120,7 +124,7 @@ export function formatSystemMessage(
   }
 
   // Deny
-  const parts = relevant.map(d => `${d.command}: ${d.reason}`);
+  const parts = relevant.map(d => `${d.command}: ${displayReason(d)}`);
   const body = parts.length > 0 ? parts.join('; ') : (fallbackReason || '');
   const reason = `[warden] blocked ${body}`;
 

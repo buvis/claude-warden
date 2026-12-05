@@ -20,6 +20,7 @@
 - **rule-merge**: a project rule with no `default` is kept (stripped to its deny/ask parts) instead of being dropped entirely, so it can no longer silently widen trust by vanishing
 - **rule-merge**: project `targetPolicies` entries lose their `commands` field, with a warning, so they can no longer widen the policy's scope
 - **targets**: a path policy on `/` now matches every absolute path, instead of matching nothing
+- **suggest**: a project-authored rule or argPattern reason no longer reaches the hook's ask/deny message; it shows fixed text (`project rule for <command>`) instead
 - **private-paths**: a failure while selecting the decision for a confirmed private-root hit now denies fail-closed instead of degrading to a prompt (which `bypassPermissions` never shows)
 - **private-paths**: `rg -f pats.txt` and `grep -r -f pats.txt` no longer treat the pattern file as a search root, so they ask again instead of being allowed whenever the pattern file happens to exist
 - **private-paths**: a write through a dangling symlink that points into a private root is classified as inside again, instead of failing open
