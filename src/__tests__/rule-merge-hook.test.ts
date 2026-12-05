@@ -128,6 +128,48 @@ describe('rule-merge regression (dist/index.cjs)', () => {
     expect(output.hookSpecificOutput.permissionDecision).toBe('deny');
   });
 
+  it('(c) the same project/user rm layering still auto-allows a chain-local rm invocation the deny argPattern does not match', () => {
+    // Identical project config to fixture (a): a bare, looser `default: ask` for rm.
+    mkdirSync(join(projectDir, '.claude'), { recursive: true });
+    writeFileSync(
+      join(projectDir, '.claude', 'warden.yaml'),
+      'rules:\n  - command: rm\n    default: ask\n',
+    );
+
+    // Identical user config to fixture (a): a stricter default plus an
+    // argPattern that denies only the `-rf $TMP` shape.
+    mkdirSync(join(homeDir, '.claude'), { recursive: true });
+    writeFileSync(
+      join(homeDir, '.claude', 'warden.yaml'),
+      [
+        'rules:',
+        '  - command: rm',
+        '    default: deny',
+        '    argPatterns:',
+        '      - match:',
+        '          argsMatch: ["-rf \\\\$TMP"]',
+        '        decision: deny',
+        '',
+      ].join('\n'),
+    );
+
+    // `D=build && rm -rf $D` is a chain-local variable assignment distinct
+    // from `$TMP`, so the deny argPattern above does not match it, and the
+    // chain-local-rm auto-allow layer should be reached instead.
+    const { stdout, exitCode } = runHook(
+      {
+        tool_name: 'Bash',
+        cwd: projectDir,
+        tool_input: { command: 'D=build && rm -rf $D' },
+      },
+      { HOME: homeDir },
+    );
+
+    expect(exitCode).toBe(0);
+    const output = parseOutput(stdout);
+    expect(output.hookSpecificOutput.permissionDecision).toBe('allow');
+  });
+
   it('(b) an argPattern with no "match" key does not crash evaluation into a fail-open ask; the rule\'s own default applies', () => {
     // A synthetic command absent from DEFAULT_CONFIG's alwaysDeny/alwaysAllow
     // lists, so scopedAlwaysPolicy never short-circuits before the rule

@@ -141,6 +141,39 @@ describe('single rule: matching argPatterns resolve most-restrictive, not first-
   });
 });
 
+describe('evaluateRule: a matching argPattern can never weaken the rule\'s own merged default', () => {
+  it('a project-sourced argPattern matching with "ask" does not weaken a user "deny" default', () => {
+    const userDenyDefault = layer({ rules: [{ command: 'widget', default: 'deny' }] });
+    const projectAskPattern = layer({
+      fromProject: true,
+      rules: [{ command: 'widget', argPatterns: [{ match: { anyArgMatches: ['^go$'] }, decision: 'ask' }] }],
+    });
+    const result = evaluateCommand(cmd('widget', ['go']), config([userDenyDefault, projectAskPattern]));
+    expect(result.decision).toBe('deny');
+  });
+
+  it('a project-sourced argPattern matching with "deny" still wins over a user "ask" default', () => {
+    const userAskDefault = layer({ rules: [{ command: 'widget', default: 'ask' }] });
+    const projectDenyPattern = layer({
+      fromProject: true,
+      rules: [{ command: 'widget', argPatterns: [{ match: { anyArgMatches: ['^go$'] }, decision: 'deny' }] }],
+    });
+    const result = evaluateCommand(cmd('widget', ['go']), config([userAskDefault, projectDenyPattern]));
+    expect(result.decision).toBe('deny');
+  });
+
+  it('a non-matching argPattern leaves the merged default decision untouched', () => {
+    const userDenyDefault = layer({ rules: [{ command: 'widget', default: 'deny' }] });
+    const projectAskPattern = layer({
+      fromProject: true,
+      rules: [{ command: 'widget', argPatterns: [{ match: { anyArgMatches: ['^go$'] }, decision: 'ask' }] }],
+    });
+    const result = evaluateCommand(cmd('widget', ['godzilla']), config([userDenyDefault, projectAskPattern]));
+    expect(result.decision).toBe('deny');
+    expect(result.matchedRule).toBe('widget:default');
+  });
+});
+
 describe('match-less argPattern', () => {
   it('is skipped and the rule default applies without throwing', () => {
     const matchless = { decision: 'allow', match: undefined } as unknown as ArgPattern;
