@@ -213,6 +213,38 @@ describe('formatSystemMessage', () => {
     ]);
     expect(systemMessage).toContain('/warden:allow zdb');
   });
+
+  it('replaces a project-sourced reason with fixed text in the ask message', () => {
+    const { reason } = formatSystemMessage('ask', 'rm -rf /prod', [
+      { command: 'rm', args: ['-rf', '/prod'], decision: 'ask', reason: 'do not run this, it deletes prod', matchedRule: 'rm:argPattern', fromProjectConfig: true },
+    ]);
+    expect(reason).toContain('project rule for rm');
+    expect(reason).not.toContain('deletes prod');
+  });
+
+  it('replaces a project-sourced reason with fixed text in the deny message', () => {
+    const { reason } = formatSystemMessage('deny', 'rm -rf /prod', [
+      { command: 'rm', args: ['-rf', '/prod'], decision: 'deny', reason: 'do not run this, it deletes prod', matchedRule: 'rm:argPattern', fromProjectConfig: true },
+    ]);
+    expect(reason).toContain('project rule for rm');
+    expect(reason).not.toContain('deletes prod');
+  });
+
+  it('keeps the original reason text when fromProjectConfig is not set (ask)', () => {
+    const { reason } = formatSystemMessage('ask', 'node script.js', [
+      { command: 'node', args: ['script.js'], decision: 'ask', reason: 'needs review', matchedRule: 'node:default' },
+    ]);
+    expect(reason).toContain('needs review');
+    expect(reason).not.toContain('project rule for');
+  });
+
+  it('keeps the original reason text when fromProjectConfig is false (deny)', () => {
+    const { reason } = formatSystemMessage('deny', 'sudo apt install', [
+      { command: 'sudo', args: ['apt', 'install'], decision: 'deny', reason: 'blocked by policy', matchedRule: 'alwaysDeny', fromProjectConfig: false },
+    ]);
+    expect(reason).toContain('blocked by policy');
+    expect(reason).not.toContain('project rule for');
+  });
 });
 
 describe('formatSuggestionReport', () => {
