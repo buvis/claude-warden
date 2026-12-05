@@ -104,7 +104,7 @@ These commands are always blocked, regardless of arguments or configuration.
 |---|---|
 | Privilege escalation | `sudo` `su` `doas` |
 | Code evaluation | `eval` |
-| Disk/filesystem | `mkfs` `fdisk` `dd` `wipefs` `shred` |
+| Disk/filesystem | `mkfs` `mkfs.*` `fdisk` `dd` `wipefs` `shred` |
 | Power management | `shutdown` `reboot` `halt` `poweroff` |
 | Firewall | `iptables` `ip6tables` `nft` |
 | User management | `useradd` `userdel` `usermod` `groupadd` `groupdel` |
