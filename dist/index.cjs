@@ -4300,7 +4300,9 @@ function walkNode(node, result) {
         for (const a of extractAssignments(cmd)) {
           result.chainAssignments.set(a.name, {
             value: a.value,
-            isDynamic: a.isDynamic
+            isDynamic: a.isDynamic,
+            from: result.commands.length,
+            earlier: result.chainAssignments.get(a.name)
           });
         }
         const bareWrites = writeRedirectTargets(cmd.redirects);
@@ -13255,10 +13257,19 @@ function resolveTarget(target, base, env, assignments) {
   if (base === null) return null;
   return realpathLenient((0, import_path3.join)(base, homed));
 }
+function assignmentsBefore(assignments, index) {
+  const inForce = /* @__PURE__ */ new Map();
+  for (const [name, last] of assignments) {
+    let a = last;
+    while (a && (a.from ?? 0) > index) a = a.earlier;
+    if (a) inForce.set(name, a);
+  }
+  return inForce;
+}
 function cdChainBases(commands, cwd, env, assignments) {
   const bases = [];
   let base = realpathLenient(cwd);
-  for (const cmd of commands) {
+  for (const [i, cmd] of commands.entries()) {
     bases.push(base);
     if (cmd.command === "cd" || cmd.command === "pushd") {
       const arg = cmd.args.find((a) => a === "-" || a !== "" && !a.startsWith("-"));
@@ -13267,7 +13278,7 @@ function cdChainBases(commands, cwd, env, assignments) {
       } else if (arg === void 0 || arg === "-") {
         base = null;
       } else {
-        base = resolveTarget(arg, base, env, assignments);
+        base = resolveTarget(arg, base, env, assignmentsBefore(assignments, i));
       }
     } else if (cmd.command === "popd") {
       base = null;
@@ -13284,7 +13295,7 @@ function writeScopeBreach(commands, roots, cwd, env = process.env, assignments =
     const base = bases[i];
     for (const target of writeTargets(cmd)) {
       if (roots.length === 0) return NO_SCOPE_REASON;
-      const resolved = resolveTarget(target, base, env, assignments);
+      const resolved = resolveTarget(target, base, env, assignmentsBefore(assignments, i));
       if (resolved === null) return unresolvableReason(target, cmd.command, roots);
       if (resolved.startsWith("/dev/")) continue;
       if (!roots.some((root) => isInside(resolved, root))) return breachReason(resolved, roots);
@@ -13759,8 +13770,8 @@ function extractLayer(raw, pathPrefix) {
               j--;
               continue;
             }
-            if (pattern.decision && !isValidDecision(pattern.decision)) {
-              report(`${patPath}.decision`, `invalid pattern decision "${pattern.decision}" for "${rule.command}", using "ask"`);
+            if (!isValidDecision(pattern.decision)) {
+              report(`${patPath}.decision`, `missing or invalid pattern decision "${pattern.decision}" for "${rule.command}", using "ask"`);
               pattern.decision = "ask";
             }
             if (pattern.match && typeof pattern.match === "object") {
@@ -15729,8 +15740,8 @@ function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false)
     return { decision: "allow", reason: "Empty command", details: [] };
   }
   const details = [];
-  for (const cmd of parsed.commands) {
-    details.push(evaluateCommand(cmd, config, depth, parsed.chainAssignments, cwd, pathTampered));
+  for (const [i, cmd] of parsed.commands.entries()) {
+    details.push(evaluateCommand(cmd, config, depth, assignmentsBefore(parsed.chainAssignments, i), cwd, pathTampered));
   }
   const decisions = details.map((d) => d.decision);
   if (decisions.includes("deny")) {
