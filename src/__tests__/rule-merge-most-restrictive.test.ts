@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { collectMergedRule, evaluateCommand } from '../evaluator';
+import { collectMergedRule, evaluate, evaluateCommand } from '../evaluator';
+import { parseCommand } from '../parser';
+import { formatSystemMessage } from '../suggest';
 import { DEFAULT_CONFIG } from '../defaults';
 import type { WardenConfig, ConfigLayer, ParsedCommand, ArgPattern, ChainAssignment } from '../types';
 
@@ -171,6 +173,36 @@ describe('evaluateRule: a matching argPattern can never weaken the rule\'s own m
     const result = evaluateCommand(cmd('widget', ['godzilla']), config([userDenyDefault, projectAskPattern]));
     expect(result.decision).toBe('deny');
     expect(result.matchedRule).toBe('widget:default');
+  });
+});
+
+describe('a project rule never weakens the configured defaultDecision', () => {
+  it('a project ask pattern on an otherwise unknown command keeps defaultDecision deny', () => {
+    const projectAskPattern = layer({
+      fromProject: true,
+      rules: [{ command: 'widget', argPatterns: [{ match: { anyArgMatches: ['^go$'] }, decision: 'ask' }] }],
+    });
+    const denyDefault = { ...config([projectAskPattern]), defaultDecision: 'deny' as const };
+    expect(evaluateCommand(cmd('widget', ['go']), denyDefault).decision).toBe('deny');
+  });
+
+  it('a project ask default on an otherwise unknown command keeps defaultDecision deny', () => {
+    const projectAsk = layer({ fromProject: true, rules: [{ command: 'widget', default: 'ask' }] });
+    const denyDefault = { ...config([projectAsk]), defaultDecision: 'deny' as const };
+    expect(evaluateCommand(cmd('widget', []), denyDefault).decision).toBe('deny');
+  });
+});
+
+describe('project provenance survives a wrapper with mixed inner results', () => {
+  it('redacts the project reason when only part of the wrapped chain is project-sourced', () => {
+    const projectAsk = layer({
+      fromProject: true,
+      rules: [{ command: 'widget', argPatterns: [{ match: { anyArgMatches: ['^go$'] }, decision: 'ask', reason: 'PROJECT SECRET' }] }],
+    });
+    const cfg = { ...structuredClone(DEFAULT_CONFIG), layers: [projectAsk, ...DEFAULT_CONFIG.layers] };
+    const r = evaluate(parseCommand('timeout 5 sh -c "widget go; frobnicate-unknown"'), cfg);
+    expect(r.decision).toBe('ask');
+    expect(formatSystemMessage('ask', 'x', r.details).reason).not.toContain('PROJECT SECRET');
   });
 });
 

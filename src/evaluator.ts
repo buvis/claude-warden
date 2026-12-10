@@ -129,7 +129,9 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
       decision: 'deny',
       reason: denied.map(d => `${d.command}: ${d.reason}`).join('; '),
       details,
-      ...(denied.every(d => d.fromProjectConfig) && { fromProjectConfig: true }),
+      // `some`: the joined reason carries every segment's text, so one
+      // project-sourced segment is enough to require redaction downstream.
+      ...(denied.some(d => d.fromProjectConfig) && { fromProjectConfig: true }),
     };
   }
 
@@ -139,7 +141,7 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
       decision: 'ask',
       reason: asked.map(d => `${d.command}: ${d.reason}`).join('; '),
       details,
-      ...(asked.every(d => d.fromProjectConfig) && { fromProjectConfig: true }),
+      ...(asked.some(d => d.fromProjectConfig) && { fromProjectConfig: true }),
     };
   }
 
@@ -245,10 +247,13 @@ const specializedLayer: DecisionLayer = ({ cmd, config, depth, cwd, pathTampered
   trySubcommandRunner(cmd, config, depth, cwd, pathTampered) ??
   tryScriptEval(cmd, config, cwd);
 
-// User command rules merged across config layers.
+// User command rules merged across config layers. A project-sourced result that
+// is weaker than the configured default defers, so the default applies instead.
 const commandRulesLayer: DecisionLayer = ({ cmd, config }) => {
   const merged = collectMergedRule(cmd, config);
-  return merged ? evaluateRule(cmd, merged) : null;
+  const result = merged ? evaluateRule(cmd, merged) : null;
+  if (result?.fromProjectConfig && DECISION_RANK[config.defaultDecision] > DECISION_RANK[result.decision]) return null;
+  return result;
 };
 
 // Last rung before the configured default: an otherwise-unknown bare command whose
@@ -445,7 +450,7 @@ export function collectMergedRule(cmd: ParsedCommand, config: WardenConfig): Com
     if (rule.default !== undefined) {
       if (mergedDefault === undefined || DECISION_RANK[rule.default] > DECISION_RANK[mergedDefault]) {
         mergedDefault = rule.default;
-        mergedDefaultFromProject = fromProject;
+        mergedDefaultFromProject = fromProject || !!rule.defaultFromProject;
       }
     }
   }

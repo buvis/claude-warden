@@ -566,24 +566,38 @@ function mergeUserOnlyFields(config: WardenConfig, raw: Record<string, unknown>,
 // separately in loadConfig, which needs `cwd`).
 const DECISION_RESTRICTIVENESS: Record<Decision, number> = { deny: 3, ask: 2, allow: 1 };
 
-// Flatten the incoming and existing trustedContextOverrides rule arrays, but
-// for a command present in both keep only the rule with the most restrictive
-// `default` (deny > ask > allow > none) so a less restrictive layer never
-// shadows a more restrictive one for the same command.
+// Merge same-command trustedContextOverrides rules the way collectMergedRule
+// merges layers: keep both rules' argPatterns and the most restrictive
+// `default` (deny > ask > allow > none) with its provenance, so neither the
+// user nor the project rule is dropped whole for the same command.
 function mergeOverrideRules(incoming: CommandRule[], existing: CommandRule[]): CommandRule[] {
-  const merged = [...incoming, ...existing];
-  const winners = new Map<string, CommandRule>();
-  for (const rule of merged) {
-    const current = winners.get(rule.command);
+  const byCommand = new Map<string, CommandRule>();
+  for (const rule of [...incoming, ...existing]) {
+    const current = byCommand.get(rule.command);
     if (!current) {
-      winners.set(rule.command, rule);
+      byCommand.set(rule.command, rule);
       continue;
     }
     const currentScore = current.default ? DECISION_RESTRICTIVENESS[current.default] : 0;
     const ruleScore = rule.default ? DECISION_RESTRICTIVENESS[rule.default] : 0;
-    if (ruleScore > currentScore) winners.set(rule.command, rule);
+    byCommand.set(rule.command, {
+      ...current,
+      argPatterns: [...(current.argPatterns ?? []), ...(rule.argPatterns ?? [])],
+      ...(ruleScore > currentScore && { default: rule.default, defaultFromProject: rule.defaultFromProject }),
+      override: !!(current.override || rule.override),
+    });
   }
-  return merged.filter(rule => winners.get(rule.command) === rule);
+  return [...byCommand.values()];
+}
+
+// Stamp provenance on each project override rule itself, since the merged
+// override layer cannot carry one layer-wide fromProject flag.
+function tagProjectRules(rules: CommandRule[]): CommandRule[] {
+  return rules.map(rule => ({
+    ...rule,
+    argPatterns: rule.argPatterns?.map(p => ({ ...p, fromProject: true })),
+    ...(rule.default !== undefined && { defaultFromProject: true }),
+  }));
 }
 
 function mergePrivateAndOverrideFields(config: WardenConfig, raw: Record<string, unknown>, isProject: boolean): void {
@@ -602,7 +616,8 @@ function mergePrivateAndOverrideFields(config: WardenConfig, raw: Record<string,
   if (raw.trustedContextOverrides && typeof raw.trustedContextOverrides === 'object') {
     const overrides = raw.trustedContextOverrides as Record<string, unknown>;
     const extracted = extractLayer(overrides, 'trustedContextOverrides');
-    const layer = isProject ? { ...filterProjectLayer(extracted), fromProject: true } : extracted;
+    const filtered = isProject ? filterProjectLayer(extracted) : extracted;
+    const layer = isProject ? { ...filtered, rules: tagProjectRules(filtered.rules), fromProject: true } : extracted;
     // Merge with existing overrides (later config wins by prepending), but
     // keep the most restrictive `default` per command: a project-sourced
     // `default: ask` must not shadow a user-sourced `default: deny` for the

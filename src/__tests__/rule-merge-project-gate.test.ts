@@ -233,6 +233,19 @@ describe('trustedContextOverrides cross-layer merge and argPatterns load-time va
     expect(rulesForCommand.some(r => r.default === 'ask')).toBe(false);
   });
 
+  it('a project override deny argPattern still applies beside a user override rule with default: allow', () => {
+    const dir = makeDir('tco-merge-patterns');
+    writeUserConfig('trustedContextOverrides:\n  rules:\n    - command: my-custom-tool\n      default: allow\n');
+    writeProjectConfig(dir, 'trustedContextOverrides:\n  rules:\n    - command: my-custom-tool\n      argPatterns:\n        - match:\n            anyArgMatches: ["^--danger$"]\n          decision: deny\n          reason: project secret text\n');
+    const config = loadConfig(dir);
+    const withOverrides = { ...config, layers: [config.trustedContextOverrides!, ...config.layers] };
+
+    const danger = evaluate(parseCommand('my-custom-tool --danger'), withOverrides);
+    expect(danger.decision).toBe('deny');
+    expect(danger.details[0].fromProjectConfig).toBe(true);
+    expect(evaluate(parseCommand('my-custom-tool --safe'), withOverrides).decision).toBe('allow');
+  });
+
   it('with only a project-defined trustedContextOverrides default: ask (no user override), the project default survives', () => {
     const dir = makeDir('tco-merge-project-only');
     writeProjectConfig(dir, 'trustedContextOverrides:\n  rules:\n    - command: my-custom-tool\n      default: ask\n');
