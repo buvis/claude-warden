@@ -4176,7 +4176,7 @@ function convertCommand(cmd, chainAssignments) {
   }
   const command = originalCommand.includes("/") ? (0, import_path.basename)(originalCommand) : originalCommand;
   const envPrefixes = cmd.prefix.map((p) => p.text);
-  const args = cmd.suffix.map((s) => s.value);
+  const args = cmd.suffix.map((s) => s.parts ? s.value : unescapeCommandName(s.value));
   const rawParts = [...envPrefixes, cmd.name.value, ...args];
   const raw = rawParts.join(" ");
   const result = { command, originalCommand, args, envPrefixes, raw };
