@@ -170,6 +170,12 @@ describe('write-scope fence: a later assignment cannot move an earlier write', (
     expect(breach(`echo hi > $D/out.txt && D=${fx.project}`)).not.toBeNull();
     expect(breach(`D=${fx.project} && echo hi > $D/out.txt`)).toBeNull();
   });
+
+  it('judges a backslash-escaped redirect target as the path the shell writes', () => {
+    // `\/x` is the absolute path /x, not a relative file named `\/x`.
+    expect(breachOf(`echo hi > \\${fx.vault}/out.txt`, [fx.project])).not.toBeNull();
+    expect(breachOf('echo hi > out\\.txt', [fx.project])).toBeNull();
+  });
 });
 
 describe('write-scope fence: a directory-change command owns no write target', () => {

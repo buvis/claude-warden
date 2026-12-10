@@ -2721,6 +2721,21 @@ describe('a backslash-escaped command name is judged by the name the shell runs'
   });
 });
 
+describe('a backslash-escaped argument is judged by the word the shell passes', () => {
+  it.each([
+    ['git push --\\force', 'ask'],
+    ['git push \\-\\-force', 'ask'],
+    ['find . -exe\\c sudo reboot \\;', 'deny'],
+    ['fd . -\\x sudo reboot', 'deny'],
+  ])('%s -> %s', (cmd, decision) => {
+    expect(evaluate(parseCommand(cmd), DEFAULT_CONFIG, 0, '/tmp').decision).toBe(decision);
+  });
+
+  it('keeps a backslash that sits inside quotes', () => {
+    expect(parseCommand("rg 'a\\.b' x\\ y").commands[0].args).toEqual(['a\\.b', 'x y']);
+  });
+});
+
 describe('fd --exec runs its command, so the command is judged', () => {
   it.each([
     'fd . -x sudo reboot',

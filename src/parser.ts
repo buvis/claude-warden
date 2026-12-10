@@ -320,7 +320,9 @@ function convertCommand(
     : originalCommand;
 
   const envPrefixes = cmd.prefix.map(p => p.text);
-  const args = cmd.suffix.map(s => s.value);
+  // unbash removes quotes for a word with parts; a pure unquoted literal keeps
+  // its backslashes (`--\force`), which the shell drops.
+  const args = cmd.suffix.map(s => (s.parts ? s.value : unescapeCommandName(s.value)));
 
   const rawParts = [...envPrefixes, cmd.name.value, ...args];
   const raw = rawParts.join(' ');

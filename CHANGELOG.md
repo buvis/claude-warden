@@ -27,6 +27,7 @@
 - **private-paths**: a dangling symlink whose stored target has `..` after a symlinked component is resolved as the kernel does, so a missing file inside a root is no longer classified outside; an unexpected lookup error now reaches the fail-closed handler instead of yielding "outside"
 - **parser**: a backslash-escaped command name (`\sudo ls`, `s\udo ls`, `timeout 5 \sudo ls`) is judged by the name the shell runs, so it denies like `sudo` instead of asking as an unknown command
 - **defaults**: `fd -x`/`--exec`/`-X`/`--exec-batch` no longer runs any command unchecked; `fd` left the always-allow list and its exec command is judged like `find -exec` (`fd . -x sudo reboot` denies)
+- **parser**: a backslash-escaped argument is judged as the word the shell passes. `git push --\force` was allowed and now asks; `find . -exe\c sudo reboot \;` and `fd . -\x sudo reboot` were allowed and now deny
 - **evaluator**: a variable assigned later in the chain no longer counts for an earlier command. `rm -rf $HOME && HOME=/tmp/x` was allowed as chain-local cleanup and now asks; the write-scope fence and the private-path guard expand a `cd $D` or `> $D/f` with the value in force at that command
 - **rule-merge**: a user argPattern with no `decision` now asks with a config warning; before, it evaluated as allow
 - **subcommand-runner**: `watch`'s single-quoted shell body (e.g. `watch 'dd if=/dev/zero of=/dev/sda'`) no longer falsely asks because of its own `=`-shaped arguments; a benign command like `watch -n 2 'ls --color=auto'` now allows instead of asking
