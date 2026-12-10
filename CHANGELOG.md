@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.14.2] - 2026-12-10
+
 ### Added
 
 - **private-paths**: ask before any tool reads a configured private root
