@@ -56,6 +56,12 @@ A narrow second exception: `cd $D` follows a literal absolute value that the
 same command line assigns (`D=/abs/dir && cd $D && cat x`), so later relative
 paths resolve against `/abs/dir`.
 
+A `cd` may not run (`false && cd x`, `(cd x)`, an untaken branch), so each
+command is checked from every directory the command line has passed through
+so far, not only the last one. When a `cd` target cannot be followed (`cd $X`
+with an unknown value), the directory is unknown: a relative path operand, a
+relative executable (`./bin/x`) or a recursive search after it counts as a hit.
+
 With `roots: [~/private]`:
 
 | Form | Command | Result |
