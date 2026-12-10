@@ -233,8 +233,9 @@ function extractLayer(
               j--;
               continue;
             }
-            if (pattern.decision && !isValidDecision(pattern.decision)) {
-              report(`${patPath}.decision`, `invalid pattern decision "${pattern.decision}" for "${rule.command}", using "ask"`);
+            // A missing decision would evaluate as undefined, which reads as allow.
+            if (!isValidDecision(pattern.decision)) {
+              report(`${patPath}.decision`, `missing or invalid pattern decision "${pattern.decision}" for "${rule.command}", using "ask"`);
               pattern.decision = 'ask';
             }
             if (pattern.match && typeof pattern.match === 'object') {

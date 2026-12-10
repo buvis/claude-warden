@@ -269,6 +269,21 @@ rules:
     expect(evaluate(parseCommand('my-custom-tool danger'), config).decision).toBe('deny');
   });
 
+  it('a user argPattern with no "decision" asks with a warning instead of allowing', () => {
+    const dir = makeDir('ap-no-decision');
+    writeUserConfig(`
+rules:
+  - command: my-custom-tool
+    default: allow
+    argPatterns:
+      - match:
+          anyArgMatches: ["^danger$"]
+`);
+    const config = loadConfig(dir);
+    expect(evaluate(parseCommand('my-custom-tool danger'), config).decision).toBe('ask');
+    expect(config.warnings?.some(w => w.path.endsWith('argPatterns[0].decision'))).toBe(true);
+  });
+
   it('user argPattern with a non-empty-array "match" is dropped, so the rule falls back to its own default', () => {
     const dir = makeDir('ap-array-nonempty');
     writeUserConfig(`
