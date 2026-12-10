@@ -3783,6 +3783,133 @@ var init_shells = __esm({
   }
 });
 
+// src/args.ts
+function unescapeCommandName(word) {
+  return word.replace(/\\(.)/gs, "$1");
+}
+function makeCommand(word, args) {
+  const command = unescapeCommandName(word);
+  const isPathQualified = command.includes("/");
+  const basename4 = isPathQualified ? command.slice(command.lastIndexOf("/") + 1) : command;
+  return {
+    command: basename4,
+    originalCommand: command,
+    args,
+    envPrefixes: [],
+    raw: [command, ...args].join(" "),
+    ...isPathQualified ? { originalPath: command } : {}
+  };
+}
+function skipLeadingFlags(args, spec) {
+  let i = 0;
+  while (i < args.length) {
+    const arg = args[i];
+    if (arg === "--") {
+      return { index: i + 1, unresolved: false };
+    }
+    if (!arg.startsWith("-") || arg === "-") {
+      break;
+    }
+    if (arg.startsWith("--") && arg.includes("=")) {
+      const flag = arg.slice(0, arg.indexOf("="));
+      if (spec.withValue.has(flag) || spec.noValue?.has(flag)) {
+        i++;
+        continue;
+      }
+      if (spec.strictUnknown) return { index: i, unresolved: true };
+      i++;
+      continue;
+    }
+    if (spec.withValue.has(arg)) {
+      if (i + 1 >= args.length) return { index: i, unresolved: true };
+      i += 2;
+      continue;
+    }
+    if (spec.noValue?.has(arg) || !spec.strictUnknown) {
+      i++;
+      continue;
+    }
+    return { index: i, unresolved: true };
+  }
+  return { index: i, unresolved: false };
+}
+function canonicalCaptureKey(flag, groups) {
+  for (const group of groups ?? []) {
+    if (group.has(flag)) return [...group][0];
+  }
+  return flag;
+}
+function consumeFlagToken(args, i, spec, captured, matchedStopToken) {
+  const arg = args[i];
+  const capturable = (flag) => spec.captureFlags?.has(flag) || matchedStopToken !== null && spec.captureFlagsAfter?.has(flag);
+  if (spec.inlineEquals === "generic" && arg.startsWith("--") && arg.includes("=")) {
+    const eq = arg.indexOf("=");
+    const flag = arg.slice(0, eq);
+    if (!spec.inlineEqualsFlags || spec.inlineEqualsFlags.has(flag)) {
+      if (capturable(flag)) {
+        captured.set(canonicalCaptureKey(flag, spec.captureAliasGroups), arg.slice(eq + 1));
+      }
+      return i + 1;
+    }
+  }
+  if (spec.withValue.has(arg) || spec.captureFlags?.has(arg) || spec.captureFlagsAfter?.has(arg)) {
+    if (capturable(arg)) {
+      const key = canonicalCaptureKey(arg, spec.captureAliasGroups);
+      if (i + 1 < args.length) {
+        captured.set(key, args[i + 1]);
+      } else {
+        captured.delete(key);
+      }
+    }
+    return i + 2;
+  }
+  return i + 1;
+}
+function walkToTarget(args, spec) {
+  let found = !spec.stopTokens;
+  let prefixSeen = !spec.prefixToken;
+  let firstPositional = null;
+  let matchedStopToken = null;
+  const captured = /* @__PURE__ */ new Map();
+  let remaining = [];
+  let i = 0;
+  while (i < args.length) {
+    const arg = args[i];
+    if (arg === "--" && spec.respectDoubleDash) {
+      remaining = args.slice(i + 1);
+      break;
+    }
+    if (arg.startsWith("-")) {
+      i = consumeFlagToken(args, i, spec, captured, matchedStopToken);
+      continue;
+    }
+    if (!found) {
+      if (!prefixSeen && arg === spec.prefixToken) {
+        prefixSeen = true;
+      } else if (prefixSeen && spec.stopTokens?.has(arg)) {
+        found = true;
+        matchedStopToken = arg;
+      } else if (spec.bailOnUnmatchedPositional) {
+        return { found: false, bailed: true, firstPositional: null, matchedStopToken: null, captured: /* @__PURE__ */ new Map(), remaining: [] };
+      }
+      i++;
+      continue;
+    }
+    firstPositional ??= arg;
+    if (spec.stopAtFirstPositional) {
+      remaining = args.slice(spec.stopTokens ? i : i + 1);
+      break;
+    }
+    i++;
+  }
+  return { found, bailed: false, firstPositional, matchedStopToken, captured, remaining };
+}
+var init_args = __esm({
+  "src/args.ts"() {
+    "use strict";
+  }
+});
+
 // src/redirects.ts
 function bareRedirectTargets(slice) {
   const targets = [];
@@ -3921,7 +4048,7 @@ function preprocessPathParentheses(input) {
         j++;
       }
       const token = input.slice(i, j);
-      if (token.includes("/") && /[()]/.test(token) && !/^[<>|;&]/.test(token)) {
+      if (isRouteGroupPath(token)) {
         result.push('"' + token + '"');
       } else {
         result.push(token);
@@ -3933,6 +4060,19 @@ function preprocessPathParentheses(input) {
     i++;
   }
   return result.join("");
+}
+function isRouteGroupPath(token) {
+  if (!token.includes("/") || !/[()]/.test(token) || /[;&|<>]/.test(token)) return false;
+  let depth = 0;
+  for (let k = 0; k < token.length; k++) {
+    if (token[k] === "(") {
+      if (token[k - 1] !== "/") return false;
+      depth++;
+    } else if (token[k] === ")" && --depth < 0) {
+      return false;
+    }
+  }
+  return depth === 0;
 }
 function extractExpansionCommand(text) {
   if (text.startsWith("$(") && text.endsWith(")")) return text.slice(2, -1);
@@ -4011,7 +4151,7 @@ function extractAssignments(cmd) {
 }
 function convertCommand(cmd, chainAssignments) {
   if (!cmd.name) return null;
-  let originalCommand = cmd.name.value;
+  let originalCommand = unescapeCommandName(cmd.name.value);
   let resolvedFrom;
   const varMatch = originalCommand.match(VAR_REF_REGEX);
   if (varMatch) {
@@ -4422,6 +4562,7 @@ var init_parser2 = __esm({
     import_path = require("path");
     import_os = require("os");
     init_shells();
+    init_args();
     init_redirects();
     NO_COMMAND_NODE_TYPES = /* @__PURE__ */ new Set([]);
     VAR_REF_REGEX = /^\$\{?(\w+)\}?$/;
@@ -11722,7 +11863,7 @@ var require_dist = __commonJS({
 
 // src/codex-export.ts
 var import_fs5 = require("fs");
-var import_path9 = require("path");
+var import_path10 = require("path");
 
 // src/core.ts
 init_parser2();
@@ -12046,13 +12187,13 @@ var DEFAULT_CONFIG = {
       "file",
       "stat",
       // Search/find
+      // fd is not here: its -x/--exec runs commands (judged in subcommand-runner).
       "grep",
       "egrep",
       "fgrep",
       "rg",
       "ag",
       "ack",
-      "fd",
       "fzf",
       "locate",
       "which",
@@ -12814,126 +12955,7 @@ var KNOWN_TRUSTED_PROJECT_ENTRY_KEYS = new Set(Object.keys(TRUSTED_PROJECT_ENTRY
 
 // src/private-paths.ts
 var import_path4 = require("path");
-
-// src/args.ts
-function makeCommand(command, args) {
-  const isPathQualified = command.includes("/");
-  const basename4 = isPathQualified ? command.slice(command.lastIndexOf("/") + 1) : command;
-  return {
-    command: basename4,
-    originalCommand: command,
-    args,
-    envPrefixes: [],
-    raw: [command, ...args].join(" "),
-    ...isPathQualified ? { originalPath: command } : {}
-  };
-}
-function skipLeadingFlags(args, spec) {
-  let i = 0;
-  while (i < args.length) {
-    const arg = args[i];
-    if (arg === "--") {
-      return { index: i + 1, unresolved: false };
-    }
-    if (!arg.startsWith("-") || arg === "-") {
-      break;
-    }
-    if (arg.startsWith("--") && arg.includes("=")) {
-      const flag = arg.slice(0, arg.indexOf("="));
-      if (spec.withValue.has(flag) || spec.noValue?.has(flag)) {
-        i++;
-        continue;
-      }
-      if (spec.strictUnknown) return { index: i, unresolved: true };
-      i++;
-      continue;
-    }
-    if (spec.withValue.has(arg)) {
-      if (i + 1 >= args.length) return { index: i, unresolved: true };
-      i += 2;
-      continue;
-    }
-    if (spec.noValue?.has(arg) || !spec.strictUnknown) {
-      i++;
-      continue;
-    }
-    return { index: i, unresolved: true };
-  }
-  return { index: i, unresolved: false };
-}
-function canonicalCaptureKey(flag, groups) {
-  for (const group of groups ?? []) {
-    if (group.has(flag)) return [...group][0];
-  }
-  return flag;
-}
-function consumeFlagToken(args, i, spec, captured, matchedStopToken) {
-  const arg = args[i];
-  const capturable = (flag) => spec.captureFlags?.has(flag) || matchedStopToken !== null && spec.captureFlagsAfter?.has(flag);
-  if (spec.inlineEquals === "generic" && arg.startsWith("--") && arg.includes("=")) {
-    const eq = arg.indexOf("=");
-    const flag = arg.slice(0, eq);
-    if (!spec.inlineEqualsFlags || spec.inlineEqualsFlags.has(flag)) {
-      if (capturable(flag)) {
-        captured.set(canonicalCaptureKey(flag, spec.captureAliasGroups), arg.slice(eq + 1));
-      }
-      return i + 1;
-    }
-  }
-  if (spec.withValue.has(arg) || spec.captureFlags?.has(arg) || spec.captureFlagsAfter?.has(arg)) {
-    if (capturable(arg)) {
-      const key = canonicalCaptureKey(arg, spec.captureAliasGroups);
-      if (i + 1 < args.length) {
-        captured.set(key, args[i + 1]);
-      } else {
-        captured.delete(key);
-      }
-    }
-    return i + 2;
-  }
-  return i + 1;
-}
-function walkToTarget(args, spec) {
-  let found = !spec.stopTokens;
-  let prefixSeen = !spec.prefixToken;
-  let firstPositional = null;
-  let matchedStopToken = null;
-  const captured = /* @__PURE__ */ new Map();
-  let remaining = [];
-  let i = 0;
-  while (i < args.length) {
-    const arg = args[i];
-    if (arg === "--" && spec.respectDoubleDash) {
-      remaining = args.slice(i + 1);
-      break;
-    }
-    if (arg.startsWith("-")) {
-      i = consumeFlagToken(args, i, spec, captured, matchedStopToken);
-      continue;
-    }
-    if (!found) {
-      if (!prefixSeen && arg === spec.prefixToken) {
-        prefixSeen = true;
-      } else if (prefixSeen && spec.stopTokens?.has(arg)) {
-        found = true;
-        matchedStopToken = arg;
-      } else if (spec.bailOnUnmatchedPositional) {
-        return { found: false, bailed: true, firstPositional: null, matchedStopToken: null, captured: /* @__PURE__ */ new Map(), remaining: [] };
-      }
-      i++;
-      continue;
-    }
-    firstPositional ??= arg;
-    if (spec.stopAtFirstPositional) {
-      remaining = args.slice(spec.stopTokens ? i : i + 1);
-      break;
-    }
-    i++;
-  }
-  return { found, bailed: false, firstPositional, matchedStopToken, captured, remaining };
-}
-
-// src/private-paths.ts
+init_args();
 init_parser2();
 
 // src/write-scope.ts
@@ -13723,19 +13745,30 @@ function mergeUserOnlyFields(config, raw, isProject) {
 }
 var DECISION_RESTRICTIVENESS = { deny: 3, ask: 2, allow: 1 };
 function mergeOverrideRules(incoming, existing) {
-  const merged = [...incoming, ...existing];
-  const winners = /* @__PURE__ */ new Map();
-  for (const rule of merged) {
-    const current = winners.get(rule.command);
+  const byCommand = /* @__PURE__ */ new Map();
+  for (const rule of [...incoming, ...existing]) {
+    const current = byCommand.get(rule.command);
     if (!current) {
-      winners.set(rule.command, rule);
+      byCommand.set(rule.command, rule);
       continue;
     }
     const currentScore = current.default ? DECISION_RESTRICTIVENESS[current.default] : 0;
     const ruleScore = rule.default ? DECISION_RESTRICTIVENESS[rule.default] : 0;
-    if (ruleScore > currentScore) winners.set(rule.command, rule);
+    byCommand.set(rule.command, {
+      ...current,
+      argPatterns: [...current.argPatterns ?? [], ...rule.argPatterns ?? []],
+      ...ruleScore > currentScore && { default: rule.default, defaultFromProject: rule.defaultFromProject },
+      override: !!(current.override || rule.override)
+    });
   }
-  return merged.filter((rule) => winners.get(rule.command) === rule);
+  return [...byCommand.values()];
+}
+function tagProjectRules(rules) {
+  return rules.map((rule) => ({
+    ...rule,
+    argPatterns: rule.argPatterns?.map((p) => ({ ...p, fromProject: true })),
+    ...rule.default !== void 0 && { defaultFromProject: true }
+  }));
 }
 function mergePrivateAndOverrideFields(config, raw, isProject) {
   if ("trustedProjects" in raw && isProject) {
@@ -13753,7 +13786,8 @@ function mergePrivateAndOverrideFields(config, raw, isProject) {
   if (raw.trustedContextOverrides && typeof raw.trustedContextOverrides === "object") {
     const overrides = raw.trustedContextOverrides;
     const extracted = extractLayer(overrides, "trustedContextOverrides");
-    const layer = isProject ? { ...filterProjectLayer(extracted), fromProject: true } : extracted;
+    const filtered = isProject ? filterProjectLayer(extracted) : extracted;
+    const layer = isProject ? { ...filtered, rules: tagProjectRules(filtered.rules), fromProject: true } : extracted;
     if (config.trustedContextOverrides) {
       config.trustedContextOverrides = {
         alwaysAllow: [...layer.alwaysAllow, ...config.trustedContextOverrides.alwaysAllow],
@@ -14005,6 +14039,7 @@ function evaluateTargetPolicies(cmd, cwd, config) {
 
 // src/remote-exec.ts
 init_parser2();
+init_args();
 init_shells();
 function findMatchingTarget(value, targets) {
   return targets.find((t) => globToRegex(t.name).test(value)) || null;
@@ -14384,7 +14419,9 @@ function tryRemoteExec(cmd, config, depth) {
 }
 
 // src/subcommand-runner.ts
+var import_path7 = require("path");
 init_parser2();
+init_args();
 init_shells();
 function asParseResult(cmd) {
   return {
@@ -14569,15 +14606,19 @@ function evaluateXargsCommand(cmd, config, depth = 0, cwd, pathTampered = false)
     ...result.fromProjectConfig && { fromProjectConfig: true }
   };
 }
-function parseFindExecCommands(args) {
+var EXEC_TERMINATORS = /* @__PURE__ */ new Set([";", "\\;", "+", "\\+"]);
+var FIND_EXEC_FLAGS = /* @__PURE__ */ new Set(["-exec", "-execdir"]);
+var FD_EXEC_FLAGS = /* @__PURE__ */ new Set(["-x", "--exec", "-X", "--exec-batch"]);
+var EXEC_PLACEHOLDER = /^\{[/.]*\}$/;
+function parseExecCommands(args, execFlags) {
   const commands = [];
   let i = 0;
   while (i < args.length) {
-    if (args[i] === "-exec" || args[i] === "-execdir") {
+    if (execFlags.has(args[i])) {
       i++;
       const cmdArgs = [];
-      while (i < args.length && args[i] !== ";" && args[i] !== "+") {
-        if (args[i] !== "{}") {
+      while (i < args.length && !EXEC_TERMINATORS.has(args[i])) {
+        if (!EXEC_PLACEHOLDER.test(args[i])) {
           cmdArgs.push(args[i]);
         }
         i++;
@@ -14592,26 +14633,42 @@ function parseFindExecCommands(args) {
   }
   return commands;
 }
+function judgeExecCommands(cmd, execCommands, label, config, depth, cwd, pathTampered = false) {
+  const { command, args } = cmd;
+  let firstAsk = null;
+  for (const execCmd of execCommands) {
+    const result = evaluate(asParseResult(execCmd), config, depth + 1, cwd, pathTampered);
+    if (result.decision === "allow") continue;
+    const detail = { command, args, decision: result.decision, reason: `${label}: ${result.reason}`, matchedRule: `${command}:exec`, ...result.fromProjectConfig && { fromProjectConfig: true } };
+    if (result.decision === "deny") return detail;
+    firstAsk ??= detail;
+  }
+  return firstAsk;
+}
+function evaluateFdCommand(cmd, config, depth = 0, cwd, pathTampered = false) {
+  const { command, args } = cmd;
+  if (args.some((a) => /^--exec(-batch)?=/.test(a) || /^-[A-Za-z]{2,}$/.test(a) && /[xX]/.test(a))) {
+    return unresolvedAskDetail(command, args, "fd --exec");
+  }
+  const execCommands = parseExecCommands(args, FD_EXEC_FLAGS);
+  const judged = judgeExecCommands(cmd, execCommands, "fd --exec", config, depth, cwd, pathTampered);
+  if (judged) return judged;
+  return execCommands.length === 0 ? { command, args, decision: "allow", reason: "fd without --exec", matchedRule: "fd:safe" } : { command, args, decision: "allow", reason: "fd --exec commands are safe", matchedRule: "fd:exec" };
+}
 function evaluateFindCommand(cmd, config, depth = 0, cwd, pathTampered = false) {
   const { command, args } = cmd;
+  const execCommands = parseExecCommands(args, FIND_EXEC_FLAGS);
+  const firstAsk = judgeExecCommands(cmd, execCommands, "find -exec", config, depth, cwd, pathTampered);
+  if (firstAsk?.decision === "deny") return firstAsk;
   if (args.some((a) => a === "-delete")) {
     return { command, args, decision: "ask", reason: "find -delete can remove files", matchedRule: "find:delete" };
   }
   if (args.some((a) => a === "-ok" || a === "-okdir")) {
     return { command, args, decision: "ask", reason: "find -ok/-okdir can execute commands interactively", matchedRule: "find:ok" };
   }
-  const execCommands = parseFindExecCommands(args);
+  if (firstAsk) return firstAsk;
   if (execCommands.length === 0) {
     return { command, args, decision: "allow", reason: "find without dangerous flags", matchedRule: "find:safe" };
-  }
-  for (const execCmd of execCommands) {
-    const result = evaluate(asParseResult(execCmd), config, depth + 1, cwd, pathTampered);
-    if (result.decision === "deny") {
-      return { command, args, decision: "deny", reason: `find -exec: ${result.reason}`, matchedRule: "find:exec", ...result.fromProjectConfig && { fromProjectConfig: true } };
-    }
-    if (result.decision === "ask") {
-      return { command, args, decision: "ask", reason: `find -exec: ${result.reason}`, matchedRule: "find:exec", ...result.fromProjectConfig && { fromProjectConfig: true } };
-    }
   }
   return { command, args, decision: "allow", reason: "find -exec commands are safe", matchedRule: "find:exec" };
 }
@@ -14691,8 +14748,10 @@ var RUNNER_SPECS = {
     singleStringArg: true
   }
 };
+var SYSTEM_SHELL_DIRS = /* @__PURE__ */ new Set(["/bin", "/usr/bin"]);
 function isUnwrappableShell(cmd) {
-  return SHELL_INTERPRETERS.has(cmd.command) && !cmd.originalPath;
+  if (!SHELL_INTERPRETERS.has(cmd.command)) return false;
+  return !cmd.originalPath || SYSTEM_SHELL_DIRS.has((0, import_path7.dirname)(cmd.originalPath));
 }
 function extractInnerCommand(innerCommand, innerArgs) {
   const subcommand = makeCommand(innerCommand, innerArgs);
@@ -14800,6 +14859,8 @@ function trySubcommandRunner(cmd, config, depth, cwd, pathTampered = false) {
       return evaluateXargsCommand(cmd, config, depth, cwd, pathTampered);
     case "find":
       return evaluateFindCommand(cmd, config, depth, cwd, pathTampered);
+    case "fd":
+      return evaluateFdCommand(cmd, config, depth, cwd, pathTampered);
     case "npx":
     case "bunx":
     case "pnpx":
@@ -14818,7 +14879,7 @@ function trySubcommandRunner(cmd, config, depth, cwd, pathTampered = false) {
 
 // src/script-scanner.ts
 var import_fs3 = require("fs");
-var import_path7 = require("path");
+var import_path8 = require("path");
 var PYTHON_PATTERNS = [
   // Dangerous
   { regex: /\bos\.system\s*\(/, level: "dangerous", reason: "os.system() executes shell commands" },
@@ -15004,7 +15065,7 @@ function scanScriptCode(code, language) {
   return { verdict: "unknown", reason: "no recognized danger or safe-shape pattern" };
 }
 function readScriptFile(filePath, cwd) {
-  const fullPath = (0, import_path7.isAbsolute)(filePath) ? filePath : (0, import_path7.resolve)(cwd, filePath);
+  const fullPath = (0, import_path8.isAbsolute)(filePath) ? filePath : (0, import_path8.resolve)(cwd, filePath);
   try {
     const stat = (0, import_fs3.statSync)(fullPath);
     if (stat.size > MAX_SCRIPT_SIZE) {
@@ -15261,12 +15322,12 @@ function tryScriptEval(cmd, config, cwd) {
 
 // src/project-cli.ts
 var import_fs4 = require("fs");
-var import_path8 = require("path");
+var import_path9 = require("path");
 function findProjectRoot(cwd) {
   let dir = realpathLenient(cwd);
   if (!(0, import_fs4.existsSync)(dir)) return null;
-  for (; (0, import_path8.dirname)(dir) !== dir; dir = (0, import_path8.dirname)(dir)) {
-    if ((0, import_fs4.existsSync)((0, import_path8.join)(dir, ".git"))) return dir;
+  for (; (0, import_path9.dirname)(dir) !== dir; dir = (0, import_path9.dirname)(dir)) {
+    if ((0, import_fs4.existsSync)((0, import_path9.join)(dir, ".git"))) return dir;
   }
   return null;
 }
@@ -15304,14 +15365,14 @@ function resolveProjectCli(cmd, cwd, env) {
   const projectRoot = findProjectRoot(cwd);
   if (!projectRoot) return null;
   if (cmd.originalPath?.includes("/")) {
-    if ((0, import_path8.isAbsolute)(cmd.originalPath)) return null;
-    const candidate = (0, import_path8.resolve)(cwd, cmd.originalPath);
+    if ((0, import_path9.isAbsolute)(cmd.originalPath)) return null;
+    const candidate = (0, import_path9.resolve)(cwd, cmd.originalPath);
     return isExecutableFile(candidate) ? classify(candidate, projectRoot) : null;
   }
   for (const dir of (env.PATH ?? "").split(":")) {
     if (!dir) continue;
-    const resolvedDir = (0, import_path8.isAbsolute)(dir) ? dir : (0, import_path8.resolve)(cwd, dir);
-    const candidate = (0, import_path8.join)(resolvedDir, cmd.command);
+    const resolvedDir = (0, import_path9.isAbsolute)(dir) ? dir : (0, import_path9.resolve)(cwd, dir);
+    const candidate = (0, import_path9.join)(resolvedDir, cmd.command);
     if (!isExecutableFile(candidate)) continue;
     return classify(candidate, projectRoot);
   }
@@ -15370,10 +15431,11 @@ function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false)
     const breach = writeScopeBreach(parsed.commands, scope.roots, sessionCwd, process.env, parsed.chainAssignments);
     if (breach) return { decision: "deny", reason: breach, details: [] };
   }
+  const pathTampered = inheritedPathTampered || chainPathTampered(parsed.commands, parsed.chainAssignments);
   if (parsed.hasSubshell && parsed.subshellCommands.length > 0) {
     for (const subCmd of parsed.subshellCommands) {
       const subParsed = parseCommand(subCmd);
-      const subResult = evaluate(subParsed, config, depth + 1, cwd, inheritedPathTampered);
+      const subResult = evaluate(subParsed, config, depth + 1, cwd, pathTampered);
       if (subResult.decision === "deny") {
         return { decision: "deny", reason: `Subshell command: ${subResult.reason}`, details: subResult.details };
       }
@@ -15387,7 +15449,6 @@ function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false)
   if (parsed.commands.length === 0) {
     return { decision: "allow", reason: "Empty command", details: [] };
   }
-  const pathTampered = inheritedPathTampered || chainPathTampered(parsed.commands, parsed.chainAssignments);
   const details = [];
   for (const cmd of parsed.commands) {
     details.push(evaluateCommand(cmd, config, depth, parsed.chainAssignments, cwd, pathTampered));
@@ -15399,7 +15460,9 @@ function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false)
       decision: "deny",
       reason: denied.map((d) => `${d.command}: ${d.reason}`).join("; "),
       details,
-      ...denied.every((d) => d.fromProjectConfig) && { fromProjectConfig: true }
+      // `some`: the joined reason carries every segment's text, so one
+      // project-sourced segment is enough to require redaction downstream.
+      ...denied.some((d) => d.fromProjectConfig) && { fromProjectConfig: true }
     };
   }
   if (decisions.includes("ask")) {
@@ -15408,16 +15471,29 @@ function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false)
       decision: "ask",
       reason: asked.map((d) => `${d.command}: ${d.reason}`).join("; "),
       details,
-      ...asked.every((d) => d.fromProjectConfig) && { fromProjectConfig: true }
+      ...asked.some((d) => d.fromProjectConfig) && { fromProjectConfig: true }
     };
   }
   return { decision: "allow", reason: "ok", details };
 }
 function chainPathTampered(commands, chainAssignments) {
   if (chainAssignments.has("PATH")) return true;
-  return commands.some(
-    (c) => c.command === "hash" || c.command === "command" && c.args[0] === "hash" || c.command === "export" && c.args.some((a) => /^PATH\+?=/.test(a)) || c.command === "unset" && c.args.includes("PATH")
-  );
+  return commands.some((c) => {
+    const [name, args] = unwrapCommandBuiltin(c.command, c.args);
+    return name === "hash" || name === "export" && args.some((a) => /^PATH\+?=/.test(a)) || name === "unset" && args.includes("PATH");
+  });
+}
+function unwrapCommandBuiltin(name, args) {
+  while (name === "command") {
+    let i = 0;
+    for (; i < args.length && args[i].startsWith("-") && args[i] !== "--"; i++) {
+      if (/[vV]/.test(args[i])) return ["", []];
+    }
+    if (args[i] === "--") i++;
+    if (i >= args.length) return ["", []];
+    [name, args] = [args[i], args.slice(i + 1)];
+  }
+  return [name, args];
 }
 var scopedAlwaysPolicy = ({ cmd, config }) => {
   for (const layer of config.layers) {
@@ -15450,7 +15526,9 @@ var chainLocalRmLayer = ({ cmd, config, chain, cwd }) => cmd.command === "rm" &&
 var specializedLayer = ({ cmd, config, depth, cwd, pathTampered }) => tryRemoteExec(cmd, config, depth) ?? trySubcommandRunner(cmd, config, depth, cwd, pathTampered) ?? tryScriptEval(cmd, config, cwd);
 var commandRulesLayer = ({ cmd, config }) => {
   const merged = collectMergedRule(cmd, config);
-  return merged ? evaluateRule(cmd, merged) : null;
+  const result = merged ? evaluateRule(cmd, merged) : null;
+  if (result?.fromProjectConfig && DECISION_RANK[config.defaultDecision] > DECISION_RANK[result.decision]) return null;
+  return result;
 };
 var projectCliLayer = ({ cmd, config, cwd, pathTampered }) => {
   if (!cwd || pathTampered) return null;
@@ -15585,7 +15663,7 @@ function collectMergedRule(cmd, config) {
     if (rule.default !== void 0) {
       if (mergedDefault === void 0 || DECISION_RANK[rule.default] > DECISION_RANK[mergedDefault]) {
         mergedDefault = rule.default;
-        mergedDefaultFromProject = fromProject;
+        mergedDefaultFromProject = fromProject || !!rule.defaultFromProject;
       }
     }
   }
@@ -15720,7 +15798,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--cwd" && argv[i + 1]) {
-      cwd = (0, import_path9.resolve)(argv[i + 1]);
+      cwd = (0, import_path10.resolve)(argv[i + 1]);
       i += 1;
       continue;
     }
@@ -15756,13 +15834,13 @@ function main() {
   const options = parseArgs(process.argv.slice(2));
   const config = loadConfig(options.cwd);
   const rules = generateCodexRules(config);
-  const target = options.outPath ?? (0, import_path9.join)(options.cwd, ".codex", "rules", "warden.rules");
+  const target = options.outPath ?? (0, import_path10.join)(options.cwd, ".codex", "rules", "warden.rules");
   if (target === "-") {
     process.stdout.write(rules);
     return;
   }
-  const resolvedTarget = (0, import_path9.isAbsolute)(target) ? target : (0, import_path9.resolve)(options.cwd, target);
-  (0, import_fs5.mkdirSync)((0, import_path9.dirname)(resolvedTarget), { recursive: true });
+  const resolvedTarget = (0, import_path10.isAbsolute)(target) ? target : (0, import_path10.resolve)(options.cwd, target);
+  (0, import_fs5.mkdirSync)((0, import_path10.dirname)(resolvedTarget), { recursive: true });
   (0, import_fs5.writeFileSync)(resolvedTarget, rules, "utf-8");
   process.stderr.write(`[warden] Wrote Codex rules to ${resolvedTarget}
 `);
