@@ -173,7 +173,7 @@ function preprocessPathParentheses(input: string): string {
         j++;
       }
       const token = input.slice(i, j);
-      if (token.includes('/') && /[()]/.test(token) && !/^[<>|;&]/.test(token)) {
+      if (isRouteGroupPath(token)) {
         result.push('"' + token + '"');
       } else {
         result.push(token);
@@ -185,6 +185,26 @@ function preprocessPathParentheses(input: string): string {
     i++;
   }
   return result.join('');
+}
+
+/**
+ * A route-group path shape only: every '(' directly follows '/', the parens
+ * balance, and the token holds no shell operator. Anything else is real shell
+ * syntax (`(A=/b;`, `(/sbin/reboot)`, `true&&(/x)`, `/tmp/x)`) and quoting it
+ * would hide the subshell's commands inside one path-like word.
+ */
+function isRouteGroupPath(token: string): boolean {
+  if (!token.includes('/') || !/[()]/.test(token) || /[;&|<>]/.test(token)) return false;
+  let depth = 0;
+  for (let k = 0; k < token.length; k++) {
+    if (token[k] === '(') {
+      if (token[k - 1] !== '/') return false;
+      depth++;
+    } else if (token[k] === ')' && --depth < 0) {
+      return false;
+    }
+  }
+  return depth === 0;
 }
 
 /** Extract the inner command string from a CommandExpansion text. */

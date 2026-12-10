@@ -2688,6 +2688,20 @@ describe('script safety scanning', () => {
   });
 });
 
+describe('a subshell whose first word holds a slash is not a local binary', () => {
+  it.each([
+    '(A=/b; sudo reboot)',
+    '(/sbin/reboot)',
+    'true&&(/sbin/reboot)',
+  ])('denies the denied command inside %s with the default config', (cmd) => {
+    expect(evaluate(parseCommand(cmd), DEFAULT_CONFIG, 0, '/tmp').decision).toBe('deny');
+  });
+
+  it('still allows a read of an unquoted route-group path', () => {
+    expect(evaluate(parseCommand('cat app/(auth)/page.tsx'), DEFAULT_CONFIG, 0, '/tmp').decision).toBe('allow');
+  });
+});
+
 describe('incomplete parse handling', () => {
   function makeParseResult(overrides: Partial<ParseResult> = {}): ParseResult {
     return {

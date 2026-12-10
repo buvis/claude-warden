@@ -366,6 +366,18 @@ describe('parseCommand', () => {
     expect(result.commands[0].command).toBe('diff');
   });
 
+  it.each([
+    ['(A=/b; sudo reboot)', ['sudo']],
+    ['(/sbin/reboot)', ['reboot']],
+    ['true&&(/sbin/reboot)', ['true', 'reboot']],
+    ['(PATH=/x; mytool)', ['mytool']],
+    ['(cd /tmp/x)', ['cd']],
+  ])('keeps a real subshell in %s instead of quoting it as one path word', (cmd, names) => {
+    const result = parseCommand(cmd);
+    expect(result.parseError).toBe(false);
+    expect(result.commands.map(c => c.command)).toEqual(names);
+  });
+
   it('preserves already-quoted paths with parentheses', () => {
     const result = parseCommand('git diff -- "src/(auth)/page.tsx"');
     expect(result.parseError).toBe(false);

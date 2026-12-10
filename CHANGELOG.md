@@ -14,6 +14,7 @@
 
 ### Fixed
 
+- **parser**: a subshell whose first word holds a slash (`(A=/b; sudo reboot)`, `(/sbin/reboot)`, `true&&(/sbin/reboot)`) is evaluated command by command again; before, it was read as one path word and auto-allowed as a local binary. Only route-group paths such as `app/(auth)/page.tsx` are still quoted
 - **subcommand-runner**: `watch`'s single-quoted shell body (e.g. `watch 'dd if=/dev/zero of=/dev/sda'`) no longer falsely asks because of its own `=`-shaped arguments; a benign command like `watch -n 2 'ls --color=auto'` now allows instead of asking
 - **subcommand-runner**: `timeout`'s DURATION argument now accepts GNU's full strtod-like shape (hex floats, `inf`/`infinity`/`nan`, leading whitespace, lowercase unit suffix) and always resolves the slot, so a malformed or unrecognized duration asks instead of letting the next token be misjudged as the wrapped command
 - **args**: a path-qualified command reaching a runner wrapper (`timeout`, `nohup`, `xargs`, `find -exec`, etc.) now normalizes to its basename, so `alwaysDeny` rules like `sudo` match `/usr/bin/sudo` the same way they match a bare `sudo`
