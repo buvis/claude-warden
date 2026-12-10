@@ -1943,6 +1943,15 @@ describe('evaluator', () => {
       expect(r.decision).not.toBe('allow');
     });
 
+    it('does not treat a variable assigned after the rm as chain-local', () => {
+      // The rm expands the inherited value; the later assignment never reaches it.
+      for (const cmd of ['rm -rf $HOME && HOME=/tmp/x', 'rm -rf $D; D=/tmp/x']) {
+        const r = eval_(cmd);
+        expect(r.decision, cmd).toBe('ask');
+        expect(r.details[0].matchedRule, cmd).not.toBe('chainLocalRm');
+      }
+    });
+
     it('asks for rm -rf with mixed chain-local and literal targets', () => {
       const r = eval_('TMPDIR=/tmp/build && rm -rf $TMPDIR /etc');
       // /etc is a literal, not a chain-local variable - should fall through

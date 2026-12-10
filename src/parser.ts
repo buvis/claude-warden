@@ -462,6 +462,8 @@ export function walkNode(node: Node, result: WalkResult): void {
           result.chainAssignments.set(a.name, {
             value: a.value,
             isDynamic: a.isDynamic,
+            from: result.commands.length,
+            earlier: result.chainAssignments.get(a.name),
           });
         }
         // A nameless command that still redirects (`> out`, `2>err`,

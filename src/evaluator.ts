@@ -13,7 +13,7 @@ import { tryRemoteExec } from './remote-exec';
 import { matchesDangerousEnv } from './env-danger';
 import { trySubcommandRunner } from './subcommand-runner';
 import { tryScriptEval } from './script-eval';
-import { writeScopeState, writeScopeBreach } from './write-scope';
+import { writeScopeState, writeScopeBreach, assignmentsBefore } from './write-scope';
 import { resolveProjectCli } from './project-cli';
 
 /** Safely test a regex pattern, returning false on invalid patterns. */
@@ -116,8 +116,8 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
   }
 
   const details: CommandEvalDetail[] = [];
-  for (const cmd of parsed.commands) {
-    details.push(evaluateCommand(cmd, config, depth, parsed.chainAssignments, cwd, pathTampered));
+  for (const [i, cmd] of parsed.commands.entries()) {
+    details.push(evaluateCommand(cmd, config, depth, assignmentsBefore(parsed.chainAssignments, i), cwd, pathTampered));
   }
 
   // Combine: deny > ask > allow

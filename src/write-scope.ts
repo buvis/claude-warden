@@ -372,6 +372,24 @@ function resolveTarget(
 }
 
 /**
+ * The chain assignments in force before `commands[index]` runs. The parser's
+ * map holds each name's last value; an earlier command saw the value before
+ * it, or the inherited one when the name was assigned only later.
+ */
+export function assignmentsBefore(
+  assignments: Map<string, ChainAssignment>,
+  index: number,
+): Map<string, ChainAssignment> {
+  const inForce = new Map<string, ChainAssignment>();
+  for (const [name, last] of assignments) {
+    let a: ChainAssignment | undefined = last;
+    while (a && (a.from ?? 0) > index) a = a.earlier;
+    if (a) inForce.set(name, a);
+  }
+  return inForce;
+}
+
+/**
  * The effective cwd in force for each command in `commands`, by index.
  * `null` means unknown: the chain contains a cd this walker cannot follow
  * (`cd -`, `pushd` with no dir, `popd`, an unresolved `$VAR`), so every later
@@ -386,7 +404,7 @@ export function cdChainBases(
 ): (string | null)[] {
   const bases: (string | null)[] = [];
   let base: string | null = realpathLenient(cwd);
-  for (const cmd of commands) {
+  for (const [i, cmd] of commands.entries()) {
     bases.push(base);
     if (cmd.command === 'cd' || cmd.command === 'pushd') {
       // First operand that is a directory: `-` (previous dir) or a non-flag.
@@ -397,7 +415,7 @@ export function cdChainBases(
       } else if (arg === undefined || arg === '-') {
         base = null; // `cd -`/`pushd` with no dir: cannot follow the destination
       } else {
-        base = resolveTarget(arg, base, env, assignments);
+        base = resolveTarget(arg, base, env, assignmentsBefore(assignments, i));
       }
     } else if (cmd.command === 'popd') {
       base = null;
@@ -433,7 +451,7 @@ export function writeScopeBreach(
     const base = bases[i];
     for (const target of writeTargets(cmd)) {
       if (roots.length === 0) return NO_SCOPE_REASON;
-      const resolved = resolveTarget(target, base, env, assignments);
+      const resolved = resolveTarget(target, base, env, assignmentsBefore(assignments, i));
       if (resolved === null) return unresolvableReason(target, cmd.command, roots);
       if (resolved.startsWith('/dev/')) continue; // /dev/null, /dev/stderr: not files
       if (!roots.some(root => isInside(resolved, root))) return breachReason(resolved, roots);

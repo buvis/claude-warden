@@ -149,6 +149,27 @@ describe('cdChainBases', () => {
     ]);
     expect(cdChainBases(named, fx.project, fx.env, relative)).toEqual([fx.project, fx.sub]);
   });
+
+  it('uses only the assignments made before the cd', () => {
+    // Assigned after the cd: the cd ran with D unset, so the base is unknown.
+    expect(bases(`cd $D && D=${fx.vault} && ls`)).toEqual([fx.project, null]);
+    // Reassigned after the cd: the cd used the earlier value.
+    expect(bases(`D=${fx.vault} && cd $D && D=${fx.sub} && ls`)).toEqual([fx.project, fx.vault]);
+    // Reassigned before the cd: the cd uses the later value.
+    expect(bases(`D=${fx.sub} && D=${fx.vault} && cd $D && ls`)).toEqual([fx.project, fx.vault]);
+  });
+});
+
+describe('write-scope fence: a later assignment cannot move an earlier write', () => {
+  it('does not judge a write by a value assigned after it', () => {
+    const breach = (cmd: string) => {
+      const parsed = parseCommand(cmd);
+      return writeScopeBreach(parsed.commands, [fx.project], fx.project, fx.env, parsed.chainAssignments);
+    };
+    expect(breach(`D=${fx.vault} && cd $D && D=${fx.project} && echo hi > out.txt`)).not.toBeNull();
+    expect(breach(`echo hi > $D/out.txt && D=${fx.project}`)).not.toBeNull();
+    expect(breach(`D=${fx.project} && echo hi > $D/out.txt`)).toBeNull();
+  });
 });
 
 describe('write-scope fence: a directory-change command owns no write target', () => {

@@ -169,6 +169,13 @@ describe('privatePaths: a cd inside the chain moves the base', () => {
       // From a session cwd outside every root the same chains stay quiet.
       expect(hit(`false && cd ${fx.absOutside}; rg secret`)).toBe(false);
     });
+
+    it('expands a cd variable with the value in force at the cd, not a later one', () => {
+      // The cd enters the root; the reassignment after it must not move the base.
+      expect(hit(`D=${fx.bim} && cd $D && D=${fx.absOutside} && cat secret.md`)).toBe(true);
+      // A variable assigned only after the cd was not set when the cd ran.
+      expect(hit(`cd $D && D=${fx.absOutside} && rg secret`, fx.home)).toBe(true);
+    });
   });
 
   describe('an fd search root is classified by its decoded value', () => {

@@ -25,6 +25,10 @@ export interface ParsedCommand {
 export interface ChainAssignment {
   value: string | null;
   isDynamic: boolean;
+  /** Index of the first command in `commands` that runs after this assignment. Absent: in force from the start. */
+  from?: number;
+  /** The assignment this one replaced, for commands that ran before it. */
+  earlier?: ChainAssignment;
 }
 
 export interface ParseResult {
