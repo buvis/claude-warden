@@ -156,6 +156,28 @@ describe('privatePaths: a cd inside the chain moves the base', () => {
     it('asks after an untaken cd branch the parser flattens (accepted limitation)', () => {
       expect(hit('if false; then cd ~; fi; rg x')).toBe(true);
     });
+
+    it('still judges from the earlier base when a cd away from the root may not run', () => {
+      // cwd is home, above the root: if the cd never runs, rg searches home.
+      for (const cmd of [
+        `false && cd ${fx.absOutside}; rg secret`,
+        `(cd ${fx.absOutside}); rg secret`,
+        `if false; then cd ${fx.absOutside}; fi; rg secret`,
+      ]) {
+        expect(hit(cmd, fx.home), cmd).toBe(true);
+      }
+      // From a session cwd outside every root the same chains stay quiet.
+      expect(hit(`false && cd ${fx.absOutside}; rg secret`)).toBe(false);
+    });
+  });
+
+  describe('an fd search root is classified by its decoded value', () => {
+    it('asks when an inline or separate --search-path names an ancestor of the root', () => {
+      expect(hit(`fd --search-path=${fx.home} secret`)).toBe(true);
+      expect(hit(`fd --search-path ${fx.home} secret`)).toBe(true);
+      expect(hit(`fd --base-directory=${fx.home} secret`)).toBe(true);
+      expect(hit(`fd --search-path=${fx.absOutside} secret`)).toBe(false);
+    });
   });
 
   describe('an unresolvable cd fails closed, but only where it must', () => {
@@ -178,6 +200,13 @@ describe('privatePaths: a cd inside the chain moves the base', () => {
       // A relative redirect target asks unconditionally, slash or not.
       expect(hit('cd - && echo hi > out.txt')).toBe(true);
       expect(hit('cd - && wc -l < notes/x.md')).toBe(true);
+    });
+
+    it('asks for a relative executable path under an unknown base', () => {
+      expect(hit('cd - && ./bin/tool')).toBe(true);
+      expect(hit('cd - && bin/tool --flag')).toBe(true);
+      // Control: an absolute executable outside every root stays quiet.
+      expect(hit(`cd - && ${join(fx.absOutside, 'tool')}`)).toBe(false);
     });
 
     it('does not ask for a bare word under an unknown base', () => {

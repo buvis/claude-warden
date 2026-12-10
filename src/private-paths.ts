@@ -101,17 +101,27 @@ function longestExistingAncestorRealpath(litAbsPath: string, hops = 0): string {
   const missingTail = parts.slice(i);
   if (missingTail.length === 0) return real;
   if (hops < MAX_DANGLING_HOPS) {
+    const first = join(real, missingTail[0]);
+    let target: string | null = null;
     try {
-      const first = join(real, missingTail[0]);
-      if (lstatSync(first).isSymbolicLink()) {
-        const target = resolve(real, readlinkSync(first));
-        return longestExistingAncestorRealpath([target, ...missingTail.slice(1)].join('/'), hops + 1);
-      }
-    } catch {
-      // not a link (or unreadable): treat as an ordinary missing component
+      // joinLiteral, not resolve: a `..` after a symlinked component of the
+      // target must reach the kernel, not collapse lexically.
+      if (lstatSync(first).isSymbolicLink()) target = joinLiteral(real, readlinkSync(first));
+    } catch (err) {
+      // Only a missing component is expected; any other lookup error must
+      // reach the hook's fail-closed handler instead of yielding "outside".
+      if (!isMissingComponentError(err)) throw err;
+    }
+    if (target !== null) {
+      return longestExistingAncestorRealpath([target, ...missingTail.slice(1)].join('/'), hops + 1);
     }
   }
   return join(real, ...missingTail);
+}
+
+function isMissingComponentError(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException)?.code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
 }
 
 /** 'inside' | 'above' | 'outside'. '~user' (unresolvable) counts as 'inside'. */
@@ -164,7 +174,8 @@ function mcpHit(root: unknown, hit: (p: string) => boolean): boolean {
     }
     if (value && typeof value === 'object') {
       // Size the children before reading any, so a wide input fails closed
-      // without enumerating (or invoking getters on) every child.
+      // without reading every child. Object.keys still lists every key, which
+      // costs no more than the size-capped JSON.parse that built the object.
       const keys: Array<string | number> = Array.isArray(value)
         ? Array.from({ length: Math.min(value.length, MCP_WALK_MAX_NODES + 1) }, (_, k) => k)
         : Object.keys(value);
@@ -360,6 +371,8 @@ function singleCommandHit(
   if (unknownBase) {
     // A recursive search from an unknown directory may descend into a root.
     if (isRecursive(cmd)) return true;
+    // A relative executable path (`./bin/x`) resolves against the unknown base.
+    if (cmd.originalPath && !PATH_LIKE.test(cmd.originalPath)) return true;
     // A redirect operand is always a path, so a relative one counts even
     // without a slash; any other operand must look like a relative path.
     if (redirects.some(p => !PATH_LIKE.test(p))) return true;
@@ -368,7 +381,8 @@ function singleCommandHit(
   if (operands.some(p => cls(p) === 'inside')) return true;
 
   if (isRecursive(cmd)) {
-    if (cmd.args.some(a => cls(a) === 'above')) return true;
+    // Inline flag values (`--search-path=DIR`) are search roots too.
+    if ([...cmd.args, ...flagValues].some(a => cls(a) === 'above')) return true;
     const hasPathArg = recursiveSearchOperands(cmd).some(a => exists(resolve(cwd, expandHome(a, env.HOME))));
     if (!hasPathArg && cls(cwd) !== 'outside') return true;
   }
@@ -392,8 +406,12 @@ export function commandPrivateHit(
   if (config.roots.length === 0 && config.commands.length === 0) return false;
   if (parsed.parseError) return true;
   const bases = cdChainBases(parsed.commands, cwd, env, parsed.chainAssignments);
+  // A cd may not run (`false && cd x`, `(cd x)`, an untaken branch), so each
+  // command is judged from every base the chain has passed through so far.
+  const hitFromAnyBase = (cmd: ParsedCommand, i: number) =>
+    [...new Set(bases.slice(0, i + 1))].some(b => singleCommandHit(cmd, b, config, env));
   return (
-    parsed.commands.some((cmd, i) => singleCommandHit(cmd, bases[i], config, env)) ||
+    parsed.commands.some(hitFromAnyBase) ||
     parsed.subshellCommands.some(s => commandPrivateHit(parseCommand(s), cwd, config, env))
   );
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { parseCommand } from '../parser';
@@ -132,6 +132,31 @@ describe('privatePaths: a dangling symlink is still followed', () => {
     const p = join(fx.outside, 'dangle-dir', 'tail.txt');
     expect(classifyPath(p, fx.outside, fx.config, fx.env)).toBe('inside');
     expect(bash(`echo x > ${p}`)).toBe(true);
+  });
+
+  it('reads a .. in a dangling link target after a symlinked component the way the kernel does', () => {
+    // via-sym -> priv/deep, so the kernel reads via-sym/.. as priv, not outside.
+    mkdirSync(join(fx.priv, 'deep'), { recursive: true });
+    symlinkSync(join(fx.priv, 'deep'), join(fx.outside, 'via-sym'));
+    symlinkSync(`${fx.outside}/via-sym/../not-yet.md`, join(fx.outside, 'dangle-dotdot-abs'));
+    symlinkSync('via-sym/../not-yet.md', join(fx.outside, 'dangle-dotdot-rel'));
+    expect(classifyPath(join(fx.outside, 'dangle-dotdot-abs'), fx.work, fx.config, fx.env)).toBe('inside');
+    expect(classifyPath(join(fx.outside, 'dangle-dotdot-rel'), fx.work, fx.config, fx.env)).toBe('inside');
+  });
+
+  it.skipIf(process.getuid?.() === 0)('lets an unexpected lookup error escape instead of classifying the path outside', () => {
+    const locked = join(fx.outside, 'locked');
+    mkdirSync(locked);
+    chmodSync(locked, 0o000);
+    try {
+      expect(() => classifyPath(join(locked, 'x.md'), fx.work, fx.config, fx.env)).toThrow(/EACCES/);
+    } finally {
+      chmodSync(locked, 0o755);
+    }
+  });
+
+  it('classifies a missing path below an ordinary file as outside (ENOTDIR is a missing component)', () => {
+    expect(classifyPath(join(fx.outside, 'x.md', 'below'), fx.work, fx.config, fx.env)).toBe('outside');
   });
 
   it('classifies an ordinary missing file next to the links as outside (near-miss)', () => {

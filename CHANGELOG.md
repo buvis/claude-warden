@@ -21,6 +21,10 @@
 - **rule-merge**: a user and a project `trustedContextOverrides` rule for the same command now both apply (patterns merged, most restrictive default kept), instead of one dropping the other whole; a project deny pattern can no longer vanish beside a user `default: allow`
 - **rule-merge**: a project rule can no longer weaken `defaultDecision: deny` to ask for an otherwise unknown command
 - **suggest**: a wrapper whose inner chain mixes project and other reasons (`timeout 5 sh -c "…"`) now hides the project text in the hook message too
+- **private-paths**: a command after a `cd` that may not run (`false && cd /tmp; rg secret`, `(cd /tmp); rg secret`) is judged from every directory the chain passed through, so it asks again when the session cwd is above a private root
+- **private-paths**: an fd `--search-path=DIR` or `--base-directory=DIR` that names an ancestor of a private root now asks, as the separate-token form does
+- **private-paths**: after a `cd` warden cannot follow, a relative executable path (`./bin/tool`) asks, like a relative operand
+- **private-paths**: a dangling symlink whose stored target has `..` after a symlinked component is resolved as the kernel does, so a missing file inside a root is no longer classified outside; an unexpected lookup error now reaches the fail-closed handler instead of yielding "outside"
 - **subcommand-runner**: `watch`'s single-quoted shell body (e.g. `watch 'dd if=/dev/zero of=/dev/sda'`) no longer falsely asks because of its own `=`-shaped arguments; a benign command like `watch -n 2 'ls --color=auto'` now allows instead of asking
 - **subcommand-runner**: `timeout`'s DURATION argument now accepts GNU's full strtod-like shape (hex floats, `inf`/`infinity`/`nan`, leading whitespace, lowercase unit suffix) and always resolves the slot, so a malformed or unrecognized duration asks instead of letting the next token be misjudged as the wrapped command
 - **args**: a path-qualified command reaching a runner wrapper (`timeout`, `nohup`, `xargs`, `find -exec`, etc.) now normalizes to its basename, so `alwaysDeny` rules like `sudo` match `/usr/bin/sudo` the same way they match a bare `sudo`
