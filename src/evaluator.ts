@@ -90,11 +90,15 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
     if (breach) return { decision: 'deny', reason: breach, details: [] };
   }
 
+  // Computed before the substitution loop: `PATH=/x; echo $(mytool)` runs the
+  // substitution under the chain's PATH, so it inherits the taint.
+  const pathTampered = inheritedPathTampered || chainPathTampered(parsed.commands, parsed.chainAssignments);
+
   // Recursively evaluate extracted subshell commands
   if (parsed.hasSubshell && parsed.subshellCommands.length > 0) {
     for (const subCmd of parsed.subshellCommands) {
       const subParsed = parseCommand(subCmd);
-      const subResult = evaluate(subParsed, config, depth + 1, cwd, inheritedPathTampered);
+      const subResult = evaluate(subParsed, config, depth + 1, cwd, pathTampered);
       if (subResult.decision === 'deny') {
         return { decision: 'deny', reason: `Subshell command: ${subResult.reason}`, details: subResult.details };
       }
@@ -111,7 +115,6 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
     return { decision: 'allow', reason: 'Empty command', details: [] };
   }
 
-  const pathTampered = inheritedPathTampered || chainPathTampered(parsed.commands, parsed.chainAssignments);
   const details: CommandEvalDetail[] = [];
   for (const cmd of parsed.commands) {
     details.push(evaluateCommand(cmd, config, depth, parsed.chainAssignments, cwd, pathTampered));
@@ -161,13 +164,29 @@ function chainPathTampered(
   chainAssignments: Map<string, ChainAssignment>,
 ): boolean {
   if (chainAssignments.has('PATH')) return true;
-  return commands.some(
-    c =>
-      c.command === 'hash' ||
-      (c.command === 'command' && c.args[0] === 'hash') ||
-      (c.command === 'export' && c.args.some(a => /^PATH\+?=/.test(a))) ||
-      (c.command === 'unset' && c.args.includes('PATH')),
-  );
+  return commands.some(c => {
+    const [name, args] = unwrapCommandBuiltin(c.command, c.args);
+    return (
+      name === 'hash' ||
+      (name === 'export' && args.some(a => /^PATH\+?=/.test(a))) ||
+      (name === 'unset' && args.includes('PATH'))
+    );
+  });
+}
+
+// `command [-p] [--] NAME ARGS` runs NAME in the current shell; `-v`/`-V` only
+// look NAME up, so they yield no name.
+function unwrapCommandBuiltin(name: string, args: string[]): [string, string[]] {
+  while (name === 'command') {
+    let i = 0;
+    for (; i < args.length && args[i].startsWith('-') && args[i] !== '--'; i++) {
+      if (/[vV]/.test(args[i])) return ['', []];
+    }
+    if (args[i] === '--') i++;
+    if (i >= args.length) return ['', []];
+    [name, args] = [args[i], args.slice(i + 1)];
+  }
+  return [name, args];
 }
 
 /** A rung in the decision hierarchy: returns a decision, or null to defer to the next. */

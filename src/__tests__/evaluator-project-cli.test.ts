@@ -660,6 +660,7 @@ describe('PATH tampering survives wrapper nesting', () => {
     'export PATH=/x:$PATH; env mytool',
     'PATH=/x:$PATH uv run mytool',
     'PATH=/x:$PATH command mytool',
+    'PATH=/x:$PATH npx mytool',
   ])('does not classify the wrapped command as project-cli in: %s', (cmd) => {
     exe(join(root, 'bin', 'mytool'));
     setPath(join(root, 'bin'));
@@ -692,6 +693,7 @@ describe('PATH tampering survives wrapper nesting', () => {
 
     const r = evalAt('export PATH=/x:$PATH; find . -exec mytool {} \\;', root, config);
     const findDetail = r.details.find(d => d.command === 'find');
+    expect(findDetail?.decision).toBe('ask');
     expect(findDetail?.reason).not.toContain('project-cli');
     expect(findDetail?.matchedRule).not.toBe('project-cli');
   });
@@ -725,6 +727,35 @@ describe('chainPathTampered recognizes export PATH+=, unset PATH, and command ha
       expect(d.matchedRule).not.toBe('project-cli');
       expect(d.realPath).toBeUndefined();
     }
+  });
+});
+
+describe('PATH tampering reaches command substitutions and the command builtin', () => {
+  it.each([
+    'export PATH=/x:$PATH; echo $(mytool)',
+    'PATH=/x; echo $(mytool)',
+    'command unset PATH; mytool',
+    'command -p hash -p /e/x mytool; mytool',
+    'command -- hash -p /e/x mytool; mytool',
+    'command export PATH=/x; mytool',
+  ])('never classifies mytool as project-cli in: %s', (cmd) => {
+    exe(join(root, 'bin', 'mytool'));
+    setPath(join(root, 'bin'));
+    const config = configWith({ projectCliDefault: 'allow' });
+
+    const r = evalAt(cmd, root, config);
+    expect(r.decision).toBe('ask');
+    const mine = r.details.filter(d => d.command === 'mytool');
+    expect(mine.length).toBeGreaterThan(0);
+    for (const d of mine) expect(d.matchedRule).toBe('default');
+  });
+
+  it('a command -v lookup of hash does not count as tampering', () => {
+    exe(join(root, 'bin', 'mytool'));
+    setPath(join(root, 'bin'));
+    const r = evalAt('command -v hash; mytool', root, configWith({ projectCliDefault: 'allow' }));
+    expect(r.decision).toBe('allow');
+    expect(r.details.find(d => d.command === 'mytool')?.matchedRule).toBe('project-cli');
   });
 });
 

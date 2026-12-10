@@ -10,6 +10,7 @@
 
 ### Changed
 
+- **project-cli**: detection uses plain project-root containment; the planned install-prefix handling (`pyvenv.cfg` venv chase, mise-shim chase, `CARGO_TARGET_DIR`) is descoped
 - **remote-exec**: ssh, docker exec, kubectl exec, sprite exec, and fly ssh console now share one target-walking primitive (`walkToTarget`) instead of five hand-written argv loops; no behavior change
 
 ### Fixed
@@ -25,6 +26,7 @@
 - **rule-merge**: an argPattern with no `match` is dropped with a warning instead of crashing evaluation into a fail-open `ask`
 - **project-cli**: a command/chain that assigns or exports `PATH`, or runs `hash`, no longer qualifies for project-CLI auto-classification, closing a bypass where the resolver trusted a poisoned `PATH`; the project-CLI layer also now runs after built-in rules and specialized evaluators (script-safety scanning, remote-exec, subcommand runners), so they always win over project-CLI classification
 - **evaluator**: a poisoned `PATH` (via `PATH=`, `export PATH=`/`PATH+=`, `unset PATH`, `hash`/`command hash -p`) no longer resets when a wrapper (`xargs`, `env`, `timeout`, `uv run`, `find -exec`, `command`, etc.) re-evaluates its wrapped command, closing a bypass where project-CLI auto-classification still fired on the inner command
+- **evaluator**: a poisoned `PATH` also taints command substitutions (`PATH=/x; echo $(mytool)`) and changes made through the `command` builtin (`command unset PATH`, `command -p hash -p …`), so project-CLI classification no longer fires there
 - **args**: a capturable flag with no trailing value at the end of argv (`kubectl exec --context trusted --context`, `sprite -s trusted -s`, `fly ssh console -a trusted -a`) no longer keeps an earlier captured value
 - **project-cli**: `isExecutableForUser` now checks the process's supplementary groups, not just its primary gid, so a file executable only via a supplementary group is correctly classified executable
 - **suggest**: the project-CLI hint now names only `~/.claude/warden.yaml`, since project-scoped config rejects `projectCliDefault`
