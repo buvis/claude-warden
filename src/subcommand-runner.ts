@@ -213,21 +213,25 @@ function evaluateXargsCommand(cmd: ParsedCommand, config: WardenConfig, depth: n
   };
 }
 
-// ─── find -exec whitelisting ───
+// ─── find -exec / fd --exec whitelisting ───
 
 // The parser keeps a word's backslash, so the usual `\;` arrives as `\;`.
-const FIND_EXEC_TERMINATORS = new Set([';', '\\;', '+', '\\+']);
+const EXEC_TERMINATORS = new Set([';', '\\;', '+', '\\+']);
+const FIND_EXEC_FLAGS = new Set(['-exec', '-execdir']);
+const FD_EXEC_FLAGS = new Set(['-x', '--exec', '-X', '--exec-batch']);
+// find's `{}` and fd's `{}`, `{/}`, `{//}`, `{.}`, `{/.}` placeholders.
+const EXEC_PLACEHOLDER = /^\{[/.]*\}$/;
 
-function parseFindExecCommands(args: string[]): ParsedCommand[] {
+function parseExecCommands(args: string[], execFlags: ReadonlySet<string>): ParsedCommand[] {
   const commands: ParsedCommand[] = [];
   let i = 0;
 
   while (i < args.length) {
-    if (args[i] === '-exec' || args[i] === '-execdir') {
+    if (execFlags.has(args[i])) {
       i++;
       const cmdArgs: string[] = [];
-      while (i < args.length && !FIND_EXEC_TERMINATORS.has(args[i])) {
-        if (args[i] !== '{}') {
+      while (i < args.length && !EXEC_TERMINATORS.has(args[i])) {
+        if (!EXEC_PLACEHOLDER.test(args[i])) {
           cmdArgs.push(args[i]);
         }
         i++;
@@ -244,20 +248,44 @@ function parseFindExecCommands(args: string[]): ParsedCommand[] {
   return commands;
 }
 
+/** Judge every exec clause before returning, so a later deny is never hidden
+ * behind an earlier ask. Returns the deny, else the first ask, else null. */
+function judgeExecCommands(cmd: ParsedCommand, execCommands: ParsedCommand[], label: string, config: WardenConfig, depth: number, cwd?: string, pathTampered: boolean = false): CommandEvalDetail | null {
+  const { command, args } = cmd;
+  let firstAsk: CommandEvalDetail | null = null;
+  for (const execCmd of execCommands) {
+    const result = evaluate(asParseResult(execCmd), config, depth + 1, cwd, pathTampered);
+    if (result.decision === 'allow') continue;
+    const detail: CommandEvalDetail = { command, args, decision: result.decision, reason: `${label}: ${result.reason}`, matchedRule: `${command}:exec`, ...(result.fromProjectConfig && { fromProjectConfig: true }) };
+    if (result.decision === 'deny') return detail;
+    firstAsk ??= detail;
+  }
+  return firstAsk;
+}
+
+// fd -x/-X runs every following argument (up to `;`) as a command, like find -exec.
+function evaluateFdCommand(cmd: ParsedCommand, config: WardenConfig, depth: number = 0, cwd?: string, pathTampered: boolean = false): CommandEvalDetail {
+  const { command, args } = cmd;
+  // An inline or bundled exec flag (`--exec=cmd`, `-Hx cmd`) is not parsed: fail safe.
+  if (args.some(a => /^--exec(-batch)?=/.test(a) || (/^-[A-Za-z]{2,}$/.test(a) && /[xX]/.test(a)))) {
+    return unresolvedAskDetail(command, args, 'fd --exec');
+  }
+  const execCommands = parseExecCommands(args, FD_EXEC_FLAGS);
+  const judged = judgeExecCommands(cmd, execCommands, 'fd --exec', config, depth, cwd, pathTampered);
+  if (judged) return judged;
+  return execCommands.length === 0
+    ? { command, args, decision: 'allow', reason: 'fd without --exec', matchedRule: 'fd:safe' }
+    : { command, args, decision: 'allow', reason: 'fd --exec commands are safe', matchedRule: 'fd:exec' };
+}
+
 function evaluateFindCommand(cmd: ParsedCommand, config: WardenConfig, depth: number = 0, cwd?: string, pathTampered: boolean = false): CommandEvalDetail {
   const { command, args } = cmd;
 
   // Every -exec/-execdir is judged before any ask returns, so a later deny is
   // never hidden behind an earlier ask, -delete or -ok.
-  const execCommands = parseFindExecCommands(args);
-  let firstAsk: CommandEvalDetail | null = null;
-  for (const execCmd of execCommands) {
-    const result = evaluate(asParseResult(execCmd), config, depth + 1, cwd, pathTampered);
-    if (result.decision === 'allow') continue;
-    const detail: CommandEvalDetail = { command, args, decision: result.decision, reason: `find -exec: ${result.reason}`, matchedRule: 'find:exec', ...(result.fromProjectConfig && { fromProjectConfig: true }) };
-    if (result.decision === 'deny') return detail;
-    firstAsk ??= detail;
-  }
+  const execCommands = parseExecCommands(args, FIND_EXEC_FLAGS);
+  const firstAsk = judgeExecCommands(cmd, execCommands, 'find -exec', config, depth, cwd, pathTampered);
+  if (firstAsk?.decision === 'deny') return firstAsk;
 
   // -delete, -ok, -okdir are inherently dangerous
   if (args.some(a => a === '-delete')) {
@@ -540,6 +568,7 @@ export function trySubcommandRunner(cmd: ParsedCommand, config: WardenConfig, de
     case 'uv': return evaluateUvCommand(cmd, config, depth, cwd, pathTampered);
     case 'xargs': return evaluateXargsCommand(cmd, config, depth, cwd, pathTampered);
     case 'find': return evaluateFindCommand(cmd, config, depth, cwd, pathTampered);
+    case 'fd': return evaluateFdCommand(cmd, config, depth, cwd, pathTampered);
     case 'npx':
     case 'bunx':
     case 'pnpx': return evaluatePkgRunnerSubcommand(cmd, config, depth, cwd, pathTampered);

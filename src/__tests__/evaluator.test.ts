@@ -2696,6 +2696,42 @@ describe('script safety scanning', () => {
   });
 });
 
+describe('a backslash-escaped command name is judged by the name the shell runs', () => {
+  it.each([
+    '\\sudo ls',
+    's\\udo ls',
+    'timeout 5 \\sudo ls',
+    'xargs \\sudo ls',
+    'bash -c "\\sudo ls"',
+  ])('denies %s like sudo', (cmd) => {
+    expect(evaluate(parseCommand(cmd), DEFAULT_CONFIG, 0, '/tmp').decision).toBe('deny');
+  });
+
+  it('allows an escaped always-allowed name', () => {
+    expect(evaluate(parseCommand('\\ls -la'), DEFAULT_CONFIG, 0, '/tmp').decision).toBe('allow');
+  });
+});
+
+describe('fd --exec runs its command, so the command is judged', () => {
+  it.each([
+    'fd . -x sudo reboot',
+    'fd -e md --exec sudo ls',
+    'fd . -X sudo ls',
+    'fd . --exec-batch sudo ls',
+    'fd . -x true \\; -x sudo ls',
+  ])('denies %s', (cmd) => {
+    expect(evaluate(parseCommand(cmd), DEFAULT_CONFIG, 0, '/tmp').decision).toBe('deny');
+  });
+
+  it('asks when the exec command needs review', () => {
+    expect(evaluate(parseCommand('fd . -x rm -rf'), DEFAULT_CONFIG, 0, '/tmp').decision).toBe('ask');
+  });
+
+  it.each(['fd pattern', 'fd -e ts . src', 'fd . -x wc -l'])('still allows %s', (cmd) => {
+    expect(evaluate(parseCommand(cmd), DEFAULT_CONFIG, 0, '/tmp').decision).toBe('allow');
+  });
+});
+
 describe('a subshell whose first word holds a slash is not a local binary', () => {
   it.each([
     '(A=/b; sudo reboot)',

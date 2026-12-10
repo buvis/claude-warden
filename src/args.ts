@@ -1,7 +1,13 @@
 import type { ParsedCommand } from './types';
 
 /** Build a bare ParsedCommand from a command name + args (no env/path metadata). */
-export function makeCommand(command: string, args: string[]): ParsedCommand {
+/** The name the shell runs: `\sudo` and `s\udo` both run `sudo` (quote removal). */
+export function unescapeCommandName(word: string): string {
+  return word.replace(/\\(.)/gs, '$1');
+}
+
+export function makeCommand(word: string, args: string[]): ParsedCommand {
+  const command = unescapeCommandName(word);
   const isPathQualified = command.includes('/');
   const basename = isPathQualified ? command.slice(command.lastIndexOf('/') + 1) : command;
   return {

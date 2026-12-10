@@ -146,7 +146,8 @@ export const DEFAULT_CONFIG: WardenConfig = {
       'diff', 'comm', 'cut', 'paste', 'tr', 'fold', 'expand', 'unexpand',
       'column', 'rev', 'tac', 'nl', 'od', 'xxd', 'file', 'stat',
       // Search/find
-      'grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack', 'fd', 'fzf',
+      // fd is not here: its -x/--exec runs commands (judged in subcommand-runner).
+      'grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack', 'fzf',
       'locate', 'which', 'whereis', 'type',
       // Directory listing
       'ls', 'dir', 'tree', 'exa', 'eza', 'lsd',

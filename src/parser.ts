@@ -11,6 +11,7 @@ import type {
 import { basename, resolve } from 'path';
 import { homedir } from 'os';
 import { SHELL_INTERPRETERS } from './shells';
+import { unescapeCommandName } from './args';
 import {
   bareReadRedirectTargets, bareRedirectTargets, readRedirectTargets, writeRedirectTargets,
 } from './redirects';
@@ -300,7 +301,7 @@ function convertCommand(
 ): ParsedCommand | null {
   if (!cmd.name) return null;
 
-  let originalCommand = cmd.name.value;
+  let originalCommand = unescapeCommandName(cmd.name.value);
   let resolvedFrom: string | undefined;
 
   const varMatch = originalCommand.match(VAR_REF_REGEX);

@@ -14,7 +14,7 @@ These commands run without prompts. They are read-only or safe by nature.
 
 ### Search
 
-`grep` `egrep` `fgrep` `rg` `ag` `ack` `fd` `fzf` `locate` `which` `whereis` `type`
+`grep` `egrep` `fgrep` `rg` `ag` `ack` `fzf` `locate` `which` `whereis` `type` (`fd` is allowed too, but its `-x`/`--exec` command is judged; see Conditional rules)
 
 ### Directory listing
 
@@ -168,6 +168,7 @@ These commands have argument-aware rules. The **default** column shows what happ
 | `tee` | allow | **ask**: writes to system directories (`/etc`, `/usr`, `/var`, `/sys`, `/proc`, `/boot`, `/root`, `/lib`) |
 | `openssl` | allow | **ask**: `enc`, `rsautl`, `pkeyutl`, `smime`, `cms` |
 | `find` | allow | **ask**: `-exec`, `-execdir`, `-delete`, `-ok`, `-okdir`. The `-exec` command is recursively evaluated against all rules |
+| `fd` | allow | The `-x`/`--exec`/`-X`/`--exec-batch` command is recursively evaluated against all rules; an inline (`--exec=cmd`) or bundled (`-Hx`) exec flag asks |
 
 ### Network
 
