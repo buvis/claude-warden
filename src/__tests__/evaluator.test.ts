@@ -1162,6 +1162,14 @@ describe('evaluator', () => {
     it('asks for find -exec with dangerous command', () => expect(eval_('find . -exec sudo rm {} \\;').decision).toBe('deny'));
     it('asks for find -delete', () => expect(eval_('find . -name "*.tmp" -delete').decision).toBe('ask'));
     it('asks for find -ok', () => expect(eval_('find . -ok rm {} \\;').decision).toBe('ask'));
+    it.each([
+      'find . -exec true \\; -exec sudo reboot \\;',
+      'find . -exec true \\; -execdir sudo reboot \\;',
+      'find . -exec true {} \\+ -exec sudo reboot {} \\+',
+    ])('ends a find -exec clause at an escaped terminator: %s', (cmd) => expect(eval_(cmd).decision).toBe('deny'));
+    it('denies a later find -exec deny hidden behind an earlier ask',() => expect(eval_('find . -exec rm -rf {} \\; -exec sudo ls \\;').decision).toBe('deny'));
+    it('denies a find -exec deny hidden behind -delete', () => expect(eval_('find . -delete -exec sudo ls \\;').decision).toBe('deny'));
+    it('denies a find -exec deny hidden behind -ok', () => expect(eval_('find . -ok rm {} \\; -exec sudo ls \\;').decision).toBe('deny'));
     it('allows find -execdir with safe command', () => expect(eval_('find . -execdir cat {} \\;').decision).toBe('allow'));
     it('allows find -exec grep -l', () => expect(eval_('find ~/dev/src/config -name "*.ts" -exec grep -l "tools: {" {} \\;').decision).toBe('allow'));
 

@@ -598,17 +598,26 @@ describe('transparent command-runner bypass (PRD 00023)', () => {
     });
   });
 
-  describe('shell -c unwrap requires an unqualified shell executable (R5)', () => {
-    it('does not unwrap a path-qualified bash -c body behind timeout', () => {
-      const result = eval_('timeout 5 /bin/bash -c "sudo rm -rf /"');
-      expect(result.decision).not.toBe('deny');
-      expect(result.details[0]?.reason).not.toContain('sudo');
+  describe('shell -c unwrap requires an unqualified or system shell executable (R5)', () => {
+    it('does not unwrap a bash -c body of an unknown-path shell behind timeout', () => {
+      const result = eval_('timeout 5 /tmp/evil/bash -c "ls"');
+      expect(result.decision).toBe('ask');
+      expect(result.details[0]?.reason).not.toContain('"ls"');
     });
 
-    it('does not unwrap a path-qualified bash -c body behind xargs', () => {
-      const result = eval_('xargs /bin/bash -c "sudo rm -rf /"');
-      expect(result.decision).not.toBe('deny');
-      expect(result.details[0]?.reason).not.toContain('sudo');
+    it('does not unwrap a bash -c body of an unknown-path shell behind xargs', () => {
+      const result = eval_('xargs /tmp/evil/bash -c "ls"');
+      expect(result.decision).toBe('ask');
+      expect(result.details[0]?.reason).not.toContain('"ls"');
+    });
+
+    it.each([
+      'timeout 5 /bin/bash -c "sudo ls"',
+      'xargs /bin/bash -c "sudo ls"',
+      'timeout 5 /usr/bin/bash -c "sudo ls"',
+      'nohup /bin/sh -c "sudo ls"',
+    ])('keeps the inner deny for a system shell in: %s', (cmd) => {
+      expect(eval_(cmd).decision).toBe('deny');
     });
 
     it('still unwraps the unqualified bash -c body behind timeout', () => {

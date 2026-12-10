@@ -16,6 +16,8 @@
 ### Fixed
 
 - **parser**: a subshell whose first word holds a slash (`(A=/b; sudo reboot)`, `(/sbin/reboot)`, `true&&(/sbin/reboot)`) is evaluated command by command again; before, it was read as one path word and auto-allowed as a local binary. Only route-group paths such as `app/(auth)/page.tsx` are still quoted
+- **subcommand-runner**: a `find -exec` clause now ends at the usual escaped `\;` (and `\+`), so `find . -exec true \; -exec sudo reboot \;` denies instead of reading the second clause as arguments of the first and allowing; every clause is judged before an earlier ask, `-delete` or `-ok` can hide a later deny
+- **subcommand-runner**: a runner-wrapped shell from `/bin` or `/usr/bin` (`timeout 5 /bin/bash -c "sudo ls"`) keeps the inner deny again, instead of degrading to ask; a shell at any other path still asks
 - **subcommand-runner**: `watch`'s single-quoted shell body (e.g. `watch 'dd if=/dev/zero of=/dev/sda'`) no longer falsely asks because of its own `=`-shaped arguments; a benign command like `watch -n 2 'ls --color=auto'` now allows instead of asking
 - **subcommand-runner**: `timeout`'s DURATION argument now accepts GNU's full strtod-like shape (hex floats, `inf`/`infinity`/`nan`, leading whitespace, lowercase unit suffix) and always resolves the slot, so a malformed or unrecognized duration asks instead of letting the next token be misjudged as the wrapped command
 - **args**: a path-qualified command reaching a runner wrapper (`timeout`, `nohup`, `xargs`, `find -exec`, etc.) now normalizes to its basename, so `alwaysDeny` rules like `sudo` match `/usr/bin/sudo` the same way they match a bare `sudo`

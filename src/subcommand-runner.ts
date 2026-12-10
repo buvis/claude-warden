@@ -1,3 +1,4 @@
+import { dirname } from 'path';
 import type { ParsedCommand, ParseResult, WardenConfig, CommandEvalDetail } from './types';
 import { parseCommand, findShellCommandStringIndex } from './parser';
 import { evaluate, evaluateCommand } from './evaluator';
@@ -214,6 +215,9 @@ function evaluateXargsCommand(cmd: ParsedCommand, config: WardenConfig, depth: n
 
 // ─── find -exec whitelisting ───
 
+// The parser keeps a word's backslash, so the usual `\;` arrives as `\;`.
+const FIND_EXEC_TERMINATORS = new Set([';', '\\;', '+', '\\+']);
+
 function parseFindExecCommands(args: string[]): ParsedCommand[] {
   const commands: ParsedCommand[] = [];
   let i = 0;
@@ -222,7 +226,7 @@ function parseFindExecCommands(args: string[]): ParsedCommand[] {
     if (args[i] === '-exec' || args[i] === '-execdir') {
       i++;
       const cmdArgs: string[] = [];
-      while (i < args.length && args[i] !== ';' && args[i] !== '+') {
+      while (i < args.length && !FIND_EXEC_TERMINATORS.has(args[i])) {
         if (args[i] !== '{}') {
           cmdArgs.push(args[i]);
         }
@@ -243,6 +247,18 @@ function parseFindExecCommands(args: string[]): ParsedCommand[] {
 function evaluateFindCommand(cmd: ParsedCommand, config: WardenConfig, depth: number = 0, cwd?: string, pathTampered: boolean = false): CommandEvalDetail {
   const { command, args } = cmd;
 
+  // Every -exec/-execdir is judged before any ask returns, so a later deny is
+  // never hidden behind an earlier ask, -delete or -ok.
+  const execCommands = parseFindExecCommands(args);
+  let firstAsk: CommandEvalDetail | null = null;
+  for (const execCmd of execCommands) {
+    const result = evaluate(asParseResult(execCmd), config, depth + 1, cwd, pathTampered);
+    if (result.decision === 'allow') continue;
+    const detail: CommandEvalDetail = { command, args, decision: result.decision, reason: `find -exec: ${result.reason}`, matchedRule: 'find:exec', ...(result.fromProjectConfig && { fromProjectConfig: true }) };
+    if (result.decision === 'deny') return detail;
+    firstAsk ??= detail;
+  }
+
   // -delete, -ok, -okdir are inherently dangerous
   if (args.some(a => a === '-delete')) {
     return { command, args, decision: 'ask', reason: 'find -delete can remove files', matchedRule: 'find:delete' };
@@ -250,24 +266,11 @@ function evaluateFindCommand(cmd: ParsedCommand, config: WardenConfig, depth: nu
   if (args.some(a => a === '-ok' || a === '-okdir')) {
     return { command, args, decision: 'ask', reason: 'find -ok/-okdir can execute commands interactively', matchedRule: 'find:ok' };
   }
-
-  // Extract and evaluate -exec/-execdir commands
-  const execCommands = parseFindExecCommands(args);
+  if (firstAsk) return firstAsk;
 
   if (execCommands.length === 0) {
     return { command, args, decision: 'allow', reason: 'find without dangerous flags', matchedRule: 'find:safe' };
   }
-
-  for (const execCmd of execCommands) {
-    const result = evaluate(asParseResult(execCmd), config, depth + 1, cwd, pathTampered);
-    if (result.decision === 'deny') {
-      return { command, args, decision: 'deny', reason: `find -exec: ${result.reason}`, matchedRule: 'find:exec', ...(result.fromProjectConfig && { fromProjectConfig: true }) };
-    }
-    if (result.decision === 'ask') {
-      return { command, args, decision: 'ask', reason: `find -exec: ${result.reason}`, matchedRule: 'find:exec', ...(result.fromProjectConfig && { fromProjectConfig: true }) };
-    }
-  }
-
   return { command, args, decision: 'allow', reason: 'find -exec commands are safe', matchedRule: 'find:exec' };
 }
 
@@ -373,13 +376,18 @@ const RUNNER_SPECS: Record<string, RunnerSpec> = {
   },
 };
 
-/** True only for an unqualified shell basename - a path-qualified executable
- * (originalPath set) must never be unwrapped as if it were that shell, since
- * its actual behavior under -c is unknown. Shared by extractInnerCommand and
- * the xargs branch so both runner entry points preserve executable identity
+// Root-owned system dirs: a shell there is the real shell, so its -c body keeps
+// the inner verdict (an inner deny stays deny instead of degrading to ask).
+const SYSTEM_SHELL_DIRS = new Set(['/bin', '/usr/bin']);
+
+/** True for an unqualified shell basename or a shell in a system dir - any other
+ * path-qualified executable must never be unwrapped as if it were that shell,
+ * since its actual behavior under -c is unknown. Shared by extractInnerCommand
+ * and the xargs branch so both runner entry points preserve executable identity
  * the same way. */
 function isUnwrappableShell(cmd: ParsedCommand): boolean {
-  return SHELL_INTERPRETERS.has(cmd.command) && !cmd.originalPath;
+  if (!SHELL_INTERPRETERS.has(cmd.command)) return false;
+  return !cmd.originalPath || SYSTEM_SHELL_DIRS.has(dirname(cmd.originalPath));
 }
 
 /** Build the ParsedCommand + ParseResult for the extracted inner command, unwrapping a shell -c body exactly like evaluateXargsCommand. */
