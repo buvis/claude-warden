@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { execFileSync } from 'child_process';
-import { statSync } from 'fs';
+import { existsSync, readFileSync } from 'fs';
 import { resolve, join } from 'path';
 import type { HookInput, HookOutput } from '../types';
 
@@ -82,20 +82,15 @@ describe('Codex PreToolUse hook compatibility', () => {
     // The deny path logs to <homedir>/.claude/warden-audit.jsonl. The test
     // setup (src/__tests__/setup.ts) redirects HOME to a sandbox so this never
     // touches the developer's live audit log. Guard against regressing that.
+    // Live sessions append to the real log at any moment, so look for this
+    // run's own unique command instead of requiring the file to stay unchanged.
     expect(process.env.WARDEN_REAL_HOME).toBeTruthy();
     const realAudit = join(process.env.WARDEN_REAL_HOME!, '.claude', 'warden-audit.jsonl');
-    const fingerprint = (): string | null => {
-      try {
-        const s = statSync(realAudit);
-        return `${s.size}:${s.mtimeMs}`;
-      } catch {
-        return null; // file does not exist
-      }
-    };
-
-    const before = fingerprint();
-    runHook({ tool_name: 'Bash', tool_input: { command: 'shutdown -h now' } });
-    expect(fingerprint()).toBe(before);
+    const marker = `warden-isolation-${process.pid}-${Date.now()}`;
+    const { exitCode } = runHook({ tool_name: 'Bash', tool_input: { command: `shutdown -h now # ${marker}` } });
+    expect(exitCode).toBe(2);
+    const realLog = existsSync(realAudit) ? readFileSync(realAudit, 'utf-8') : '';
+    expect(realLog).not.toContain(marker);
   });
 
   it('ignores non-Bash tool_name values', () => {
