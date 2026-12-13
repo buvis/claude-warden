@@ -87,4 +87,26 @@ describe('defaults: exec-flag gating on always-allowed tools (PRD 00090)', () =>
       expect(eval_('tar -tf a.tar').decision).toBe('allow');
     });
   });
+
+  describe('zip/sort/nmap/dc: program-launching flags', () => {
+    it('asks on zip -T -TT "sh -c id" a.zip x', () => {
+      expect(eval_('zip -T -TT "sh -c id" a.zip x').decision).toBe('ask');
+    });
+
+    it('asks on sort --compress-program=./x.sh big.txt', () => {
+      expect(eval_('sort --compress-program=./x.sh big.txt').decision).toBe('ask');
+    });
+
+    it('control: sort a.txt still allows', () => {
+      expect(eval_('sort a.txt').decision).toBe('allow');
+    });
+
+    it('asks on nmap --script x.nse localhost', () => {
+      expect(eval_('nmap --script x.nse localhost').decision).toBe('ask');
+    });
+
+    it('asks on dc -e "!id"', () => {
+      expect(eval_('dc -e "!id"').decision).toBe('ask');
+    });
+  });
 });

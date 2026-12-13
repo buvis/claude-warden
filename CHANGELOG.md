@@ -9,6 +9,7 @@
 - **defaults**: `git -c <key>=` now asks for keys that run a program (`core.pager`, `core.editor`, `core.sshCommand`, `core.fsmonitor`, `alias.*`, `credential.helper`, `diff.external`)
 - **evaluator**: a write-redirect into a shell startup or auth file (`~/.bashrc`, `~/.zshrc`, `~/.profile`, `~/.bash_profile`, `~/.zprofile`, `~/.ssh/authorized_keys`, `~/.config/fish/config.fish`) now asks regardless of which command writes it, including alwaysAllow commands like `echo`
 - **defaults**: `tar` moved off alwaysAllow; it now asks before `--to-command=`, `-I`/`--use-compress-program=` (external filter program, including a bundled short-flag cluster containing `I`), and `--checkpoint-action=exec=`
+- **defaults**: `zip`, `sort`, `nmap`, `dc` moved off alwaysAllow; each now asks before its program-launching flag (`zip -TT`, `sort --compress-program=`, `nmap --script=`, `dc !`)
 
 ## [0.14.2] - 2026-12-10
 

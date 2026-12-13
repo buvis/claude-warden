@@ -142,7 +142,7 @@ export const DEFAULT_CONFIG: WardenConfig = {
   layers: [{
     alwaysAllow: [
       // Read-only file operations
-      'cat', 'head', 'tail', 'less', 'more', 'wc', 'sort', 'uniq',
+      'cat', 'head', 'tail', 'less', 'more', 'wc', 'uniq',
       'diff', 'comm', 'cut', 'paste', 'tr', 'fold', 'expand', 'unexpand',
       'column', 'rev', 'tac', 'nl', 'od', 'xxd', 'file', 'stat',
       // Search/find
@@ -164,7 +164,7 @@ export const DEFAULT_CONFIG: WardenConfig = {
       'jq', 'yq', 'seq',
       // Network diagnostics (read-only)
       'nslookup', 'dig', 'host', 'ping', 'traceroute', 'mtr',
-      'netstat', 'ss', 'ifconfig', 'ip', 'nmap', 'arp',
+      'netstat', 'ss', 'ifconfig', 'ip', 'arp',
       // Pagers and formatters
       'bat', 'pygmentize', 'highlight',
       // Version managers (read-only)
@@ -181,7 +181,7 @@ export const DEFAULT_CONFIG: WardenConfig = {
       'pgrep', 'pidof', 'jobs',
       // Compression/archive
       'gzip', 'gunzip', 'bzip2', 'bunzip2', 'xz', 'unxz',
-      'zip', 'unzip', '7z', 'zcat', 'bzcat', 'xzcat',
+      'unzip', '7z', 'zcat', 'bzcat', 'xzcat',
       'zless', 'zmore', 'zgrep',
       // Clipboard
       'pbcopy', 'pbpaste', 'xclip', 'xsel', 'wl-copy', 'wl-paste',
@@ -200,7 +200,7 @@ export const DEFAULT_CONFIG: WardenConfig = {
       'md5', 'md5sum', 'sha256sum', 'shasum', 'cksum',
       'base64',
       'iconv', 'locale', 'localedef',
-      'numfmt', 'factor', 'bc', 'dc',
+      'numfmt', 'factor', 'bc',
     ],
 
     alwaysDeny: [
@@ -476,6 +476,14 @@ export const DEFAULT_CONFIG: WardenConfig = {
 
       // --- Compression/archive ---
       {
+        command: 'zip',
+        default: 'allow',
+        argPatterns: [
+          { match: { anyArgMatches: ['^-TT.'] }, decision: 'ask', reason: 'runs a custom test command' },
+          { match: { argsMatch: ['(^|\\s)-TT\\s+\\S'] }, decision: 'ask', reason: 'runs a custom test command' },
+        ],
+      },
+      {
         command: 'tar',
         default: 'allow',
         argPatterns: [
@@ -485,7 +493,35 @@ export const DEFAULT_CONFIG: WardenConfig = {
         ],
       },
 
+      // --- Text processing ---
+      {
+        command: 'sort',
+        default: 'allow',
+        argPatterns: [
+          { match: { anyArgMatches: ['^--compress-program='] }, decision: 'ask', reason: 'runs an external compressor' },
+          { match: { argsMatch: ['(^|\\s)--compress-program\\s+\\S'] }, decision: 'ask', reason: 'runs an external compressor' },
+        ],
+      },
+
+      // --- Math ---
+      {
+        command: 'dc',
+        default: 'allow',
+        argPatterns: [
+          { match: { anyArgMatches: ['!'] }, decision: 'ask', reason: 'dc ! runs a shell command' },
+          { match: { argsMatch: ['!'] }, decision: 'ask', reason: 'dc ! runs a shell command' },
+        ],
+      },
+
       // --- Network ---
+      {
+        command: 'nmap',
+        default: 'allow',
+        argPatterns: [
+          { match: { anyArgMatches: ['^--script='] }, decision: 'ask', reason: 'NSE scripts can run commands' },
+          { match: { argsMatch: ['(^|\\s)--script\\s+\\S'] }, decision: 'ask', reason: 'NSE scripts can run commands' },
+        ],
+      },
       {
         command: 'curl',
         default: 'allow',
