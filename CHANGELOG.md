@@ -17,6 +17,13 @@
 - **defaults**: the ImageMagick family (`magick`, `convert`, `mogrify`, `composite`, `montage`, `compare`, `conjure`, `stream`, `identify`) now asks when an operand uses a dangerous coder URI (`msl:`, `ephemeral:`, `https?:`, `ftp:`, `shtml:`, `text:`, `mvg:`, or a leading `|`), instead of being fully alwaysAllow'd
 - **defaults**: `plutil`, `iconv`, `sips` now ask when their output flag (`-o`, or `--out` for `sips`) targets a shell startup/auth persistence path, instead of being fully alwaysAllow'd
 - **env-danger**: `LESSOPEN`/`LESSCLOSE` added to the dangerous-env-prefix list, so `LESSOPEN="|x" less f` asks instead of allowing via `less`'s alwaysAllow entry
+- **defaults**: `xcrun`/`xcodebuild`'s read-only allow flags now anchor to the first argument, so `xcrun ./x --version` (a different program consuming the flag) asks instead of allowing
+- **defaults**: `curl` now catches bundled short-flag forms (`-sd @file`), `--json @file`, and `--data-urlencode name@file`, which previously slipped past the upload-flag gate
+- **defaults**: `git -c` now asks on the glued form (`-ccore.pager=x`) and on `--config-env=core.pager=...`, closing two bypasses of the program-launching-key gate
+- **defaults**: `fzf`'s bind-flag gate now catches `[]`/`{}`/`<>`/`~` delimiters, not only `(...)`
+- **env-danger**: `FZF_DEFAULT_OPTS`, `FZF_DEFAULT_COMMAND`, `RIPGREP_CONFIG_PATH` added to the dangerous-env-prefix list
+- **defaults**: `sort -o` and `nmap -oN/-oX/-oS/-oG` now ask when the output path targets a shell startup/auth persistence file, matching the existing `plutil`/`iconv`/`sips` guard
+- **defaults**: `tar --checkpoint-action exec=` (separate-token form) now asks, matching the existing `--checkpoint-action=exec=` glued-form gate
 
 ## [0.14.2] - 2026-12-10
 
