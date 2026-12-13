@@ -229,4 +229,22 @@ describe('defaults: exec-flag gating on always-allowed tools (PRD 00090)', () =>
       expect(eval_('localedef').decision).toBe('allow');
     });
   });
+
+  describe('ImageMagick family: dangerous coder URIs', () => {
+    it('asks on convert msl:evil.msl out.png', () => {
+      expect(eval_('convert msl:evil.msl out.png').decision).toBe('ask');
+    });
+
+    it("asks on convert '|id' out.png", () => {
+      expect(eval_("convert '|id' out.png").decision).toBe('ask');
+    });
+
+    it('control: convert in.png out.jpg still allows', () => {
+      expect(eval_('convert in.png out.jpg').decision).toBe('allow');
+    });
+
+    it('control: identify photo.png still allows', () => {
+      expect(eval_('identify photo.png').decision).toBe('allow');
+    });
+  });
 });

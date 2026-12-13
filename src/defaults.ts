@@ -185,9 +185,6 @@ export const DEFAULT_CONFIG: WardenConfig = {
       'pbcopy', 'pbpaste', 'xclip', 'xsel', 'wl-copy', 'wl-paste',
       // Binary analysis
       'strings', 'nm', 'objdump', 'readelf', 'ldd', 'otool', 'size',
-      // ImageMagick
-      'magick', 'convert', 'identify', 'mogrify', 'composite',
-      'montage', 'compare', 'conjure', 'stream',
       // macOS utilities (read-only)
       'mdfind', 'mdls', 'plutil', 'sips',
       'xcode-select',
@@ -554,6 +551,15 @@ export const DEFAULT_CONFIG: WardenConfig = {
         { match: { anyArgMatches: ['^[+-][a-zA-Z]+$'] }, decision: 'allow', description: 'Toggling shell options' },
         { match: { anyArgMatches: ['^[A-Za-z_][A-Za-z0-9_]*='] }, decision: 'ask', reason: 'sets a variable, possibly PATH or a function' },
       ] },
+
+      // --- ImageMagick ---
+      ...['magick', 'convert', 'mogrify', 'composite', 'montage', 'compare', 'conjure', 'stream', 'identify'].map((cmd): CommandRule => ({
+        command: cmd,
+        default: 'allow',
+        argPatterns: [
+          { match: { anyArgMatches: ['^(msl|ephemeral|https?|ftp|shtml|text|mvg):', '^\\|'] }, decision: 'ask', reason: 'coder reads a URL/pipe/script source' },
+        ],
+      })),
 
       // --- System info/config ---
       { command: 'sysctl', default: 'allow', argPatterns: [
