@@ -11957,6 +11957,8 @@ var DANGEROUS_EXEC_ENV = /* @__PURE__ */ new Set([
   "DYLD_FRAMEWORK_PATH",
   "PAGER",
   "GIT_PAGER",
+  "LESSOPEN",
+  "LESSCLOSE",
   "GIT_EXTERNAL_DIFF",
   "GIT_SEQUENCE_EDITOR",
   "GIT_EDITOR",
@@ -12170,7 +12172,6 @@ var DEFAULT_CONFIG = {
       "less",
       "more",
       "wc",
-      "sort",
       "uniq",
       "diff",
       "comm",
@@ -12193,10 +12194,8 @@ var DEFAULT_CONFIG = {
       "grep",
       "egrep",
       "fgrep",
-      "rg",
       "ag",
       "ack",
-      "fzf",
       "locate",
       "which",
       "whereis",
@@ -12253,17 +12252,11 @@ var DEFAULT_CONFIG = {
       "ss",
       "ifconfig",
       "ip",
-      "nmap",
       "arp",
       // Pagers and formatters
       "bat",
       "pygmentize",
       "highlight",
-      // Version managers (read-only)
-      "nvm",
-      "fnm",
-      "rbenv",
-      "pyenv",
       // Terminal
       "stty",
       "tput",
@@ -12276,7 +12269,6 @@ var DEFAULT_CONFIG = {
       "lspci",
       "lsmod",
       "dmesg",
-      "sysctl",
       "sw_vers",
       "system_profiler",
       "hostinfo",
@@ -12297,14 +12289,12 @@ var DEFAULT_CONFIG = {
       "pidof",
       "jobs",
       // Compression/archive
-      "tar",
       "gzip",
       "gunzip",
       "bzip2",
       "bunzip2",
       "xz",
       "unxz",
-      "zip",
       "unzip",
       "7z",
       "zcat",
@@ -12328,34 +12318,16 @@ var DEFAULT_CONFIG = {
       "ldd",
       "otool",
       "size",
-      // ImageMagick
-      "magick",
-      "convert",
-      "identify",
-      "mogrify",
-      "composite",
-      "montage",
-      "compare",
-      "conjure",
-      "stream",
       // macOS utilities (read-only)
       "mdfind",
       "mdls",
-      "mdutil",
-      "plutil",
-      "sips",
       "xcode-select",
-      "xcrun",
-      "xcodebuild",
       "networkQuality",
       // Misc safe
       "cd",
       "pushd",
       "popd",
       "dirs",
-      "hash",
-      "alias",
-      "set",
       "unset",
       "sleep",
       "wait",
@@ -12365,13 +12337,10 @@ var DEFAULT_CONFIG = {
       "shasum",
       "cksum",
       "base64",
-      "iconv",
       "locale",
-      "localedef",
       "numfmt",
       "factor",
-      "bc",
-      "dc"
+      "bc"
     ],
     alwaysDeny: [
       "sudo",
@@ -12544,6 +12513,7 @@ var DEFAULT_CONFIG = {
           { match: { anyArgMatches: ["^--no-verify$"] }, decision: "deny", reason: "--no-verify bypasses git hooks" },
           { match: { argsMatch: ["^commit(\\s.+)?\\s-n(\\s|$)", "^commit(\\s.+)?\\s-n[a-zA-Z]"] }, decision: "deny", reason: "-n on git commit bypasses hooks" },
           { match: { argsMatch: ["(^|\\s)-c\\s+core\\.hooksPath\\s*="] }, decision: "deny", reason: "overriding core.hooksPath bypasses git hooks" },
+          { match: { argsMatch: ["(^|\\s)-c\\s+(core\\.(pager|editor|sshCommand|fsmonitor)|alias\\.[^\\s=]+|credential\\.helper|diff\\.external)\\s*="] }, decision: "ask", reason: "-c sets a config key that can run a program" },
           { match: { argsMatch: ["push\\s+--force", "push\\s+-f\\b"] }, decision: "ask", reason: "force push overwrites remote history" },
           { match: { argsMatch: ["reset\\s+--hard"] }, decision: "ask", reason: "hard reset discards uncommitted changes" },
           { match: { anyArgMatches: ["^clean$"] }, decision: "ask", reason: "removes untracked files" }
@@ -12643,7 +12613,7 @@ var DEFAULT_CONFIG = {
         argPatterns: [
           { match: { anyArgMatches: ["^-[^\\s]*r[^\\s]*f$|^-[^\\s]*f[^\\s]*r$"] }, decision: "ask", reason: "recursive force delete" },
           { match: { anyArgMatches: ["^-[^\\s]*r"] }, decision: "ask", reason: "Recursive delete" },
-          { match: { argCount: { max: 3 }, not: false }, decision: "allow", description: "Deleting a small number of non-recursive files" }
+          { match: { argCount: { min: 1, max: 3 }, not: false }, decision: "allow", description: "Deleting a small number of non-recursive files" }
         ]
       },
       { command: "mkdir", default: "allow" },
@@ -12660,8 +12630,167 @@ var DEFAULT_CONFIG = {
         ]
       },
       { command: "chown", default: "ask" },
+      // --- Compression/archive ---
+      {
+        command: "zip",
+        default: "allow",
+        argPatterns: [
+          { match: { anyArgMatches: ["^-TT."] }, decision: "ask", reason: "runs a custom test command" },
+          { match: { argsMatch: ["(^|\\s)-TT\\s+\\S"] }, decision: "ask", reason: "runs a custom test command" }
+        ]
+      },
+      {
+        command: "tar",
+        default: "allow",
+        argPatterns: [
+          { match: { anyArgMatches: ["^--to-command=", "^-[a-zA-Z]*I[a-zA-Z]*", "^--use-compress-program="] }, decision: "ask", reason: "runs an external program" },
+          { match: { argsMatch: ["(^|\\s)-[a-zA-Z]*I[a-zA-Z]*(\\s|$)", "(^|\\s)--use-compress-program\\s+\\S", "(^|\\s)--to-command\\s+\\S"] }, decision: "ask", reason: "runs an external program" },
+          { match: { anyArgMatches: ["^--checkpoint-action=exec="] }, decision: "ask", reason: "runs a program at checkpoints" }
+        ]
+      },
+      // --- Text processing ---
+      {
+        command: "rg",
+        default: "allow",
+        argPatterns: [
+          { match: { anyArgMatches: ["^--pre="] }, decision: "ask", reason: "runs a preprocessor command" },
+          { match: { argsMatch: ["(^|\\s)--pre\\s+\\S"] }, decision: "ask", reason: "runs a preprocessor command" }
+        ]
+      },
+      {
+        command: "fzf",
+        default: "allow",
+        argPatterns: [
+          { match: { anyArgMatches: [":[a-z-]*\\(", "^--preview="] }, decision: "ask", reason: "binds a shell command" },
+          { match: { argsMatch: ["(^|\\s)--preview\\s+\\S"] }, decision: "ask", reason: "binds a shell command" }
+        ]
+      },
+      {
+        command: "sort",
+        default: "allow",
+        argPatterns: [
+          { match: { anyArgMatches: ["^--compress-program="] }, decision: "ask", reason: "runs an external compressor" },
+          { match: { argsMatch: ["(^|\\s)--compress-program\\s+\\S"] }, decision: "ask", reason: "runs an external compressor" }
+        ]
+      },
+      // --- Math ---
+      {
+        command: "dc",
+        default: "allow",
+        argPatterns: [
+          { match: { anyArgMatches: ["!"] }, decision: "ask", reason: "dc ! runs a shell command" },
+          { match: { argsMatch: ["!"] }, decision: "ask", reason: "dc ! runs a shell command" }
+        ]
+      },
+      // --- Version managers ---
+      ...[
+        { cmd: "nvm", verbs: ["exec", "run"] },
+        { cmd: "fnm", verbs: ["exec"] },
+        { cmd: "rbenv", verbs: ["exec"] },
+        { cmd: "pyenv", verbs: ["exec"] }
+      ].map(({ cmd, verbs }) => ({
+        command: cmd,
+        default: "allow",
+        argPatterns: [
+          { match: { anyArgMatches: [anyArgMatchesPattern(verbs)] }, decision: "ask", reason: "exec/run executes another program" }
+        ]
+      })),
+      // --- Shell builtins ---
+      { command: "hash", default: "allow", argPatterns: [
+        { match: { anyArgMatches: ["^-p$"] }, decision: "ask", reason: "rewrites command name resolution" }
+      ] },
+      { command: "alias", default: "allow", argPatterns: [
+        { match: { noArgs: true }, decision: "allow", description: "Listing aliases" },
+        { match: { argCount: { min: 1 } }, decision: "ask", reason: "defines or overrides an alias" }
+      ] },
+      { command: "set", default: "allow", argPatterns: [
+        { match: { noArgs: true }, decision: "allow", description: "Listing shell variables" },
+        { match: { anyArgMatches: ["^[+-][a-zA-Z]+$"] }, decision: "allow", description: "Toggling shell options" },
+        { match: { anyArgMatches: ["^[A-Za-z_][A-Za-z0-9_]*="] }, decision: "ask", reason: "sets a variable, possibly PATH or a function" }
+      ] },
+      // --- Output-to-arbitrary-path persistence guards ---
+      ...["plutil", "iconv"].map((cmd) => ({
+        command: cmd,
+        default: "allow",
+        argPatterns: [
+          { match: { argsMatch: ["-o\\s+(\\S*(\\.bashrc|\\.zshrc|\\.profile|\\.bash_profile|\\.zprofile)|\\S*\\.ssh/authorized_keys|\\S*\\.config/fish/config\\.fish)"] }, decision: "ask", reason: "writes output to a shell startup/auth file" }
+        ]
+      })),
+      {
+        command: "sips",
+        default: "allow",
+        argPatterns: [
+          { match: { argsMatch: ["(-o|--out)\\s+(\\S*(\\.bashrc|\\.zshrc|\\.profile|\\.bash_profile|\\.zprofile)|\\S*\\.ssh/authorized_keys|\\S*\\.config/fish/config\\.fish)"] }, decision: "ask", reason: "writes output to a shell startup/auth file" }
+        ]
+      },
+      // --- ImageMagick ---
+      ...["magick", "convert", "mogrify", "composite", "montage", "compare", "conjure", "stream", "identify"].map((cmd) => ({
+        command: cmd,
+        default: "allow",
+        argPatterns: [
+          { match: { anyArgMatches: ["^(msl|ephemeral|https?|ftp|shtml|text|mvg):", "^\\|"] }, decision: "ask", reason: "coder reads a URL/pipe/script source" }
+        ]
+      })),
+      // --- System info/config ---
+      { command: "sysctl", default: "allow", argPatterns: [
+        { match: { anyArgMatches: ["^-w$"] }, decision: "ask", reason: "writes kernel parameters" }
+      ] },
+      { command: "mdutil", default: "allow", argPatterns: [
+        { match: { anyArgMatches: ["^-i$", "^-E$"] }, decision: "ask", reason: "changes or erases the Spotlight index" }
+      ] },
+      { command: "localedef", default: "allow", argPatterns: [
+        { match: { argCount: { min: 1 } }, decision: "ask", reason: "compiles and installs locale data" }
+      ] },
+      // --- Developer tool launchers ---
+      {
+        command: "xcrun",
+        default: "ask",
+        argPatterns: [
+          { match: { anyArgMatches: ["^--(find|show-sdk-path|show-sdk-version|show-sdk-platform-path|version)$"] }, decision: "allow", description: "Read-only xcrun queries" },
+          VERSION_HELP_FLAGS
+        ]
+      },
+      {
+        command: "xcodebuild",
+        default: "ask",
+        argPatterns: [
+          { match: { anyArgMatches: ["^-(list|showsdks|showBuildSettings|version)$"] }, decision: "allow", description: "Read-only xcodebuild queries" }
+        ]
+      },
       // --- Network ---
-      { command: "curl", default: "allow" },
+      {
+        command: "nmap",
+        default: "allow",
+        argPatterns: [
+          { match: { anyArgMatches: ["^--script="] }, decision: "ask", reason: "NSE scripts can run commands" },
+          { match: { argsMatch: ["(^|\\s)--script\\s+\\S"] }, decision: "ask", reason: "NSE scripts can run commands" }
+        ]
+      },
+      {
+        command: "curl",
+        default: "allow",
+        argPatterns: [
+          { match: { anyArgMatches: [
+            "^-d@",
+            "^--data(-binary|-raw|-urlencode)?=@",
+            "^-F.*=@",
+            "^--form(-string)?=.*=@",
+            "^-T$",
+            "^-T\\S",
+            "^--upload-file$",
+            "^-K.",
+            "^--config="
+          ] }, decision: "ask", reason: "reads a local file to send" },
+          { match: { argsMatch: [
+            "(^|\\s)-d\\s+@",
+            "(^|\\s)--data(-binary|-raw|-urlencode)?\\s+@",
+            "(^|\\s)-F\\s+\\S*=@",
+            "(^|\\s)--form(-string)?\\s+\\S*=@",
+            "(^|\\s)(-T|--upload-file)\\s+\\S",
+            "(^|\\s)(-K|--config)\\s+\\S"
+          ] }, decision: "ask", reason: "reads a local file to send" }
+        ]
+      },
       { command: "wget", default: "allow" },
       { command: "ssh", default: "ask" },
       { command: "scp", default: "ask" },
@@ -15518,6 +15647,17 @@ var scopedAlwaysPolicy = ({ cmd, config }) => {
   return null;
 };
 var targetPolicyLayer = ({ cmd, config, cwd }) => cwd && config.targetPolicies?.length ? evaluateTargetPolicies(cmd, cwd, config) : null;
+var PERSISTENCE_PATH_PATTERN = /(^|\/)\.(bashrc|zshrc|profile|bash_profile|zprofile)$|\.ssh\/authorized_keys$|\.config\/fish\/config\.fish$/;
+var persistenceWriteLayer = ({ cmd, config, cwd }) => {
+  const targets = cmd.writeRedirects;
+  if (!targets?.length) return null;
+  const hit = targets.find((t) => PERSISTENCE_PATH_PATTERN.test(expandTilde(t)));
+  if (!hit) return null;
+  const alwaysDenied = config.layers.some((layer) => layer.alwaysDeny.some((pattern) => commandMatchesName(cmd, pattern)));
+  if (alwaysDenied) return null;
+  if (cwd && config.targetPolicies?.length && evaluateTargetPolicies(cmd, cwd, config)?.decision === "deny") return null;
+  return { command: cmd.command, args: cmd.args, decision: "ask", reason: `writes to a shell startup/auth file (${hit})`, matchedRule: "persistence-write" };
+};
 var chainResolvedBinary = ({ cmd, config, chain }) => {
   if (!cmd.resolvedFrom || !chain) return null;
   const varMatch = cmd.resolvedFrom.match(/^\$\{?(\w+)\}?$/);
@@ -15551,7 +15691,7 @@ var projectCliLayer = ({ cmd, config, cwd, pathTampered }) => {
   if (config.defaultDecision === "allow") return null;
   return { command: cmd.command, args: cmd.args, decision: "ask", reason: `project CLI: ${match.realPath} (repo-built tool)`, matchedRule: "project-cli", realPath: match.realPath };
 };
-var PRE_LAYERS = [scopedAlwaysPolicy, targetPolicyLayer];
+var PRE_LAYERS = [persistenceWriteLayer, scopedAlwaysPolicy, targetPolicyLayer];
 var AUTO_ALLOW_LAYERS = [chainResolvedBinary, localBinary, tempDirRmLayer, chainLocalRmLayer];
 var RESOLVE_LAYERS = [specializedLayer, commandRulesLayer];
 var POST_RESOLVE_AUTO_ALLOW_LAYERS = [projectCliLayer];
