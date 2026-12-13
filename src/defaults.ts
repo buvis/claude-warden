@@ -192,7 +192,7 @@ export const DEFAULT_CONFIG: WardenConfig = {
       'montage', 'compare', 'conjure', 'stream',
       // macOS utilities (read-only)
       'mdfind', 'mdls', 'mdutil', 'plutil', 'sips',
-      'xcode-select', 'xcrun', 'xcodebuild',
+      'xcode-select',
       'networkQuality',
       // Misc safe
       'cd', 'pushd', 'popd', 'dirs', 'hash', 'alias', 'set', 'unset',
@@ -526,6 +526,23 @@ export const DEFAULT_CONFIG: WardenConfig = {
         argPatterns: [
           { match: { anyArgMatches: ['!'] }, decision: 'ask', reason: 'dc ! runs a shell command' },
           { match: { argsMatch: ['!'] }, decision: 'ask', reason: 'dc ! runs a shell command' },
+        ],
+      },
+
+      // --- Developer tool launchers ---
+      {
+        command: 'xcrun',
+        default: 'ask',
+        argPatterns: [
+          { match: { anyArgMatches: ['^--(find|show-sdk-path|show-sdk-version|show-sdk-platform-path|version)$'] }, decision: 'allow', description: 'Read-only xcrun queries' },
+          VERSION_HELP_FLAGS,
+        ],
+      },
+      {
+        command: 'xcodebuild',
+        default: 'ask',
+        argPatterns: [
+          { match: { anyArgMatches: ['^-(list|showsdks|showBuildSettings|version)$'] }, decision: 'allow', description: 'Read-only xcodebuild queries' },
         ],
       },
 

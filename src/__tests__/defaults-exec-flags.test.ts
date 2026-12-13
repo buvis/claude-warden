@@ -131,4 +131,26 @@ describe('defaults: exec-flag gating on always-allowed tools (PRD 00090)', () =>
       expect(eval_('fzf --preview "sudo reboot"').decision).toBe('ask');
     });
   });
+
+  describe('xcrun/xcodebuild: default ask, narrow read-only allow', () => {
+    it('asks on xcrun ./x', () => {
+      expect(eval_('xcrun ./x').decision).toBe('ask');
+    });
+
+    it('asks on bare xcodebuild', () => {
+      expect(eval_('xcodebuild').decision).toBe('ask');
+    });
+
+    it('control: xcrun --find clang still allows', () => {
+      expect(eval_('xcrun --find clang').decision).toBe('allow');
+    });
+
+    it('control: xcrun --show-sdk-path still allows', () => {
+      expect(eval_('xcrun --show-sdk-path').decision).toBe('allow');
+    });
+
+    it('control: xcodebuild -showBuildSettings still allows', () => {
+      expect(eval_('xcodebuild -showBuildSettings').decision).toBe('allow');
+    });
+  });
 });
