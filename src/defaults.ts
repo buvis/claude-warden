@@ -455,7 +455,7 @@ export const DEFAULT_CONFIG: WardenConfig = {
         argPatterns: [
           { match: { anyArgMatches: ['^-[^\\s]*r[^\\s]*f$|^-[^\\s]*f[^\\s]*r$'] }, decision: 'ask', reason: 'recursive force delete' },
           { match: { anyArgMatches: ['^-[^\\s]*r'] }, decision: 'ask', reason: 'Recursive delete' },
-          { match: { argCount: { max: 3 }, not: false }, decision: 'allow', description: 'Deleting a small number of non-recursive files' },
+          { match: { argCount: { min: 1, max: 3 }, not: false }, decision: 'allow', description: 'Deleting a small number of non-recursive files' },
         ],
       },
       { command: 'mkdir', default: 'allow' },

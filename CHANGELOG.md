@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **defaults**: `rm` with zero static operands (`xargs rm`, `find . -exec rm {} \;`) now asks instead of auto-allowing as "a small number of files"
+
 ## [0.14.2] - 2026-12-10
 
 ### Added

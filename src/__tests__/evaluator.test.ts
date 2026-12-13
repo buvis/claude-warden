@@ -1157,7 +1157,7 @@ describe('evaluator', () => {
     // find - smart -exec evaluation
     it('allows find basic search', () => expect(eval_('find . -name "*.ts"').decision).toBe('allow'));
     it('allows find -exec with safe command', () => expect(eval_('find . -exec grep -l "foo" {} \\;').decision).toBe('allow'));
-    it('allows find -exec rm (few files)', () => expect(eval_('find . -exec rm {} \\;').decision).toBe('allow'));
+    it('asks for find -exec rm (zero static operands)', () => expect(eval_('find . -exec rm {} \\;').decision).toBe('ask'));
     it('asks for find -exec rm -rf', () => expect(eval_('find . -exec rm -rf {} \\;').decision).toBe('ask'));
     it('asks for find -exec with dangerous command', () => expect(eval_('find . -exec sudo rm {} \\;').decision).toBe('deny'));
     it('asks for find -delete', () => expect(eval_('find . -name "*.tmp" -delete').decision).toBe('ask'));
@@ -1182,7 +1182,7 @@ describe('evaluator', () => {
     it('asks for awk with system()', () => expect(eval_('awk \'BEGIN{system("rm -rf /")}\' file').decision).toBe('ask'));
 
     // xargs
-    it('uses subcommand policy for xargs', () => expect(eval_('xargs rm').decision).toBe('allow'));
+    it('uses subcommand policy for xargs rm (zero static operands)', () => expect(eval_('xargs rm').decision).toBe('ask'));
     it('denies xargs with denied subcommand', () => expect(eval_('xargs sudo').decision).toBe('deny'));
     it('allows xargs with no args (defaults to echo)', () => expect(eval_('xargs').decision).toBe('allow'));
     it('allows xargs with options and no command (defaults to echo)', () => expect(eval_('xargs -0').decision).toBe('allow'));
