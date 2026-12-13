@@ -8,6 +8,7 @@
 - **defaults**: `curl` now asks before a file-upload flag (`-d@`, `-F…=@`, `-T`) or `-K`/`--config` (an arbitrary options file that can itself embed an upload flag), instead of always allowing
 - **defaults**: `git -c <key>=` now asks for keys that run a program (`core.pager`, `core.editor`, `core.sshCommand`, `core.fsmonitor`, `alias.*`, `credential.helper`, `diff.external`)
 - **evaluator**: a write-redirect into a shell startup or auth file (`~/.bashrc`, `~/.zshrc`, `~/.profile`, `~/.bash_profile`, `~/.zprofile`, `~/.ssh/authorized_keys`, `~/.config/fish/config.fish`) now asks regardless of which command writes it, including alwaysAllow commands like `echo`
+- **defaults**: `tar` moved off alwaysAllow; it now asks before `--to-command=`, `-I`/`--use-compress-program=` (external filter program, including a bundled short-flag cluster containing `I`), and `--checkpoint-action=exec=`
 
 ## [0.14.2] - 2026-12-10
 

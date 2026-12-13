@@ -69,4 +69,22 @@ describe('defaults: exec-flag gating on always-allowed tools (PRD 00090)', () =>
       expect(eval_('git -c color.ui=never log').decision).toBe('allow');
     });
   });
+
+  describe('tar: program-launching flags', () => {
+    it('asks on tar --to-command="sudo reboot" -xf a.tar', () => {
+      expect(eval_('tar --to-command="sudo reboot" -xf a.tar').decision).toBe('ask');
+    });
+
+    it('asks on tar -I "sh -c id" -cf a.tar x', () => {
+      expect(eval_('tar -I "sh -c id" -cf a.tar x').decision).toBe('ask');
+    });
+
+    it('asks on tar --checkpoint=1 --checkpoint-action=exec=id -cf a.tar x', () => {
+      expect(eval_('tar --checkpoint=1 --checkpoint-action=exec=id -cf a.tar x').decision).toBe('ask');
+    });
+
+    it('control: tar -tf a.tar still allows', () => {
+      expect(eval_('tar -tf a.tar').decision).toBe('allow');
+    });
+  });
 });

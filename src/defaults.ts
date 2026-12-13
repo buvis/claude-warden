@@ -180,7 +180,7 @@ export const DEFAULT_CONFIG: WardenConfig = {
       // Process info
       'pgrep', 'pidof', 'jobs',
       // Compression/archive
-      'tar', 'gzip', 'gunzip', 'bzip2', 'bunzip2', 'xz', 'unxz',
+      'gzip', 'gunzip', 'bzip2', 'bunzip2', 'xz', 'unxz',
       'zip', 'unzip', '7z', 'zcat', 'bzcat', 'xzcat',
       'zless', 'zmore', 'zgrep',
       // Clipboard
@@ -473,6 +473,17 @@ export const DEFAULT_CONFIG: WardenConfig = {
         ],
       },
       { command: 'chown', default: 'ask' },
+
+      // --- Compression/archive ---
+      {
+        command: 'tar',
+        default: 'allow',
+        argPatterns: [
+          { match: { anyArgMatches: ['^--to-command=', '^-[a-zA-Z]*I[a-zA-Z]*', '^--use-compress-program='] }, decision: 'ask', reason: 'runs an external program' },
+          { match: { argsMatch: ['(^|\\s)-[a-zA-Z]*I[a-zA-Z]*(\\s|$)', '(^|\\s)--use-compress-program\\s+\\S', '(^|\\s)--to-command\\s+\\S'] }, decision: 'ask', reason: 'runs an external program' },
+          { match: { anyArgMatches: ['^--checkpoint-action=exec='] }, decision: 'ask', reason: 'runs a program at checkpoints' },
+        ],
+      },
 
       // --- Network ---
       {
