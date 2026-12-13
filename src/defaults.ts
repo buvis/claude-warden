@@ -474,7 +474,24 @@ export const DEFAULT_CONFIG: WardenConfig = {
       { command: 'chown', default: 'ask' },
 
       // --- Network ---
-      { command: 'curl', default: 'allow' },
+      {
+        command: 'curl',
+        default: 'allow',
+        argPatterns: [
+          { match: { anyArgMatches: [
+            '^-d@', '^--data(-binary|-raw|-urlencode)?=@',
+            '^-F.*=@', '^--form(-string)?=.*=@',
+            '^-T$', '^-T\\S', '^--upload-file$',
+            '^-K.', '^--config=',
+          ] }, decision: 'ask', reason: 'reads a local file to send' },
+          { match: { argsMatch: [
+            '(^|\\s)-d\\s+@', '(^|\\s)--data(-binary|-raw|-urlencode)?\\s+@',
+            '(^|\\s)-F\\s+\\S*=@', '(^|\\s)--form(-string)?\\s+\\S*=@',
+            '(^|\\s)(-T|--upload-file)\\s+\\S',
+            '(^|\\s)(-K|--config)\\s+\\S',
+          ] }, decision: 'ask', reason: 'reads a local file to send' },
+        ],
+      },
       { command: 'wget', default: 'allow' },
       { command: 'ssh', default: 'ask' },
       { command: 'scp', default: 'ask' },
