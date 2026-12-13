@@ -2871,6 +2871,20 @@ describe('dangerous env prefix on empty-body shell -c wrapper', () => {
       });
       expect(r.decision).toBe('deny');
     });
+
+    it('cycle-1 rework regression: a targetPolicies path-deny on the redirect target itself still denies, not merely asks', () => {
+      const config = { ...structuredClone(DEFAULT_CONFIG), targetPolicies: [{ type: 'path' as const, path: '~/.bashrc', decision: 'deny' as const, commands: ['echo'] }] };
+      const r = evaluate(parseCommand('echo x >> ~/.bashrc'), config, 0, '/');
+      expect(r.decision).toBe('deny');
+    });
+
+    it('cycle-1 rework regression: a command rule deny is not weakened to ask by the persistence-write layer', () => {
+      // git -c core.hooksPath= with a stdout redirect into a persistence file: the
+      // git rule's own argPattern denies hooksPath overrides; persistenceWriteLayer
+      // must defer to that deny rather than preempting it with 'ask'.
+      const r = eval_('git -c core.hooksPath=/tmp/x log >> ~/.bashrc');
+      expect(r.decision).toBe('deny');
+    });
   });
 
   describe('LESSOPEN/LESSCLOSE in DANGEROUS_EXEC_ENV (PRD 00090 Requirement 4)', () => {

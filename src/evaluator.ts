@@ -226,7 +226,22 @@ const persistenceWriteLayer: DecisionLayer = ({ cmd, config, cwd }) => {
   if (!hit) return null;
   const alwaysDenied = config.layers.some(layer => layer.alwaysDeny.some(pattern => commandMatchesName(cmd, pattern)));
   if (alwaysDenied) return null;
-  if (cwd && config.targetPolicies?.length && evaluateTargetPolicies(cmd, cwd, config)?.decision === 'deny') return null;
+  // Check the redirect targets themselves, not just cmd.args - evaluatePathPolicy only
+  // inspects non-flag arguments, so a pure write-redirect (`echo x >> ~/.bashrc`) is
+  // invisible to it unless the redirect targets are folded into the checked args.
+  // Return the deny directly (never `null`): this layer runs before scopedAlwaysPolicy,
+  // so deferring with `null` would let an intervening alwaysAllow command (e.g. echo)
+  // win before targetPolicyLayer ever re-runs this same check.
+  if (cwd && config.targetPolicies?.length) {
+    const cmdWithRedirectTargets = { ...cmd, args: [...cmd.args, ...targets] };
+    const targetResult = evaluateTargetPolicies(cmdWithRedirectTargets, cwd, config);
+    if (targetResult?.decision === 'deny') return targetResult;
+  }
+  // Defer to a command rule's own deny (e.g. a recursive-delete `rm` rule) rather than
+  // preempting it with a weaker 'ask' - this layer must never downgrade an existing deny.
+  const merged = collectMergedRule(cmd, config);
+  const ruleResult = merged ? evaluateRule(cmd, merged) : null;
+  if (ruleResult?.decision === 'deny') return null;
   return { command: cmd.command, args: cmd.args, decision: 'ask', reason: `writes to a shell startup/auth file (${hit})`, matchedRule: 'persistence-write' };
 };
 

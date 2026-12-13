@@ -24,6 +24,8 @@
 - **env-danger**: `FZF_DEFAULT_OPTS`, `FZF_DEFAULT_COMMAND`, `RIPGREP_CONFIG_PATH` added to the dangerous-env-prefix list
 - **defaults**: `sort -o` and `nmap -oN/-oX/-oS/-oG` now ask when the output path targets a shell startup/auth persistence file, matching the existing `plutil`/`iconv`/`sips` guard
 - **defaults**: `tar --checkpoint-action exec=` (separate-token form) now asks, matching the existing `--checkpoint-action=exec=` glued-form gate
+- **evaluator**: the persistence-write layer now checks the write-redirect target itself against `targetPolicies`, and returns a matching path-deny directly instead of deferring with `null` (which let an intervening `alwaysAllow` command win the decision first)
+- **evaluator**: the persistence-write layer now defers to an existing command-rule deny (e.g. `git -c core.hooksPath=`) instead of preempting it with a weaker `ask`
 
 ## [0.14.2] - 2026-12-10
 
