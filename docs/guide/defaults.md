@@ -10,11 +10,11 @@ These commands run without prompts. They are read-only or safe by nature.
 
 ### File operations
 
-`cat` `head` `tail` `less` `more` `wc` `sort` `uniq` `diff` `comm` `cut` `paste` `tr` `fold` `expand` `unexpand` `column` `rev` `tac` `nl` `od` `xxd` `file` `stat`
+`cat` `head` `tail` `less` `more` `wc` `uniq` `diff` `comm` `cut` `paste` `tr` `fold` `expand` `unexpand` `column` `rev` `tac` `nl` `od` `xxd` `file` `stat`
 
 ### Search
 
-`grep` `egrep` `fgrep` `rg` `ag` `ack` `fzf` `locate` `which` `whereis` `type` (`fd` is allowed too, but its `-x`/`--exec` command is judged; see Conditional rules)
+`grep` `egrep` `fgrep` `ag` `ack` `locate` `which` `whereis` `type` (`fd` is allowed too, but its `-x`/`--exec` command is judged; see Conditional rules. `rg` and `fzf` are allowed too, but their shell-invoking flags are judged; see Conditional rules)
 
 ### Directory listing
 
@@ -38,19 +38,15 @@ These commands run without prompts. They are read-only or safe by nature.
 
 ### Text processing
 
-`jq` `yq` `seq`
+`jq` `yq` `seq` (`sort` is allowed too, but its `--compress-program=` flag is judged; see Conditional rules)
 
 ### Network diagnostics
 
-`nslookup` `dig` `host` `ping` `traceroute` `mtr` `netstat` `ss` `ifconfig` `ip` `nmap` `arp`
+`nslookup` `dig` `host` `ping` `traceroute` `mtr` `netstat` `ss` `ifconfig` `ip` `arp` (`nmap` is allowed too, but its `--script` flag is judged; see Conditional rules)
 
 ### Pagers and formatters
 
 `bat` `pygmentize` `highlight`
-
-### Version managers
-
-`nvm` `fnm` `rbenv` `pyenv`
 
 ### Terminal
 
@@ -58,7 +54,7 @@ These commands run without prompts. They are read-only or safe by nature.
 
 ### System and hardware info
 
-`lscpu` `lsblk` `lsusb` `lspci` `lsmod` `dmesg` `sysctl` `sw_vers` `system_profiler` `hostinfo` `lsb_release` `hostnamectl` `arch` `getconf`
+`lscpu` `lsblk` `lsusb` `lspci` `lsmod` `dmesg` `sw_vers` `system_profiler` `hostinfo` `lsb_release` `hostnamectl` `arch` `getconf` (`sysctl` is allowed too, but its `-w` flag is judged; see Conditional rules)
 
 ### User and group info
 
@@ -66,7 +62,7 @@ These commands run without prompts. They are read-only or safe by nature.
 
 ### Compression and archive
 
-`tar` `gzip` `gunzip` `bzip2` `bunzip2` `xz` `unxz` `zip` `unzip` `7z` `zcat` `bzcat` `xzcat` `zless` `zmore` `zgrep`
+`gzip` `gunzip` `bzip2` `bunzip2` `xz` `unxz` `unzip` `7z` `zcat` `bzcat` `xzcat` `zless` `zmore` `zgrep` (`tar` and `zip` are allowed too, but their program-launching flags are judged; see Conditional rules)
 
 ### Clipboard
 
@@ -76,21 +72,17 @@ These commands run without prompts. They are read-only or safe by nature.
 
 `strings` `nm` `objdump` `readelf` `ldd` `otool` `size`
 
-### ImageMagick
-
-`magick` `convert` `identify` `mogrify` `composite` `montage` `compare` `conjure` `stream`
-
 ### macOS utilities
 
-`mdfind` `mdls` `mdutil` `plutil` `sips` `xcode-select` `xcrun` `xcodebuild` `networkQuality`
+`mdfind` `mdls` `xcode-select` `networkQuality` (`mdutil`, `plutil`, `sips` are allowed too, but their write/output flags are judged; see Conditional rules. `xcrun`, `xcodebuild` default to **ask**; see Conditional rules)
 
 ### Shell builtins
 
-`cd` `pushd` `popd` `dirs` `hash` `alias` `set` `unset`
+`cd` `pushd` `popd` `dirs` `unset` (`hash`, `alias`, `set` are allowed too, but their defining/write forms are judged; see Conditional rules)
 
 ### Other
 
-`sleep` `wait` `md5` `md5sum` `sha256sum` `shasum` `cksum` `base64` `iconv` `locale` `localedef` `numfmt` `factor` `bc` `dc`
+`sleep` `wait` `md5` `md5sum` `sha256sum` `shasum` `cksum` `base64` `locale` `numfmt` `factor` `bc` (`iconv` is allowed too, but its `-o` flag is judged; see Conditional rules)
 
 ### Transparent runners
 
@@ -119,7 +111,7 @@ These commands have argument-aware rules. The **default** column shows what happ
 
 | Command | Default | Conditions |
 |---|---|---|
-| `git` | allow | **ask**: `push --force`/`-f`, `reset --hard`, `clean` |
+| `git` | allow | **ask**: `push --force`/`-f`, `reset --hard`, `clean`, `-c core.hooksPath=` (**deny**), `-c` on `core.pager`/`core.editor`/`core.sshCommand`/`core.fsmonitor`/`alias.*`/`credential.helper`/`diff.external` |
 | `gh` | allow | **ask**: `repo delete`, `repo archive` |
 
 ### Node.js ecosystem
@@ -148,7 +140,7 @@ These commands have argument-aware rules. The **default** column shows what happ
 
 | Command | Default | Conditions |
 |---|---|---|
-| `rm` | ask | **allow**: up to 3 args, non-recursive. **ask**: `-r`, `-rf` |
+| `rm` | ask | **allow**: 1 to 3 args, non-recursive. **ask**: `-r`, `-rf`, or zero static operands (e.g. `xargs rm`, `find . -exec rm {} ;`) |
 | `chmod` | ask | **deny**: `-R 777` |
 | `chown` | ask | -- |
 
@@ -170,11 +162,81 @@ These commands have argument-aware rules. The **default** column shows what happ
 | `find` | allow | **ask**: `-exec`, `-execdir`, `-delete`, `-ok`, `-okdir`. The `-exec` command is recursively evaluated against all rules |
 | `fd` | allow | The `-x`/`--exec`/`-X`/`--exec-batch` command is recursively evaluated against all rules; an inline (`--exec=cmd`) or bundled (`-Hx`) exec flag asks |
 
+### Compression and archive
+
+| Command | Default | Conditions |
+|---|---|---|
+| `tar` | allow | **ask**: `--to-command=`, `-I`/`--use-compress-program=` (external filter, including a bundled short-flag cluster containing `I`), `--checkpoint-action=exec=` |
+| `zip` | allow | **ask**: `-TT` (custom test command) |
+
+### Text tools
+
+| Command | Default | Conditions |
+|---|---|---|
+| `sort` | allow | **ask**: `--compress-program=` |
+
+### Search tools
+
+| Command | Default | Conditions |
+|---|---|---|
+| `rg` | allow | **ask**: `--pre` |
+| `fzf` | allow | **ask**: `--preview`, a `KEY:ACTION(` bind (deliberately broad: catches every bind form, not only `execute(`) |
+
+### Network scanning
+
+| Command | Default | Conditions |
+|---|---|---|
+| `nmap` | allow | **ask**: `--script` |
+
+### Math
+
+| Command | Default | Conditions |
+|---|---|---|
+| `dc` | allow | **ask**: `!` (runs a shell command) |
+
+### Developer tool launchers
+
+| Command | Default | Conditions |
+|---|---|---|
+| `xcrun` | **ask** | **allow**: `--find`, `--show-sdk-path`, `--show-sdk-version`, `--show-sdk-platform-path`, `--version`, `--help` |
+| `xcodebuild` | **ask** | **allow**: `-list`, `-showsdks`, `-showBuildSettings`, `-version` |
+
+### Version managers and shell builtins
+
+| Command | Default | Conditions |
+|---|---|---|
+| `nvm` | allow | **ask**: `exec`, `run` |
+| `fnm` `rbenv` `pyenv` | allow | **ask**: `exec` |
+| `hash` | allow | **ask**: `-p` |
+| `alias` | allow | **allow**: no args (listing). **ask**: defining/overriding an alias |
+| `set` | allow | **allow**: no args (listing), toggling an option (`+x`/`-x`). **ask**: assigning a variable |
+
+### System configuration
+
+| Command | Default | Conditions |
+|---|---|---|
+| `sysctl` | allow | **ask**: `-w` |
+| `mdutil` | allow | **ask**: `-i`, `-E` |
+| `localedef` | allow | **ask**: any argument (compiles and installs locale data) |
+
+### ImageMagick
+
+| Command | Default | Conditions |
+|---|---|---|
+| `magick` `convert` `mogrify` `composite` `montage` `compare` `conjure` `stream` `identify` | allow | **ask**: a dangerous coder URI operand (`msl:`, `ephemeral:`, `https?:`, `ftp:`, `shtml:`, `text:`, `mvg:`, or a leading `\|`) |
+
+### Output-to-persistence-path guards
+
+| Command | Default | Conditions |
+|---|---|---|
+| `plutil` `iconv` | allow | **ask**: `-o` targeting a shell startup/auth file (`.bashrc`, `.zshrc`, `.profile`, `.bash_profile`, `.zprofile`, `.ssh/authorized_keys`, `.config/fish/config.fish`) |
+| `sips` | allow | **ask**: `-o`/`--out` targeting the same persistence paths |
+
 ### Network
 
 | Command | Default | Conditions |
 |---|---|---|
-| `curl` | allow | -- |
+| `curl` | allow | **ask**: file-upload flags (`-d@`, `-F…=@`, `-T`), `-K`/`--config` |
 | `wget` | allow | -- |
 | `ssh` | ask | -- |
 | `scp` | ask | -- |
@@ -248,7 +310,7 @@ through `sh -c`/`bash -c` wrappers too (`BASH_ENV=x sh -c '...'`).
 | Category | Variables |
 |---|---|
 | Library injection | `LD_PRELOAD`, `LD_LIBRARY_PATH`, `DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH`, `DYLD_FRAMEWORK_PATH` |
-| Git and pager | `PAGER`, `GIT_PAGER`, `GIT_EXTERNAL_DIFF`, `GIT_SEQUENCE_EDITOR`, `GIT_EDITOR`, `GIT_SSH_COMMAND` |
+| Git and pager | `PAGER`, `GIT_PAGER`, `GIT_EXTERNAL_DIFF`, `GIT_SEQUENCE_EDITOR`, `GIT_EDITOR`, `GIT_SSH_COMMAND`, `LESSOPEN`, `LESSCLOSE` |
 | Shell and interpreter init | `BASH_ENV`, `ENV`, `PROMPT_COMMAND`, `PERL5OPT`, `PYTHONSTARTUP` |
 
 Detection is **value-agnostic**: the variable's presence triggers the prompt
@@ -262,6 +324,10 @@ There is no per-value safe-list inside Warden; that is the point of
 value-agnostic detection. If a specific assignment is safe and you run it
 often, allow that exact command at the Claude Code permission layer, which runs
 before Warden.
+
+### Writes to shell startup/auth files
+
+Warden asks before any command's write-redirect (`>`, `>>`, `>|`, `&>`, `&>>`) targets a shell startup or auth file: `~/.bashrc`, `~/.zshrc`, `~/.profile`, `~/.bash_profile`, `~/.zprofile`, `~/.ssh/authorized_keys`, `~/.config/fish/config.fish`. This holds **even for always-allowed commands** like `echo` (`echo x >> ~/.bashrc` asks), because the check runs before the always-allow list. An existing `alwaysDeny` or a `targetPolicies` path-deny on the command still denies outright rather than merely asking.
 
 ### Editors
 
