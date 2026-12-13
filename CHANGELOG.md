@@ -15,6 +15,7 @@
 - **defaults**: `nvm`/`fnm`/`rbenv`/`pyenv` now ask on `exec`/`run`; `hash` asks on `-p`; `alias` and `set` now ask when defining/assigning rather than merely listing, instead of being fully alwaysAllow'd
 - **defaults**: `sysctl` asks on `-w` (writes kernel parameters), `mdutil` asks on `-i`/`-E` (changes/erases the Spotlight index), `localedef` asks when compiling locale data, instead of being fully alwaysAllow'd
 - **defaults**: the ImageMagick family (`magick`, `convert`, `mogrify`, `composite`, `montage`, `compare`, `conjure`, `stream`, `identify`) now asks when an operand uses a dangerous coder URI (`msl:`, `ephemeral:`, `https?:`, `ftp:`, `shtml:`, `text:`, `mvg:`, or a leading `|`), instead of being fully alwaysAllow'd
+- **defaults**: `plutil`, `iconv`, `sips` now ask when their output flag (`-o`, or `--out` for `sips`) targets a shell startup/auth persistence path, instead of being fully alwaysAllow'd
 
 ## [0.14.2] - 2026-12-10
 

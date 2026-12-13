@@ -186,7 +186,7 @@ export const DEFAULT_CONFIG: WardenConfig = {
       // Binary analysis
       'strings', 'nm', 'objdump', 'readelf', 'ldd', 'otool', 'size',
       // macOS utilities (read-only)
-      'mdfind', 'mdls', 'plutil', 'sips',
+      'mdfind', 'mdls',
       'xcode-select',
       'networkQuality',
       // Misc safe
@@ -194,7 +194,7 @@ export const DEFAULT_CONFIG: WardenConfig = {
       'sleep', 'wait',
       'md5', 'md5sum', 'sha256sum', 'shasum', 'cksum',
       'base64',
-      'iconv', 'locale',
+      'locale',
       'numfmt', 'factor', 'bc',
     ],
 
@@ -551,6 +551,22 @@ export const DEFAULT_CONFIG: WardenConfig = {
         { match: { anyArgMatches: ['^[+-][a-zA-Z]+$'] }, decision: 'allow', description: 'Toggling shell options' },
         { match: { anyArgMatches: ['^[A-Za-z_][A-Za-z0-9_]*='] }, decision: 'ask', reason: 'sets a variable, possibly PATH or a function' },
       ] },
+
+      // --- Output-to-arbitrary-path persistence guards ---
+      ...['plutil', 'iconv'].map((cmd): CommandRule => ({
+        command: cmd,
+        default: 'allow',
+        argPatterns: [
+          { match: { argsMatch: ['-o\\s+(\\S*(\\.bashrc|\\.zshrc|\\.profile|\\.bash_profile|\\.zprofile)|\\S*\\.ssh/authorized_keys|\\S*\\.config/fish/config\\.fish)'] }, decision: 'ask', reason: 'writes output to a shell startup/auth file' },
+        ],
+      })),
+      {
+        command: 'sips',
+        default: 'allow',
+        argPatterns: [
+          { match: { argsMatch: ['(-o|--out)\\s+(\\S*(\\.bashrc|\\.zshrc|\\.profile|\\.bash_profile|\\.zprofile)|\\S*\\.ssh/authorized_keys|\\S*\\.config/fish/config\\.fish)'] }, decision: 'ask', reason: 'writes output to a shell startup/auth file' },
+        ],
+      },
 
       // --- ImageMagick ---
       ...['magick', 'convert', 'mogrify', 'composite', 'montage', 'compare', 'conjure', 'stream', 'identify'].map((cmd): CommandRule => ({

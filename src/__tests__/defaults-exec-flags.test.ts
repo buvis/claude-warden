@@ -247,4 +247,30 @@ describe('defaults: exec-flag gating on always-allowed tools (PRD 00090)', () =>
       expect(eval_('identify photo.png').decision).toBe('allow');
     });
   });
+
+  describe('plutil/iconv/sips: -o/--out targeting a persistence file', () => {
+    it('asks on plutil -convert json -o ~/.bashrc notes.plist', () => {
+      expect(eval_('plutil -convert json -o ~/.bashrc notes.plist').decision).toBe('ask');
+    });
+
+    it('control: plutil -convert json -o out.json notes.plist still allows', () => {
+      expect(eval_('plutil -convert json -o out.json notes.plist').decision).toBe('allow');
+    });
+
+    it('asks on sips -o ~/.bashrc img.png', () => {
+      expect(eval_('sips -o ~/.bashrc img.png').decision).toBe('ask');
+    });
+
+    it('control: sips -o out.png img.tiff still allows', () => {
+      expect(eval_('sips -o out.png img.tiff').decision).toBe('allow');
+    });
+
+    it('asks on iconv -o ~/.bashrc -f utf8 -t ascii in.txt', () => {
+      expect(eval_('iconv -o ~/.bashrc -f utf8 -t ascii in.txt').decision).toBe('ask');
+    });
+
+    it('control: iconv -o out.txt -f utf8 -t ascii in.txt still allows', () => {
+      expect(eval_('iconv -o out.txt -f utf8 -t ascii in.txt').decision).toBe('allow');
+    });
+  });
 });
