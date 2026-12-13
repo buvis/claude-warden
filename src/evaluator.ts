@@ -212,6 +212,24 @@ const scopedAlwaysPolicy: DecisionLayer = ({ cmd, config }) => {
 const targetPolicyLayer: DecisionLayer = ({ cmd, config, cwd }) =>
   cwd && config.targetPolicies?.length ? evaluateTargetPolicies(cmd, cwd, config) : null;
 
+const PERSISTENCE_PATH_PATTERN =
+  /(^|\/)\.(bashrc|zshrc|profile|bash_profile|zprofile)$|\.ssh\/authorized_keys$|\.config\/fish\/config\.fish$/;
+
+// Catches a write-redirect into a shell startup/auth file regardless of which
+// command writes it (including alwaysAllow commands like echo). Runs before
+// scopedAlwaysPolicy so an alwaysAllow command can't bypass it, but defers to
+// an existing alwaysDeny or targetPolicies deny so this never weakens one.
+const persistenceWriteLayer: DecisionLayer = ({ cmd, config, cwd }) => {
+  const targets = cmd.writeRedirects;
+  if (!targets?.length) return null;
+  const hit = targets.find(t => PERSISTENCE_PATH_PATTERN.test(expandTilde(t)));
+  if (!hit) return null;
+  const alwaysDenied = config.layers.some(layer => layer.alwaysDeny.some(pattern => commandMatchesName(cmd, pattern)));
+  if (alwaysDenied) return null;
+  if (cwd && config.targetPolicies?.length && evaluateTargetPolicies(cmd, cwd, config)?.decision === 'deny') return null;
+  return { command: cmd.command, args: cmd.args, decision: 'ask', reason: `writes to a shell startup/auth file (${hit})`, matchedRule: 'persistence-write' };
+};
+
 // Auto-allow: command resolved from a static chain-local variable ($VAR → binary),
 // allowed only when no matching rule exists (rules may carry dangerous-arg patterns).
 const chainResolvedBinary: DecisionLayer = ({ cmd, config, chain }) => {
@@ -271,7 +289,7 @@ const projectCliLayer: DecisionLayer = ({ cmd, config, cwd, pathTampered }) => {
 };
 
 // Explicit user policy is always evaluated first.
-const PRE_LAYERS: DecisionLayer[] = [scopedAlwaysPolicy, targetPolicyLayer];
+const PRE_LAYERS: DecisionLayer[] = [persistenceWriteLayer, scopedAlwaysPolicy, targetPolicyLayer];
 
 // Safety invariant lives here: auto-allow layers only upgrade the default "ask" for
 // unknown commands — they never downgrade an explicit deny. Under defaultDecision
