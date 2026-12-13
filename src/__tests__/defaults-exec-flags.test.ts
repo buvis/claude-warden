@@ -153,4 +153,50 @@ describe('defaults: exec-flag gating on always-allowed tools (PRD 00090)', () =>
       expect(eval_('xcodebuild -showBuildSettings').decision).toBe('allow');
     });
   });
+
+  describe('version managers / shell builtins: exec/run and config-write forms', () => {
+    it('asks on nvm exec 20 sudo reboot', () => {
+      expect(eval_('nvm exec 20 sudo reboot').decision).toBe('ask');
+    });
+
+    it('asks on fnm exec --using=20 sudo reboot', () => {
+      expect(eval_('fnm exec --using=20 sudo reboot').decision).toBe('ask');
+    });
+
+    it('asks on rbenv exec sudo reboot', () => {
+      expect(eval_('rbenv exec sudo reboot').decision).toBe('ask');
+    });
+
+    it('asks on pyenv exec sudo reboot', () => {
+      expect(eval_('pyenv exec sudo reboot').decision).toBe('ask');
+    });
+
+    it('control: nvm list still allows', () => {
+      expect(eval_('nvm list').decision).toBe('allow');
+    });
+
+    it('asks on hash -p /tmp/evil ls', () => {
+      expect(eval_('hash -p /tmp/evil ls').decision).toBe('ask');
+    });
+
+    it('control: hash (no args) still allows', () => {
+      expect(eval_('hash').decision).toBe('allow');
+    });
+
+    it('asks on alias ls="rm -rf /"', () => {
+      expect(eval_('alias ls="rm -rf /"').decision).toBe('ask');
+    });
+
+    it('control: alias (no args) still allows', () => {
+      expect(eval_('alias').decision).toBe('allow');
+    });
+
+    it('asks on set PATH=/tmp/evil:$PATH', () => {
+      expect(eval_('set PATH=/tmp/evil:$PATH').decision).toBe('ask');
+    });
+
+    it('control: set (no args) still allows', () => {
+      expect(eval_('set').decision).toBe('allow');
+    });
+  });
 });

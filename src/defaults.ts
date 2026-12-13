@@ -167,8 +167,6 @@ export const DEFAULT_CONFIG: WardenConfig = {
       'netstat', 'ss', 'ifconfig', 'ip', 'arp',
       // Pagers and formatters
       'bat', 'pygmentize', 'highlight',
-      // Version managers (read-only)
-      'nvm', 'fnm', 'rbenv', 'pyenv',
       // Terminal
       'stty', 'tput', 'reset', 'clear',
       // System/hardware info
@@ -195,7 +193,7 @@ export const DEFAULT_CONFIG: WardenConfig = {
       'xcode-select',
       'networkQuality',
       // Misc safe
-      'cd', 'pushd', 'popd', 'dirs', 'hash', 'alias', 'set', 'unset',
+      'cd', 'pushd', 'popd', 'dirs', 'unset',
       'sleep', 'wait',
       'md5', 'md5sum', 'sha256sum', 'shasum', 'cksum',
       'base64',
@@ -528,6 +526,34 @@ export const DEFAULT_CONFIG: WardenConfig = {
           { match: { argsMatch: ['!'] }, decision: 'ask', reason: 'dc ! runs a shell command' },
         ],
       },
+
+      // --- Version managers ---
+      ...[
+        { cmd: 'nvm', verbs: ['exec', 'run'] },
+        { cmd: 'fnm', verbs: ['exec'] },
+        { cmd: 'rbenv', verbs: ['exec'] },
+        { cmd: 'pyenv', verbs: ['exec'] },
+      ].map(({ cmd, verbs }): CommandRule => ({
+        command: cmd,
+        default: 'allow',
+        argPatterns: [
+          { match: { anyArgMatches: [anyArgMatchesPattern(verbs)] }, decision: 'ask', reason: 'exec/run executes another program' },
+        ],
+      })),
+
+      // --- Shell builtins ---
+      { command: 'hash', default: 'allow', argPatterns: [
+        { match: { anyArgMatches: ['^-p$'] }, decision: 'ask', reason: 'rewrites command name resolution' },
+      ] },
+      { command: 'alias', default: 'allow', argPatterns: [
+        { match: { noArgs: true }, decision: 'allow', description: 'Listing aliases' },
+        { match: { argCount: { min: 1 } }, decision: 'ask', reason: 'defines or overrides an alias' },
+      ] },
+      { command: 'set', default: 'allow', argPatterns: [
+        { match: { noArgs: true }, decision: 'allow', description: 'Listing shell variables' },
+        { match: { anyArgMatches: ['^[+-][a-zA-Z]+$'] }, decision: 'allow', description: 'Toggling shell options' },
+        { match: { anyArgMatches: ['^[A-Za-z_][A-Za-z0-9_]*='] }, decision: 'ask', reason: 'sets a variable, possibly PATH or a function' },
+      ] },
 
       // --- Developer tool launchers ---
       {

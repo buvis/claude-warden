@@ -2695,12 +2695,12 @@ describe('script safety scanning', () => {
       expect(eval_('declare -x BASH_ENV=/tmp/x').reason).toContain('BASH_ENV');
     });
 
-    it('allows set with a benign unknown variable (no false positive)', () => {
-      expect(eval_('set foo=bar').decision).toBe('allow');
+    it('asks for set with a benign unknown variable (PRD 00090: set VAR= always asks)', () => {
+      expect(eval_('set foo=bar').decision).toBe('ask');
     });
 
-    it('allows set with a known-benign variable like NODE_ENV (no false positive)', () => {
-      expect(eval_('set NODE_ENV=production').decision).toBe('allow');
+    it('asks for set with a known-benign variable like NODE_ENV (PRD 00090: set VAR= always asks)', () => {
+      expect(eval_('set NODE_ENV=production').decision).toBe('ask');
     });
   });
 });
