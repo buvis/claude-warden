@@ -14,11 +14,11 @@ describe('DANGEROUS_EXEC_ENV', () => {
     expect(DANGEROUS_EXEC_ENV.has('BASH_ENV')).toBe(true);
   });
 
-  it('contains exactly 16 names', () => {
-    expect(DANGEROUS_EXEC_ENV.size).toBe(16);
+  it('contains exactly 18 names', () => {
+    expect(DANGEROUS_EXEC_ENV.size).toBe(18);
   });
 
-  it('contains all 16 required names', () => {
+  it('contains all 18 required names', () => {
     const required = [
       'LD_PRELOAD',
       'LD_LIBRARY_PATH',
@@ -27,6 +27,8 @@ describe('DANGEROUS_EXEC_ENV', () => {
       'DYLD_FRAMEWORK_PATH',
       'PAGER',
       'GIT_PAGER',
+      'LESSOPEN',
+      'LESSCLOSE',
       'GIT_EXTERNAL_DIFF',
       'GIT_SEQUENCE_EDITOR',
       'GIT_EDITOR',

@@ -2872,4 +2872,14 @@ describe('dangerous env prefix on empty-body shell -c wrapper', () => {
       expect(r.decision).toBe('deny');
     });
   });
+
+  describe('LESSOPEN/LESSCLOSE in DANGEROUS_EXEC_ENV (PRD 00090 Requirement 4)', () => {
+    it('asks for LESSOPEN="|x" less f (alwaysAllow downgraded by the env-prefix post-pass)', () => {
+      expect(eval_('LESSOPEN="|x" less f').decision).toBe('ask');
+    });
+
+    it('control: bare less f still allows', () => {
+      expect(eval_('less f').decision).toBe('allow');
+    });
+  });
 });
