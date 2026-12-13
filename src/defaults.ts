@@ -31,6 +31,9 @@ const SAFE_PKG_MANAGER_CMDS = [
   'test:unit', 'test:e2e', 'test:watch', 'lint:fix',
 ];
 
+const PERSISTENCE_FILE_ARG =
+  '(\\S*(\\.bashrc|\\.zshrc|\\.profile|\\.bash_profile|\\.zprofile)|\\S*\\.ssh/authorized_keys|\\S*\\.config/fish/config\\.fish)';
+
 const VERSION_HELP_FLAGS: ArgPattern = {
   match: { anyArgMatches: ['^--(version|help)$', '^-[vh]$'] },
   decision: 'allow',
@@ -347,7 +350,10 @@ export const DEFAULT_CONFIG: WardenConfig = {
           { match: { anyArgMatches: ['^--no-verify$'] }, decision: 'deny', reason: '--no-verify bypasses git hooks' },
           { match: { argsMatch: ['^commit(\\s.+)?\\s-n(\\s|$)', '^commit(\\s.+)?\\s-n[a-zA-Z]'] }, decision: 'deny', reason: '-n on git commit bypasses hooks' },
           { match: { argsMatch: ['(^|\\s)-c\\s+core\\.hooksPath\\s*='] }, decision: 'deny', reason: 'overriding core.hooksPath bypasses git hooks' },
-          { match: { argsMatch: ['(^|\\s)-c\\s+(core\\.(pager|editor|sshCommand|fsmonitor)|alias\\.[^\\s=]+|credential\\.helper|diff\\.external)\\s*='] }, decision: 'ask', reason: '-c sets a config key that can run a program' },
+          { match: { argsMatch: [
+            '(^|\\s)-c\\s*(core\\.(pager|editor|sshCommand|fsmonitor)|alias\\.[^\\s=]+|credential\\.helper|diff\\.external)\\s*=',
+            '(^|\\s)--config-env\\s*=?\\s*(core\\.(pager|editor|sshCommand|fsmonitor)|alias\\.[^\\s=]+|credential\\.helper|diff\\.external)\\s*=',
+          ] }, decision: 'ask', reason: '-c sets a config key that can run a program' },
           { match: { argsMatch: ['push\\s+--force', 'push\\s+-f\\b'] }, decision: 'ask', reason: 'force push overwrites remote history' },
           { match: { argsMatch: ['reset\\s+--hard'] }, decision: 'ask', reason: 'hard reset discards uncommitted changes' },
           { match: { anyArgMatches: ['^clean$'] }, decision: 'ask', reason: 'removes untracked files' },
@@ -485,6 +491,7 @@ export const DEFAULT_CONFIG: WardenConfig = {
           { match: { anyArgMatches: ['^--to-command=', '^-[a-zA-Z]*I[a-zA-Z]*', '^--use-compress-program='] }, decision: 'ask', reason: 'runs an external program' },
           { match: { argsMatch: ['(^|\\s)-[a-zA-Z]*I[a-zA-Z]*(\\s|$)', '(^|\\s)--use-compress-program\\s+\\S', '(^|\\s)--to-command\\s+\\S'] }, decision: 'ask', reason: 'runs an external program' },
           { match: { anyArgMatches: ['^--checkpoint-action=exec='] }, decision: 'ask', reason: 'runs a program at checkpoints' },
+          { match: { argsMatch: ['(^|\\s)--checkpoint-action\\s+exec='] }, decision: 'ask', reason: 'runs a program at checkpoints' },
         ],
       },
 
@@ -501,7 +508,7 @@ export const DEFAULT_CONFIG: WardenConfig = {
         command: 'fzf',
         default: 'allow',
         argPatterns: [
-          { match: { anyArgMatches: [':[a-z-]*\\(', '^--preview='] }, decision: 'ask', reason: 'binds a shell command' },
+          { match: { anyArgMatches: [':[a-z-]*[([{<~]', '^--preview='] }, decision: 'ask', reason: 'binds a shell command' },
           { match: { argsMatch: ['(^|\\s)--preview\\s+\\S'] }, decision: 'ask', reason: 'binds a shell command' },
         ],
       },
@@ -511,6 +518,7 @@ export const DEFAULT_CONFIG: WardenConfig = {
         argPatterns: [
           { match: { anyArgMatches: ['^--compress-program='] }, decision: 'ask', reason: 'runs an external compressor' },
           { match: { argsMatch: ['(^|\\s)--compress-program\\s+\\S'] }, decision: 'ask', reason: 'runs an external compressor' },
+          { match: { argsMatch: [`-o\\s+${PERSISTENCE_FILE_ARG}`] }, decision: 'ask', reason: 'writes output to a shell startup/auth file' },
         ],
       },
 
@@ -553,18 +561,20 @@ export const DEFAULT_CONFIG: WardenConfig = {
       ] },
 
       // --- Output-to-arbitrary-path persistence guards ---
+      // Single source for the persistence-file operand shape, reused below instead
+      // of repeating the path list at every -o/--out call site.
       ...['plutil', 'iconv'].map((cmd): CommandRule => ({
         command: cmd,
         default: 'allow',
         argPatterns: [
-          { match: { argsMatch: ['-o\\s+(\\S*(\\.bashrc|\\.zshrc|\\.profile|\\.bash_profile|\\.zprofile)|\\S*\\.ssh/authorized_keys|\\S*\\.config/fish/config\\.fish)'] }, decision: 'ask', reason: 'writes output to a shell startup/auth file' },
+          { match: { argsMatch: [`-o\\s+${PERSISTENCE_FILE_ARG}`] }, decision: 'ask', reason: 'writes output to a shell startup/auth file' },
         ],
       })),
       {
         command: 'sips',
         default: 'allow',
         argPatterns: [
-          { match: { argsMatch: ['(-o|--out)\\s+(\\S*(\\.bashrc|\\.zshrc|\\.profile|\\.bash_profile|\\.zprofile)|\\S*\\.ssh/authorized_keys|\\S*\\.config/fish/config\\.fish)'] }, decision: 'ask', reason: 'writes output to a shell startup/auth file' },
+          { match: { argsMatch: [`(-o|--out)\\s+${PERSISTENCE_FILE_ARG}`] }, decision: 'ask', reason: 'writes output to a shell startup/auth file' },
         ],
       },
 
@@ -590,18 +600,23 @@ export const DEFAULT_CONFIG: WardenConfig = {
 
       // --- Developer tool launchers ---
       {
+        // anyArgMatches tests every argument independently of position, so
+        // `xcrun ./x --version` matched the version flag even though ./x is the
+        // program actually being run. argsMatch anchors to the first argument.
         command: 'xcrun',
         default: 'ask',
         argPatterns: [
-          { match: { anyArgMatches: ['^--(find|show-sdk-path|show-sdk-version|show-sdk-platform-path|version)$'] }, decision: 'allow', description: 'Read-only xcrun queries' },
-          VERSION_HELP_FLAGS,
+          { match: { argsMatch: [
+            '^--(find|show-sdk-path|show-sdk-version|show-sdk-platform-path|version)(\\s|$)',
+            '^(-h|--help)(\\s|$)',
+          ] }, decision: 'allow', description: 'Read-only xcrun queries' },
         ],
       },
       {
         command: 'xcodebuild',
         default: 'ask',
         argPatterns: [
-          { match: { anyArgMatches: ['^-(list|showsdks|showBuildSettings|version)$'] }, decision: 'allow', description: 'Read-only xcodebuild queries' },
+          { match: { argsMatch: ['^-(list|showsdks|showBuildSettings|version)(\\s|$)'] }, decision: 'allow', description: 'Read-only xcodebuild queries' },
         ],
       },
 
@@ -612,6 +627,8 @@ export const DEFAULT_CONFIG: WardenConfig = {
         argPatterns: [
           { match: { anyArgMatches: ['^--script='] }, decision: 'ask', reason: 'NSE scripts can run commands' },
           { match: { argsMatch: ['(^|\\s)--script\\s+\\S'] }, decision: 'ask', reason: 'NSE scripts can run commands' },
+          { match: { anyArgMatches: [`^-o[A-Z]${PERSISTENCE_FILE_ARG}`] }, decision: 'ask', reason: 'writes output to a shell startup/auth file' },
+          { match: { argsMatch: [`-o[A-Z]\\s+${PERSISTENCE_FILE_ARG}`] }, decision: 'ask', reason: 'writes output to a shell startup/auth file' },
         ],
       },
       {
@@ -619,16 +636,19 @@ export const DEFAULT_CONFIG: WardenConfig = {
         default: 'allow',
         argPatterns: [
           { match: { anyArgMatches: [
-            '^-d@', '^--data(-binary|-raw|-urlencode)?=@',
+            '^-d@', '^--data(-binary|-raw|-urlencode)?=@', '^--data-urlencode=.*@',
             '^-F.*=@', '^--form(-string)?=.*=@',
             '^-T$', '^-T\\S', '^--upload-file$',
-            '^-K.', '^--config=',
+            '^-K.', '^--config=', '^--json=@',
           ] }, decision: 'ask', reason: 'reads a local file to send' },
           { match: { argsMatch: [
-            '(^|\\s)-d\\s+@', '(^|\\s)--data(-binary|-raw|-urlencode)?\\s+@',
-            '(^|\\s)-F\\s+\\S*=@', '(^|\\s)--form(-string)?\\s+\\S*=@',
+            // Bundled short-flag clusters (e.g. `-sd @file`, `-sF name=@file`) -
+            // require an `@` marker so an unrelated cluster (e.g. `-XPUT url`) never matches.
+            '(^|\\s)-[a-zA-Z]*d[a-zA-Z]*\\s+@', '(^|\\s)--data(-binary|-raw|-urlencode)?\\s+\\S*@',
+            '(^|\\s)-[a-zA-Z]*F[a-zA-Z]*\\s+\\S*=@', '(^|\\s)--form(-string)?\\s+\\S*=@',
             '(^|\\s)(-T|--upload-file)\\s+\\S',
-            '(^|\\s)(-K|--config)\\s+\\S',
+            '(^|\\s)-[a-zA-Z]*K\\s+\\S', '(^|\\s)--config\\s+\\S',
+            '(^|\\s)--json\\s+@',
           ] }, decision: 'ask', reason: 'reads a local file to send' },
         ],
       },

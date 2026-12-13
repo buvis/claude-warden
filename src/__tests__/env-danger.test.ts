@@ -14,11 +14,11 @@ describe('DANGEROUS_EXEC_ENV', () => {
     expect(DANGEROUS_EXEC_ENV.has('BASH_ENV')).toBe(true);
   });
 
-  it('contains exactly 18 names', () => {
-    expect(DANGEROUS_EXEC_ENV.size).toBe(18);
+  it('contains exactly 21 names', () => {
+    expect(DANGEROUS_EXEC_ENV.size).toBe(21);
   });
 
-  it('contains all 18 required names', () => {
+  it('contains all 21 required names', () => {
     const required = [
       'LD_PRELOAD',
       'LD_LIBRARY_PATH',
@@ -38,6 +38,9 @@ describe('DANGEROUS_EXEC_ENV', () => {
       'PROMPT_COMMAND',
       'PERL5OPT',
       'PYTHONSTARTUP',
+      'FZF_DEFAULT_OPTS',
+      'FZF_DEFAULT_COMMAND',
+      'RIPGREP_CONFIG_PATH',
     ];
     for (const name of required) {
       expect(DANGEROUS_EXEC_ENV.has(name), `expected set to contain ${name}`).toBe(true);

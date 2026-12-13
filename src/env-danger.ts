@@ -20,6 +20,9 @@ export const DANGEROUS_EXEC_ENV: ReadonlySet<string> = new Set([
   'PROMPT_COMMAND',
   'PERL5OPT',
   'PYTHONSTARTUP',
+  'FZF_DEFAULT_OPTS',
+  'FZF_DEFAULT_COMMAND',
+  'RIPGREP_CONFIG_PATH',
 ]);
 
 /**
