@@ -440,7 +440,10 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
 
         expect(stdout).not.toContain(FORCED_REASON);
         expect(stderr).not.toContain(FORCED_REASON);
-        expect(exitCode).not.toBe(2);
+        expect(exitCode).toBe(0);
+        const output = parseOutput(stdout);
+        expect(output.hookSpecificOutput.permissionDecision).toBe('allow');
+        expect(output.hookSpecificOutput.permissionDecisionReason).toBe('[warden] ok');
         expect(readAuditLines().filter(line => line.decision === 'deny')).toHaveLength(0);
       });
 

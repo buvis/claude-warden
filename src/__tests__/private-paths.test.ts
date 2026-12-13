@@ -624,6 +624,66 @@ describe('privatePaths: matching', () => {
     });
   });
 
+  describe('R9/R10/R11: a supplied search root suppresses the cwd fallback, even missing or named like the cwd', () => {
+    it('rg -e pat work: a non-existent directory supplied as the search root still suppresses the cwd fallback', () => {
+      // 'work' is a directory outside every root and need not exist on disk.
+      // It was supplied as rg's search root, so the implicit-cwd fallback
+      // (which would ask, since fx.home is an ancestor of privA) must not fire.
+      expect(bash('rg -e pat work', fx.home)).toBe(false);
+    });
+
+    it('rg pattern: an omitted search operand still falls back to the cwd classification (regression lock)', () => {
+      expect(bash('rg pattern', fx.home)).toBe(true);
+      expect(bash('rg pattern', fx.pub)).toBe(false);
+    });
+
+    it('rg pattern <existing public dir>: an existing supplied root suppresses the cwd fallback (regression lock)', () => {
+      expect(bash(`rg pattern ${fx.pub}`, fx.home)).toBe(false);
+    });
+
+    it('rg pattern <missing public dir>: a supplied but missing search root still suppresses the cwd fallback', () => {
+      const missing = join(fx.base, 'missing-public-dir-rg');
+      expect(bash(`rg pattern ${missing}`, fx.home)).toBe(false);
+    });
+
+    it('fd --search-path=<missing public dir> pattern: an inline missing root suppresses the cwd fallback', () => {
+      const missing = join(fx.base, 'missing-public-dir-fd-inline');
+      expect(bash(`fd --search-path=${missing} pattern`, fx.home)).toBe(false);
+    });
+
+    it('fd pattern <missing public dir>: a plain positional missing root suppresses the cwd fallback', () => {
+      const missing = join(fx.base, 'missing-public-dir-fd-positional');
+      expect(bash(`fd pattern ${missing}`, fx.home)).toBe(false);
+    });
+  });
+
+  describe('R18: bundled grep short flags (e.g. -rf, -rn) are recognized like their separate forms', () => {
+    it('grep -rf pats <inside root>: hits when the bundled flag\'s value is the search root, inside a private root', () => {
+      expect(bash(`grep -rf pats ${fx.privA}`, fx.pub)).toBe(true);
+    });
+
+    it('grep -rf pats <outside>: does not hit when the search root sits outside every root', () => {
+      expect(bash(`grep -rf pats ${fx.sibling}`, fx.pub)).toBe(false);
+    });
+
+    it('from a cwd inside a private root, grep -rf pats <outside existing dir> still does not hit', () => {
+      // The discriminating case: cwd (fx.privA) is inside a private root, so
+      // the implicit-cwd fallback would wrongly fire unless the bundled
+      // `-rf` flag's value is recognized as a supplied (outside) root.
+      expect(bash(`grep -rf pats ${fx.pub}`, fx.privA)).toBe(false);
+    });
+
+    // takeBundledGrepFlag is not exported, so these exercise its two
+    // behaviors indirectly through commandPrivateHit's observable outcome.
+    it('grep -rn pattern <existing outside dir>: a bundle with no value-taking flag consumes no extra operand', () => {
+      expect(bash(`grep -rn pattern ${fx.pub}`, fx.home)).toBe(false);
+    });
+
+    it('grep -ref value <existing outside dir>: an invalid bundle (non-last char value-taking) consumes no extra operand', () => {
+      expect(bash(`grep -ref value ${fx.pub}`, fx.home)).toBe(false);
+    });
+  });
+
   describe('privateDecision', () => {
     it('decides deny for codex and unattended', () => {
       expect(privateDecision('codex', {})).toBe('deny');
