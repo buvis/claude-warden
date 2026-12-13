@@ -59,4 +59,14 @@ describe('defaults: exec-flag gating on always-allowed tools (PRD 00090)', () =>
       expect(eval_('curl -sS https://example.com').decision).toBe('allow');
     });
   });
+
+  describe('git: -c dangerous-key gating', () => {
+    it('asks on git -c core.pager=x log', () => {
+      expect(eval_('git -c core.pager=x log').decision).toBe('ask');
+    });
+
+    it('control: git -c color.ui=never log still allows', () => {
+      expect(eval_('git -c color.ui=never log').decision).toBe('allow');
+    });
+  });
 });
