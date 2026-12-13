@@ -147,7 +147,7 @@ export const DEFAULT_CONFIG: WardenConfig = {
       'column', 'rev', 'tac', 'nl', 'od', 'xxd', 'file', 'stat',
       // Search/find
       // fd is not here: its -x/--exec runs commands (judged in subcommand-runner).
-      'grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack', 'fzf',
+      'grep', 'egrep', 'fgrep', 'ag', 'ack',
       'locate', 'which', 'whereis', 'type',
       // Directory listing
       'ls', 'dir', 'tree', 'exa', 'eza', 'lsd',
@@ -494,6 +494,22 @@ export const DEFAULT_CONFIG: WardenConfig = {
       },
 
       // --- Text processing ---
+      {
+        command: 'rg',
+        default: 'allow',
+        argPatterns: [
+          { match: { anyArgMatches: ['^--pre='] }, decision: 'ask', reason: 'runs a preprocessor command' },
+          { match: { argsMatch: ['(^|\\s)--pre\\s+\\S'] }, decision: 'ask', reason: 'runs a preprocessor command' },
+        ],
+      },
+      {
+        command: 'fzf',
+        default: 'allow',
+        argPatterns: [
+          { match: { anyArgMatches: [':[a-z-]*\\(', '^--preview='] }, decision: 'ask', reason: 'binds a shell command' },
+          { match: { argsMatch: ['(^|\\s)--preview\\s+\\S'] }, decision: 'ask', reason: 'binds a shell command' },
+        ],
+      },
       {
         command: 'sort',
         default: 'allow',

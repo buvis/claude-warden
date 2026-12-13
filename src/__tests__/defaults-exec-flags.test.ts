@@ -109,4 +109,26 @@ describe('defaults: exec-flag gating on always-allowed tools (PRD 00090)', () =>
       expect(eval_('dc -e "!id"').decision).toBe('ask');
     });
   });
+
+  describe('rg/fzf: shell-invoking flags', () => {
+    it('asks on rg --pre ./x.sh foo', () => {
+      expect(eval_('rg --pre ./x.sh foo').decision).toBe('ask');
+    });
+
+    it('asks on rg --pre=sh foo', () => {
+      expect(eval_('rg --pre=sh foo').decision).toBe('ask');
+    });
+
+    it('control: rg foo still allows', () => {
+      expect(eval_('rg foo').decision).toBe('allow');
+    });
+
+    it('asks on fzf --bind "enter:execute(sudo reboot)"', () => {
+      expect(eval_('fzf --bind "enter:execute(sudo reboot)"').decision).toBe('ask');
+    });
+
+    it('asks on fzf --preview "sudo reboot"', () => {
+      expect(eval_('fzf --preview "sudo reboot"').decision).toBe('ask');
+    });
+  });
 });
