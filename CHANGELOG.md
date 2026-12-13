@@ -13,6 +13,7 @@
 - **defaults**: `rg` and `fzf` moved off alwaysAllow; `rg` asks before `--pre`, `fzf` asks before `--preview` or a `KEY:ACTION(` bind (deliberately over-broad: catches every bind form, not only `execute(`)
 - **defaults**: `xcrun` and `xcodebuild` moved off alwaysAllow to default `ask` (they launch arbitrary developer tools / build-phase scripts), keeping only a narrow set of read-only query flags allowed
 - **defaults**: `nvm`/`fnm`/`rbenv`/`pyenv` now ask on `exec`/`run`; `hash` asks on `-p`; `alias` and `set` now ask when defining/assigning rather than merely listing, instead of being fully alwaysAllow'd
+- **defaults**: `sysctl` asks on `-w` (writes kernel parameters), `mdutil` asks on `-i`/`-E` (changes/erases the Spotlight index), `localedef` asks when compiling locale data, instead of being fully alwaysAllow'd
 
 ## [0.14.2] - 2026-12-10
 

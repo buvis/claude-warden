@@ -199,4 +199,34 @@ describe('defaults: exec-flag gating on always-allowed tools (PRD 00090)', () =>
       expect(eval_('set').decision).toBe('allow');
     });
   });
+
+  describe('sysctl/mdutil/localedef: write and compile forms', () => {
+    it('asks on sysctl -w kern.foo=1', () => {
+      expect(eval_('sysctl -w kern.foo=1').decision).toBe('ask');
+    });
+
+    it('control: sysctl kern.foo still allows', () => {
+      expect(eval_('sysctl kern.foo').decision).toBe('allow');
+    });
+
+    it('asks on mdutil -i off /', () => {
+      expect(eval_('mdutil -i off /').decision).toBe('ask');
+    });
+
+    it('asks on mdutil -E /', () => {
+      expect(eval_('mdutil -E /').decision).toBe('ask');
+    });
+
+    it('control: mdutil -s / still allows', () => {
+      expect(eval_('mdutil -s /').decision).toBe('allow');
+    });
+
+    it('asks on localedef -i en_US -f UTF-8 en_US.UTF-8', () => {
+      expect(eval_('localedef -i en_US -f UTF-8 en_US.UTF-8').decision).toBe('ask');
+    });
+
+    it('control: bare localedef still allows', () => {
+      expect(eval_('localedef').decision).toBe('allow');
+    });
+  });
 });

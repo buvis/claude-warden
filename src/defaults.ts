@@ -171,7 +171,7 @@ export const DEFAULT_CONFIG: WardenConfig = {
       'stty', 'tput', 'reset', 'clear',
       // System/hardware info
       'lscpu', 'lsblk', 'lsusb', 'lspci', 'lsmod', 'dmesg',
-      'sysctl', 'sw_vers', 'system_profiler', 'hostinfo',
+      'sw_vers', 'system_profiler', 'hostinfo',
       'lsb_release', 'hostnamectl', 'arch', 'getconf',
       // User/group info
       'groups', 'getent', 'w', 'last', 'lastlog', 'finger', 'users',
@@ -189,7 +189,7 @@ export const DEFAULT_CONFIG: WardenConfig = {
       'magick', 'convert', 'identify', 'mogrify', 'composite',
       'montage', 'compare', 'conjure', 'stream',
       // macOS utilities (read-only)
-      'mdfind', 'mdls', 'mdutil', 'plutil', 'sips',
+      'mdfind', 'mdls', 'plutil', 'sips',
       'xcode-select',
       'networkQuality',
       // Misc safe
@@ -197,7 +197,7 @@ export const DEFAULT_CONFIG: WardenConfig = {
       'sleep', 'wait',
       'md5', 'md5sum', 'sha256sum', 'shasum', 'cksum',
       'base64',
-      'iconv', 'locale', 'localedef',
+      'iconv', 'locale',
       'numfmt', 'factor', 'bc',
     ],
 
@@ -553,6 +553,17 @@ export const DEFAULT_CONFIG: WardenConfig = {
         { match: { noArgs: true }, decision: 'allow', description: 'Listing shell variables' },
         { match: { anyArgMatches: ['^[+-][a-zA-Z]+$'] }, decision: 'allow', description: 'Toggling shell options' },
         { match: { anyArgMatches: ['^[A-Za-z_][A-Za-z0-9_]*='] }, decision: 'ask', reason: 'sets a variable, possibly PATH or a function' },
+      ] },
+
+      // --- System info/config ---
+      { command: 'sysctl', default: 'allow', argPatterns: [
+        { match: { anyArgMatches: ['^-w$'] }, decision: 'ask', reason: 'writes kernel parameters' },
+      ] },
+      { command: 'mdutil', default: 'allow', argPatterns: [
+        { match: { anyArgMatches: ['^-i$', '^-E$'] }, decision: 'ask', reason: 'changes or erases the Spotlight index' },
+      ] },
+      { command: 'localedef', default: 'allow', argPatterns: [
+        { match: { argCount: { min: 1 } }, decision: 'ask', reason: 'compiles and installs locale data' },
       ] },
 
       // --- Developer tool launchers ---
