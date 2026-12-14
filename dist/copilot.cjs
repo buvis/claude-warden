@@ -13557,7 +13557,9 @@ function isRecursive(cmd) {
 }
 var RG_VALUE_FLAGS = /* @__PURE__ */ new Set([
   "-e",
+  "--regexp",
   "-f",
+  "--file",
   "-g",
   "-t",
   "-T",
@@ -13572,7 +13574,9 @@ var RG_VALUE_FLAGS = /* @__PURE__ */ new Set([
 ]);
 var GREP_VALUE_FLAGS = /* @__PURE__ */ new Set([
   "-e",
+  "--regexp",
   "-f",
+  "--file",
   "-m",
   "-A",
   "-B",
@@ -13584,10 +13588,21 @@ var GREP_VALUE_FLAGS = /* @__PURE__ */ new Set([
 var FD_VALUE_FLAGS = /* @__PURE__ */ new Set(["-e", "-E", "-t", "-d", "--max-depth"]);
 var FD_EXEC_FLAGS = /* @__PURE__ */ new Set(["-x", "-X", "--exec", "--exec-batch"]);
 var FD_ROOT_FLAGS = /* @__PURE__ */ new Set(["-C", "--base-directory", "--search-path"]);
+var PATTERN_SUPPLYING_FLAGS = /* @__PURE__ */ new Set(["-e", "--regexp", "-f", "--file"]);
+function takeBundledGrepFlag(a, valueFlags, patternFlags) {
+  if (a.includes("=") || !/^-[A-Za-z]{2,}$/.test(a)) return null;
+  const chars = a.slice(1).split("");
+  const lastFlag = `-${chars[chars.length - 1]}`;
+  if (chars.slice(0, -1).some((c) => valueFlags.has(`-${c}`))) return null;
+  if (!valueFlags.has(lastFlag)) return { consumed: 1, patternSupplied: false };
+  return { consumed: 2, patternSupplied: patternFlags.has(lastFlag) };
+}
 function walkSearchOperands(name, args) {
   const valueFlags = name === "grep" ? GREP_VALUE_FLAGS : name === "fd" ? FD_VALUE_FLAGS : RG_VALUE_FLAGS;
   const roots = [];
-  let patternAlreadyConsumed = name === "rg" && args.includes("--files");
+  const dashDashAt = args.indexOf("--");
+  const flagScanArgs = dashDashAt === -1 ? args : args.slice(0, dashDashAt);
+  let patternAlreadyConsumed = name === "rg" && flagScanArgs.includes("--files");
   let flagParsingDisabled = false;
   let i = 0;
   while (i < args.length) {
@@ -13612,7 +13627,15 @@ function walkSearchOperands(name, args) {
         }
         continue;
       }
-      if (flagKey === "-f" && name !== "fd") patternAlreadyConsumed = true;
+      if (name === "grep") {
+        const bundle = takeBundledGrepFlag(a, valueFlags, PATTERN_SUPPLYING_FLAGS);
+        if (bundle) {
+          if (bundle.patternSupplied) patternAlreadyConsumed = true;
+          i += bundle.consumed;
+          continue;
+        }
+      }
+      if (name !== "fd" && PATTERN_SUPPLYING_FLAGS.has(flagKey)) patternAlreadyConsumed = true;
       if (valueFlags.has(flagKey) && !a.includes("=")) {
         i += 2;
         continue;
@@ -13671,7 +13694,7 @@ function singleCommandHit(cmd, base, config, env) {
   if (operands2.some((p) => cls(p) === "inside")) return true;
   if (isRecursive(cmd)) {
     if ([...cmd.args, ...flagValues].some((a) => cls(a) === "above")) return true;
-    const hasPathArg = recursiveSearchOperands(cmd).some((a) => exists((0, import_path4.resolve)(cwd, expandHome2(a, env.HOME))));
+    const hasPathArg = recursiveSearchOperands(cmd).length > 0;
     if (!hasPathArg && cls(cwd) !== "outside") return true;
   }
   const rule = config.commands.find((r) => r.command === (0, import_path4.basename)(cmd.command));
