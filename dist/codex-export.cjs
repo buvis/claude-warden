@@ -13491,6 +13491,17 @@ function isInside2(path, root) {
 }
 
 // src/rules.ts
+function expandHomeToken(path) {
+  if (path === "~") return (0, import_os4.homedir)();
+  if (path.startsWith("~/")) return (0, import_path5.join)((0, import_os4.homedir)(), path.slice(2));
+  if (path.startsWith("$HOME/") || path === "$HOME") {
+    return (0, import_path5.join)((0, import_os4.homedir)(), path.slice("$HOME".length + 1));
+  }
+  if (path.startsWith("${HOME}/") || path === "${HOME}") {
+    return (0, import_path5.join)((0, import_os4.homedir)(), path.slice("${HOME}".length + 1));
+  }
+  return path;
+}
 var VALID_DECISIONS = /* @__PURE__ */ new Set(["allow", "deny", "ask"]);
 function isValidDecision(value) {
   return VALID_DECISIONS.has(value);
@@ -13926,7 +13937,9 @@ function mergeUserOnlyFields(config, raw, isProject) {
     config.audit = raw.audit;
   }
   if (typeof raw.auditPath === "string") {
-    config.auditPath = raw.auditPath;
+    config.auditPath = expandHomeToken(raw.auditPath);
+  } else if (raw.auditPath === null) {
+    config.auditPath = expandHomeToken("~");
   }
   if (typeof raw.auditAllowDecisions === "boolean") {
     config.auditAllowDecisions = raw.auditAllowDecisions;
