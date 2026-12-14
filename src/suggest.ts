@@ -1,5 +1,16 @@
 import type { CommandEvalDetail } from './types';
 import type { AskGroup } from './audit-analyze';
+import { DEFAULT_CONFIG } from './defaults';
+
+// A user rule only replaces a built-in rule for the same command when it sets
+// override: true; without it the built-in argPatterns still apply.
+const BUILT_IN_RULE_COMMANDS = new Set(DEFAULT_CONFIG.layers.flatMap(l => l.rules.map(r => r.command)));
+
+function allowRuleLines(command: string): string[] {
+  const lines = [`  - command: "${command}"`, '    default: allow'];
+  if (BUILT_IN_RULE_COMMANDS.has(command)) lines.push('    override: true');
+  return lines;
+}
 
 export function generateAllowSnippet(details: CommandEvalDetail[]): string {
   const lines: string[] = [];
@@ -30,8 +41,7 @@ export function generateAllowSnippet(details: CommandEvalDetail[]): string {
   if (ruleCmds.length > 0) {
     lines.push('rules:');
     for (const cmd of ruleCmds) {
-      lines.push(`  - command: "${cmd}"`);
-      lines.push('    default: allow');
+      lines.push(...allowRuleLines(cmd));
     }
   }
 
@@ -39,12 +49,7 @@ export function generateAllowSnippet(details: CommandEvalDetail[]): string {
 }
 
 export function generateFullAllowSnippet(command: string): string {
-  const lines = [
-    'rules:',
-    `  - command: "${command}"`,
-    '    default: allow',
-  ];
-  return lines.join('\n');
+  return ['rules:', ...allowRuleLines(command)].join('\n');
 }
 
 export function generateSubcommandSnippet(command: string, subcommand: string): string {
