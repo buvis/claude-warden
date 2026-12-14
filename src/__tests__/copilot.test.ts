@@ -166,6 +166,8 @@ describe('Copilot CLI adapter: user config that fails to parse', () => {
   // One extra leading space before `rules:` makes the YAML parser throw.
   const BROKEN_USER_YAML = 'alwaysDeny:\n  - git\n rules:\n  - command: ls\n    default: allow\n';
   const VALID_USER_YAML = 'alwaysDeny:\n  - git\nrules:\n  - command: ls\n    default: allow\n';
+  // The reason PRD 00100 fixes for an allow upgraded to ask.
+  const UPGRADE_REASON = 'user config ~/.claude/warden.yaml failed to parse; allow upgraded to ask (run warden validate)';
   let home: string;
   let cwd: string;
 
@@ -197,17 +199,44 @@ describe('Copilot CLI adapter: user config that fails to parse', () => {
 
   it('user_config_parse_error_upgrades_allow_to_ask', () => {
     writeUserYaml(BROKEN_USER_YAML);
-    for (const command of ['ls -la', 'cat README.md', 'git status']) {
+    // pwd and echo are built-in allows the fixture never names, so the upgrade
+    // must hold for any allow, not for a fixed list of commands.
+    for (const command of ['ls -la', 'cat README.md', 'git status', 'pwd', 'echo hi']) {
       const output = decide(command);
       expect(output.permissionDecision, command).toBe('ask');
       expect(output.permissionDecisionReason, command).toContain('failed to parse');
+      expect(output.permissionDecisionReason, command).toContain(UPGRADE_REASON);
     }
   });
 
-  it('user_config_parse_error_keeps_deny', () => {
+  it('user_config_parse_error_leaves_ask_unchanged', () => {
+    // An unknown command asks with no user config at all: the baseline.
+    const command = 'some-unknown-command --dangerous';
+    const baseline = decide(command);
+    expect(baseline.permissionDecision).toBe('ask');
     writeUserYaml(BROKEN_USER_YAML);
-    for (const command of ['shutdown -h now', 'ls -la && shutdown -h now']) {
-      expect(decide(command).permissionDecision, command).toBe('deny');
+    const output = decide(command);
+    expect(output.permissionDecision).toBe('ask');
+    // Only an allow is upgraded; an ask keeps the evaluator's own reason.
+    expect(output.permissionDecisionReason).toBe(baseline.permissionDecisionReason);
+    expect(output.permissionDecisionReason).not.toContain('failed to parse');
+  });
+
+  it('user_config_parse_error_keeps_deny', () => {
+    // Built-in always-denies, evaluated first with no user config at all.
+    // sudo and reboot do not contain "shutdown".
+    const denies = ['shutdown -h now', 'ls -la && shutdown -h now', 'sudo ls', 'reboot'];
+    const baseline = new Map(denies.map(command => [command, decide(command)]));
+    for (const command of denies) {
+      expect(baseline.get(command)!.permissionDecision, command).toBe('deny');
+    }
+    writeUserYaml(BROKEN_USER_YAML);
+    // A broken config must not soften a deny to ask, nor rewrite its reason.
+    for (const command of denies) {
+      const output = decide(command);
+      expect(output.permissionDecision, command).toBe('deny');
+      expect(output.permissionDecisionReason, command).toBe(baseline.get(command)!.permissionDecisionReason);
+      expect(output.permissionDecisionReason, command).not.toContain('failed to parse');
     }
   });
 

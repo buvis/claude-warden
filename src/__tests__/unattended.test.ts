@@ -114,6 +114,8 @@ describe('user config that fails to parse (attended hook)', () => {
   const BROKEN_USER_YAML = 'alwaysDeny:\n  - git\n rules:\n  - command: ls\n    default: allow\n';
   const VALID_USER_YAML = 'alwaysDeny:\n  - git\nrules:\n  - command: ls\n    default: allow\n';
   const ATTENDED = { WARDEN_UNATTENDED: '', CLAUDE_UNATTENDED: '' };
+  // The reason PRD 00100 fixes for an allow upgraded to ask.
+  const UPGRADE_REASON = 'user config ~/.claude/warden.yaml failed to parse; allow upgraded to ask (run warden validate)';
   let cwd: string;
 
   beforeEach(() => {
@@ -132,20 +134,47 @@ describe('user config that fails to parse (attended hook)', () => {
 
   it('user_config_parse_error_upgrades_allow_to_ask', () => {
     writeUserYaml(BROKEN_USER_YAML);
-    for (const command of ['ls -la', 'cat README.md', 'git status']) {
+    // pwd and echo are built-in allows the fixture never names, so the upgrade
+    // must hold for any allow, not for a fixed list of commands.
+    for (const command of ['ls -la', 'cat README.md', 'git status', 'pwd', 'echo hi']) {
       const { decision, reason, exitCode } = runHook(command, ATTENDED, cwd);
       expect(decision, command).toBe('ask');
       expect(exitCode, command).toBe(0);
       expect(reason, command).toContain('failed to parse');
+      expect(reason, command).toContain(UPGRADE_REASON);
     }
   });
 
-  it('user_config_parse_error_keeps_deny', () => {
+  it('user_config_parse_error_leaves_ask_unchanged', () => {
+    // An unknown command asks with no user config at all: the baseline.
+    const command = 'some-unknown-command --dangerous';
+    const baseline = runHook(command, ATTENDED, cwd);
+    expect(baseline.decision).toBe('ask');
     writeUserYaml(BROKEN_USER_YAML);
-    for (const command of ['shutdown -h now', 'ls -la && shutdown -h now']) {
-      const { decision, exitCode } = runHook(command, ATTENDED, cwd);
+    const result = runHook(command, ATTENDED, cwd);
+    expect(result.decision).toBe('ask');
+    expect(result.exitCode).toBe(0);
+    // Only an allow is upgraded; an ask keeps the evaluator's own reason.
+    expect(result.reason).toBe(baseline.reason);
+    expect(result.reason ?? '').not.toContain('failed to parse');
+  });
+
+  it('user_config_parse_error_keeps_deny', () => {
+    // Built-in always-denies, evaluated first with no user config at all.
+    // sudo and reboot do not contain "shutdown".
+    const denies = ['shutdown -h now', 'ls -la && shutdown -h now', 'sudo ls', 'reboot'];
+    const baseline = new Map(denies.map(command => [command, runHook(command, ATTENDED, cwd)]));
+    for (const command of denies) {
+      expect(baseline.get(command)!.decision, command).toBe('deny');
+    }
+    writeUserYaml(BROKEN_USER_YAML);
+    // A broken config must not soften a deny to ask, nor rewrite its reason.
+    for (const command of denies) {
+      const { decision, reason, exitCode } = runHook(command, ATTENDED, cwd);
       expect(decision, command).toBe('deny');
       expect(exitCode, command).toBe(2);
+      expect(reason, command).toBe(baseline.get(command)!.reason);
+      expect(reason ?? '', command).not.toContain('failed to parse');
     }
   });
 

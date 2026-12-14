@@ -587,6 +587,8 @@ describe('CLI: warden diagnose', () => {
 const VALID_USER_YAML = 'alwaysDeny:\n  - git\nrules:\n  - command: ls\n    default: allow\n';
 // One extra leading space before `rules:` makes the YAML parser throw.
 const BROKEN_USER_YAML = 'alwaysDeny:\n  - git\n rules:\n  - command: ls\n    default: allow\n';
+// The reason PRD 00100 fixes for an allow upgraded to ask.
+const UPGRADE_REASON = 'user config ~/.claude/warden.yaml failed to parse; allow upgraded to ask (run warden validate)';
 
 describe('CLI: warden eval with a user config that fails to parse', () => {
   let home: string;
@@ -608,38 +610,103 @@ describe('CLI: warden eval with a user config that fails to parse', () => {
     writeFileSync(join(home, '.claude', 'warden.yaml'), text);
   }
 
-  function evalIn(command: string): { decision: string; reason: string; exitCode: number } {
+  type EvalOut = {
+    decision: string;
+    reason: string;
+    details: Array<{ command: string; decision: string }>;
+    exitCode: number;
+  };
+
+  function evalIn(command: string): EvalOut {
     const { stdout, exitCode } = cliWithEnv(
       { HOME: home, USERPROFILE: home, WARDEN_UNATTENDED: '', WARDEN_YOLO: '', CLAUDE_UNATTENDED: '' },
       'eval', '--json', '--cwd', cwd, command,
     );
     const output = JSON.parse(stdout);
-    return { decision: output.decision, reason: output.reason, exitCode };
+    return { decision: output.decision, reason: output.reason, details: output.details, exitCode };
   }
 
   it('user_config_parse_error_upgrades_allow_to_ask', () => {
     writeUserYaml(BROKEN_USER_YAML);
-    for (const command of ['ls -la', 'cat README.md', 'ls -la | wc -l']) {
+    // pwd and echo are built-in allows the fixture never names, so the upgrade
+    // must hold for any allow, not for a fixed list of commands.
+    const cases: Array<[string, string]> = [
+      ['ls -la', 'ls'],
+      ['cat README.md', 'cat'],
+      ['ls -la | wc -l', 'wc'],
+      ['pwd', 'pwd'],
+      ['echo hi', 'echo'],
+    ];
+    for (const [command, binary] of cases) {
       const result = evalIn(command);
       expect(result.decision, command).toBe('ask');
       expect(result.exitCode, command).toBe(1);
       expect(result.reason, command).toContain('failed to parse');
+      expect(result.reason, command).toContain(UPGRADE_REASON);
+      // The real evaluator ran: its per-command details name this command.
+      expect(result.details.map(d => d.command), command).toContain(binary);
     }
   });
 
-  it('user_config_parse_error_keeps_deny', () => {
+  it('user_config_parse_error_leaves_ask_unchanged', () => {
+    // An unknown command asks with no user config at all: the baseline.
+    const command = 'some-unknown-command --dangerous';
+    const baseline = evalIn(command);
+    expect(baseline.decision).toBe('ask');
     writeUserYaml(BROKEN_USER_YAML);
-    // shutdown is a built-in always-deny: a broken config must not soften it to ask.
-    for (const command of ['shutdown -h now', 'ls -la && shutdown -h now']) {
+    const result = evalIn(command);
+    expect(result.decision).toBe('ask');
+    expect(result.exitCode).toBe(1);
+    // Only an allow is upgraded; an ask keeps the evaluator's own reason.
+    expect(result.reason).toBe(baseline.reason);
+    expect(result.reason).not.toContain('failed to parse');
+  });
+
+  it('user_config_parse_error_keeps_deny', () => {
+    // Built-in always-denies, evaluated first with no user config at all.
+    // sudo and reboot do not contain "shutdown".
+    const denies = ['shutdown -h now', 'ls -la && shutdown -h now', 'sudo ls', 'reboot'];
+    const baseline = new Map(denies.map(command => [command, evalIn(command)]));
+    for (const command of denies) {
+      expect(baseline.get(command)!.decision, command).toBe('deny');
+    }
+    writeUserYaml(BROKEN_USER_YAML);
+    // A broken config must not soften a deny to ask, nor rewrite its reason.
+    for (const command of denies) {
       const result = evalIn(command);
       expect(result.decision, command).toBe('deny');
       expect(result.exitCode, command).toBe(2);
+      expect(result.reason, command).toBe(baseline.get(command)!.reason);
+      expect(result.reason, command).not.toContain('failed to parse');
     }
     // The user's `alwaysDeny: [git]` is lost with the parse failure. git status
     // falls back to the built-in allow, which the broken config upgrades to ask.
     const git = evalIn('git status');
     expect(git.decision).toBe('ask');
     expect(git.reason).toContain('failed to parse');
+    expect(git.reason).toContain(UPGRADE_REASON);
+  });
+
+  it('user_config_parse_error_upgrades_allow_to_ask_with_a_valid_project_config', () => {
+    // A valid project config can narrow (deny whoami) but cannot grant allow.
+    mkdirSync(join(cwd, '.claude'), { recursive: true });
+    writeFileSync(join(cwd, '.claude', 'warden.yaml'), 'alwaysDeny:\n  - whoami\n');
+    // Baseline: project config alone, no user config.
+    const lsAlone = evalIn('ls -la');
+    expect(lsAlone.decision).toBe('allow');
+    const whoamiAlone = evalIn('whoami');
+    expect(whoamiAlone.decision).toBe('deny');
+
+    writeUserYaml(BROKEN_USER_YAML);
+    // The project config must not clear the upgrade for the broken user config.
+    const ls = evalIn('ls -la');
+    expect(ls.decision).toBe('ask');
+    expect(ls.exitCode).toBe(1);
+    expect(ls.reason).toContain(UPGRADE_REASON);
+    // The project deny still applies, with its reason unchanged.
+    const whoami = evalIn('whoami');
+    expect(whoami.decision).toBe('deny');
+    expect(whoami.reason).toBe(whoamiAlone.reason);
   });
 
   it('user_config_that_parses_to_a_list_upgrades_allow_to_ask', () => {
@@ -647,6 +714,7 @@ describe('CLI: warden eval with a user config that fails to parse', () => {
     const result = evalIn('ls -la');
     expect(result.decision).toBe('ask');
     expect(result.reason).toContain('failed to parse');
+    expect(result.reason).toContain(UPGRADE_REASON);
   });
 
   it('missing_user_config_is_not_a_failed_config', () => {

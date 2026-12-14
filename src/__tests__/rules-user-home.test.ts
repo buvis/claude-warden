@@ -231,7 +231,19 @@ describe('rules.ts user-scope home resolution', () => {
         // parses, but to a scalar, not a plain object
         ['bare-scalar', 'just a string\n'],
       ];
-      for (const [label, yaml] of failing) {
+      // Differently broken YAML: the flag must come from the real parse error,
+      // not from matching one fixture's text.
+      const syntaxErrors: Array<[string, string]> = [
+        ['unclosed-flow-sequence', 'alwaysDeny: [git\n'],
+        ['tab-indentation', 'alwaysDeny:\n\t- git\n'],
+        ['unclosed-quote', 'alwaysDeny:\n  - "git\n'],
+      ];
+      // Precondition: the loader itself reports a parse failure for each one.
+      for (const [label, yaml] of syntaxErrors) {
+        writeUserConfig(yaml);
+        expect(loadConfig(cwd).warnings?.some(w => w.message.startsWith('failed to parse config ')), label).toBe(true);
+      }
+      for (const [label, yaml] of [...failing, ...syntaxErrors]) {
         writeUserConfig(yaml);
         expect(loadConfig(cwd).userConfigFailed, label).toBe(true);
       }
@@ -246,8 +258,36 @@ describe('rules.ts user-scope home resolution', () => {
     try {
       const userConfigDir = join(TEST_HOME, '.claude');
       fs.mkdirSync(userConfigDir, { recursive: true });
-      fs.writeFileSync(join(userConfigDir, 'warden.json'), '{"alwaysDeny": ["git"');
-      expect(loadConfig(cwd).userConfigFailed).toBe(true);
+      const failing: Array<[string, string]> = [
+        ['unterminated-array', '{"alwaysDeny": ["git"'],
+        ['missing-value', '{"alwaysDeny":}'],
+        ['trailing-comma', '{"alwaysDeny": ["git"],}'],
+      ];
+      // Precondition: the loader itself reports a parse failure for each one.
+      for (const [label, json] of failing) {
+        fs.writeFileSync(join(userConfigDir, 'warden.json'), json);
+        expect(loadConfig(cwd).warnings?.some(w => w.message.startsWith('failed to parse config ')), label).toBe(true);
+      }
+      for (const [label, json] of failing) {
+        fs.writeFileSync(join(userConfigDir, 'warden.json'), json);
+        expect(loadConfig(cwd).userConfigFailed, label).toBe(true);
+      }
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('flags_a_broken_user_config_even_with_a_valid_project_config', () => {
+    const fs = require('fs');
+    const cwd = fs.mkdtempSync(require('os').tmpdir() + '/warden-rules-user-home-cwd-');
+    try {
+      writeUserConfig('alwaysDeny:\n  - git\n rules:\n  - command: ls\n');
+      writeProjectConfig(cwd, 'alwaysDeny:\n  - whoami\n');
+      const config = loadConfig(cwd);
+      // Precondition: the valid project config loaded as its own layer.
+      expect(config.layers.some(layer => layer.fromProject && layer.alwaysDeny.includes('whoami'))).toBe(true);
+      // A loaded project config must not clear the failed user config flag.
+      expect(config.userConfigFailed).toBe(true);
     } finally {
       fs.rmSync(cwd, { recursive: true, force: true });
     }
