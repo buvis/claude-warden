@@ -196,12 +196,17 @@ type DecisionLayer = (ctx: EvalContext) => CommandEvalDetail | null;
 
 // Explicit user policy: alwaysDeny wins over alwaysAllow, higher layers over lower.
 const scopedAlwaysPolicy: DecisionLayer = ({ cmd, config }) => {
-  for (const layer of config.layers) {
+  const lastIndex = config.layers.length - 1;
+  for (let i = 0; i < config.layers.length; i++) {
+    const layer = config.layers[i];
+    // The built-in default layer is always assembled last (src/rules.ts), in
+    // every call path including remote-exec's override-layer prepend.
+    const matchedLayer: 'user' | 'project' | 'default' = layer.fromProject ? 'project' : i === lastIndex ? 'default' : 'user';
     if (layer.alwaysDeny.some(pattern => commandMatchesName(cmd, pattern))) {
-      return { command: cmd.command, args: cmd.args, decision: 'deny', reason: 'blocked by policy', matchedRule: 'alwaysDeny' };
+      return { command: cmd.command, args: cmd.args, decision: 'deny', reason: 'blocked by policy', matchedRule: 'alwaysDeny', matchedLayer };
     }
     if (layer.alwaysAllow.some(pattern => commandMatchesName(cmd, pattern))) {
-      return { command: cmd.command, args: cmd.args, decision: 'allow', reason: 'safe', matchedRule: 'alwaysAllow' };
+      return { command: cmd.command, args: cmd.args, decision: 'allow', reason: 'safe', matchedRule: 'alwaysAllow', matchedLayer };
     }
   }
   return null;

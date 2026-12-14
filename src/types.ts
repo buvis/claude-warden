@@ -222,6 +222,12 @@ export interface CommandEvalDetail {
    *  (`.claude/warden.yaml`/`.json`) — never set for the user config, the
    *  built-in defaults, or the trustedProjects hatch. */
   fromProjectConfig?: boolean;
+  /** Set only on an `alwaysDeny`/`alwaysAllow` match (src/evaluator.ts
+   *  `scopedAlwaysPolicy`): which config layer supplied the matched entry.
+   *  Lets suggest.ts tell a built-in `alwaysDeny` (liftable with `alwaysAllow`)
+   *  from a user- or project-written one (not liftable; the user must remove
+   *  their own entry). */
+  matchedLayer?: 'user' | 'project' | 'default';
 }
 
 export interface HookInput {
