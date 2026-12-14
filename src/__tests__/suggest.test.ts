@@ -1,7 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { parse } from 'yaml';
 import { generateAllowSnippet, generateFullAllowSnippet, generateSubcommandSnippet, generateMultiSubcommandSnippet, formatSystemMessage, formatSuggestionReport } from '../suggest';
-import type { CommandEvalDetail } from '../types';
+import { evaluate } from '../evaluator';
+import { parseCommand } from '../parser';
+import { DEFAULT_CONFIG } from '../defaults';
+import type { CommandEvalDetail, CommandRule, ConfigLayer, WardenConfig } from '../types';
 import type { AskGroup } from '../audit-analyze';
 
 describe('generateAllowSnippet', () => {
@@ -81,6 +84,60 @@ describe('generateFullAllowSnippet', () => {
     expect(snippet).toContain('rules:');
     expect(snippet).toContain('command: "npx"');
     expect(snippet).toContain('default: allow');
+  });
+});
+
+describe('allow snippets override built-in rules', () => {
+  const builtInRuleCommands = new Set(DEFAULT_CONFIG.layers.flatMap(l => l.rules.map(r => r.command)));
+
+  function snippetRules(snippet: string): CommandRule[] {
+    return (parse(snippet) as { rules: CommandRule[] }).rules;
+  }
+
+  // Pasted as the only content of ~/.claude/warden.yaml: user layer above the default layer.
+  function userConfig(snippet: string): WardenConfig {
+    const userLayer: ConfigLayer = { alwaysAllow: [], alwaysDeny: [], rules: snippetRules(snippet) };
+    return { ...structuredClone(DEFAULT_CONFIG), layers: [userLayer, ...structuredClone(DEFAULT_CONFIG.layers)] };
+  }
+
+  it('snippet_for_built_in_command_includes_override', () => {
+    for (const command of ['npm', 'pnpm']) {
+      expect(builtInRuleCommands.has(command)).toBe(true);
+      const snippet = generateFullAllowSnippet(command);
+      expect(snippet).toContain('default: allow');
+      expect(snippet).toContain('override: true');
+      expect(snippetRules(snippet)).toEqual([{ command, default: 'allow', override: true }]);
+    }
+  });
+
+  it('snippet_for_unknown_command_has_no_override', () => {
+    // 'npm-zorp' shares the 'npm' prefix but has no built-in rule of its own.
+    for (const command of ['zorptool', 'npm-zorp']) {
+      expect(builtInRuleCommands.has(command)).toBe(false);
+      const snippet = generateFullAllowSnippet(command);
+      expect(snippet).toContain('default: allow');
+      expect(snippet).not.toContain('override');
+      expect(snippetRules(snippet)).toEqual([{ command, default: 'allow' }]);
+    }
+    const mixed = generateAllowSnippet([
+      { command: 'zorptool', args: ['go'], decision: 'ask', reason: 'needs review', matchedRule: 'zorptool:default' },
+      { command: 'npm', args: ['publish'], decision: 'ask', reason: 'modifies package registry', matchedRule: 'npm:argPattern' },
+    ]);
+    expect(snippetRules(mixed)).toEqual([
+      { command: 'zorptool', default: 'allow' },
+      { command: 'npm', default: 'allow', override: true },
+    ]);
+    expect(generateAllowSnippet([])).toBe('');
+  });
+
+  it('pasted_snippet_allows_npm_frobnicate', () => {
+    expect(evaluate(parseCommand('npm frobnicate'), structuredClone(DEFAULT_CONFIG)).decision).not.toBe('allow');
+    const npmConfig = userConfig(generateFullAllowSnippet('npm'));
+    expect(evaluate(parseCommand('npm frobnicate'), npmConfig).decision).toBe('allow');
+    // The pasted npm rule must not loosen a different built-in command.
+    expect(evaluate(parseCommand('pnpm frobnicate'), npmConfig).decision).not.toBe('allow');
+    const pnpmConfig = userConfig(generateFullAllowSnippet('pnpm'));
+    expect(evaluate(parseCommand('pnpm frobnicate'), pnpmConfig).decision).toBe('allow');
   });
 });
 
