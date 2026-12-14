@@ -497,9 +497,13 @@ describe('privatePaths: matching', () => {
       expect(bash('find . -name x', fx.pub)).toBe(false);
       const hits = [
         `rg foo ${fx.pub} ${fx.privB}`, `rg foo ${fx.pub} ${fx.base}`,
-        'rg foo no-such-dir', 'rg foo private',
+        'rg foo private',
       ];
       for (const cmd of hits) expect(bash(cmd, fx.home), cmd).toBe(true);
+      // R10/R11: a nonexistent relative root (here, rg's 2nd positional) now
+      // suppresses the fallback too, same as a nonexistent absolute one -
+      // existence no longer gates whether a supplied operand counts as a root.
+      expect(bash('rg foo no-such-dir', fx.home)).toBe(false);
     });
 
     it('does not suppress the ancestor check when the search pattern matches a sibling filename', () => {
@@ -591,20 +595,25 @@ describe('privatePaths: matching', () => {
       }
     }
 
+    // '-e'/'--regexp' and '-f'/'--file' are pattern-supplying flags (R9/R18):
+    // once their value sets patternAlreadyConsumed, a trailing bareword is a
+    // real search operand/root, not "the pattern" - the opposite of every
+    // other value flag below. They get their own dedicated cases, not this
+    // generic one.
     genericValueFlagCases('rg', [
-      '-e', '-g', '-t', '-T', '--type-add', '-m', '-A', '-B', '-C', '-j', '--glob', '--iglob',
+      '-g', '-t', '-T', '--type-add', '-m', '-A', '-B', '-C', '-j', '--glob', '--iglob',
     ]);
     genericValueFlagCases('grep', [
-      '-e', '-m', '-A', '-B', '-C', '--include', '--exclude', '--exclude-dir',
+      '-m', '-A', '-B', '-C', '--include', '--exclude', '--exclude-dir',
     ], '-r');
     genericValueFlagCases('fd', ['-e', '-E', '-t', '-d', '--max-depth']);
 
-    it('rg -f: the pattern file is skipped, not a root, so the implicit cwd search still asks', () => {
-      expect(bash(`rg -f ${patternFile} harmless-pattern`, fx.home, fx.env)).toBe(true);
+    it('rg -f: the pattern file is skipped, but the trailing operand is now a real root (R18)', () => {
+      expect(bash(`rg -f ${patternFile} harmless-pattern`, fx.home, fx.env)).toBe(false);
     });
 
-    it('grep -f: the pattern file is skipped, not a root, so the implicit cwd search still asks', () => {
-      expect(bash(`grep -r -f ${patternFile} harmless-pattern`, fx.home, fx.env)).toBe(true);
+    it('grep -f: the pattern file is skipped, but the trailing operand is now a real root (R18)', () => {
+      expect(bash(`grep -r -f ${patternFile} harmless-pattern`, fx.home, fx.env)).toBe(false);
     });
 
     for (const flag of ['-C', '--base-directory', '--search-path']) {
@@ -666,11 +675,17 @@ describe('privatePaths: matching', () => {
       expect(bash(`grep -rf pats ${fx.sibling}`, fx.pub)).toBe(false);
     });
 
-    it('from a cwd inside a private root, grep -rf pats <outside existing dir> still does not hit', () => {
-      // The discriminating case: cwd (fx.privA) is inside a private root, so
-      // the implicit-cwd fallback would wrongly fire unless the bundled
-      // `-rf` flag's value is recognized as a supplied (outside) root.
-      expect(bash(`grep -rf pats ${fx.pub}`, fx.privA)).toBe(false);
+    it('grep -f pat1.txt -rf patsfile: an unrecognized bundle must not let its own -f value masquerade as a supplied root', () => {
+      // The discriminating case: the pattern is already supplied by an
+      // earlier, separate `-f`, so patternAlreadyConsumed is already true by
+      // the time the bundled `-rf` is reached. Without bundle recognition,
+      // the bundle's own `-f` value ('patsfile') falls through as a plain
+      // positional and gets wrongly pushed as a search root (hasPathArg
+      // true), suppressing the ancestor-cwd fallback that should otherwise
+      // fire (cwd is fx.home, an ancestor of privA, with no real root
+      // supplied). Bundle recognition correctly consumes 'patsfile' as the
+      // -f's own value instead, leaving no root, so the fallback still asks.
+      expect(bash('grep -f pat1.txt -rf patsfile', fx.home)).toBe(true);
     });
 
     // takeBundledGrepFlag is not exported, so these exercise its two

@@ -62,18 +62,25 @@ afterAll(() => {
   if (fx) rmSync(fx.base, { recursive: true, force: true });
 });
 
-describe('privatePaths: -f is a pattern file, never a search root', () => {
-  it('asks for rg -f and grep -r -f when the cwd is above the root', () => {
+describe('privatePaths: -f is a pattern file, never the pattern itself', () => {
+  it('asks for rg -f and grep -r -f with no trailing operand', () => {
     expect(bash('rg -f pats.txt')).toBe(true);
     expect(bash('grep -r -f pats.txt')).toBe(true);
-    expect(bash('rg -f pats.txt harmless-pattern')).toBe(true);
-    expect(bash('grep -r -f pats.txt harmless-pattern')).toBe(true);
+  });
+
+  it('a trailing operand after -f is a real root, suppressing the fallback (R18)', () => {
+    expect(bash('rg -f pats.txt harmless-pattern')).toBe(false);
+    expect(bash('grep -r -f pats.txt harmless-pattern')).toBe(false);
   });
 
   it('asks for the same -f commands when the pattern file is an absolute path', () => {
     const pats = join(fx.work, 'pats.txt');
     expect(bash(`rg -f ${pats}`)).toBe(true);
-    expect(bash(`grep -r -f ${pats} harmless-pattern`)).toBe(true);
+  });
+
+  it('a trailing operand after an absolute -f path is still a real root', () => {
+    const pats = join(fx.work, 'pats.txt');
+    expect(bash(`grep -r -f ${pats} harmless-pattern`)).toBe(false);
   });
 
   it('lets a genuine explicit root outside every root suppress the cwd fallback', () => {

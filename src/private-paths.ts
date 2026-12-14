@@ -250,25 +250,45 @@ function isRecursive(cmd: ParsedCommand): boolean {
 }
 
 const RG_VALUE_FLAGS = new Set([
-  '-e', '-f', '-g', '-t', '-T', '--type-add', '-m', '-A', '-B', '-C', '-j',
-  '--glob', '--iglob',
+  '-e', '--regexp', '-f', '--file', '-g', '-t', '-T', '--type-add', '-m',
+  '-A', '-B', '-C', '-j', '--glob', '--iglob',
 ]);
 const GREP_VALUE_FLAGS = new Set([
-  '-e', '-f', '-m', '-A', '-B', '-C', '--include', '--exclude', '--exclude-dir',
+  '-e', '--regexp', '-f', '--file', '-m', '-A', '-B', '-C', '--include',
+  '--exclude', '--exclude-dir',
 ]);
 const FD_VALUE_FLAGS = new Set(['-e', '-E', '-t', '-d', '--max-depth']);
 const FD_EXEC_FLAGS = new Set(['-x', '-X', '--exec', '--exec-batch']);
 const FD_ROOT_FLAGS = new Set(['-C', '--base-directory', '--search-path']);
+const PATTERN_SUPPLYING_FLAGS = new Set(['-e', '--regexp', '-f', '--file']);
+
+// Bundled grep short flags (`-rf`, `-rn`): only the LAST character may take a
+// value. Returns null when the arg isn't a bundle or has a non-last
+// value-taking character, so the caller falls through to the generic flag skip.
+function takeBundledGrepFlag(
+  a: string,
+  valueFlags: ReadonlySet<string>,
+  patternFlags: ReadonlySet<string>,
+): { consumed: 1 | 2; patternSupplied: boolean } | null {
+  if (a.includes('=') || !/^-[A-Za-z]{2,}$/.test(a)) return null;
+  const chars = a.slice(1).split('');
+  const lastFlag = `-${chars[chars.length - 1]}`;
+  if (chars.slice(0, -1).some(c => valueFlags.has(`-${c}`))) return null;
+  if (!valueFlags.has(lastFlag)) return { consumed: 1, patternSupplied: false };
+  return { consumed: 2, patternSupplied: patternFlags.has(lastFlag) };
+}
 
 // rg, fd, grep: PATTERN [path...] - the first non-flag operand is the
 // pattern, except for `rg --files` which has no pattern positional, and
-// `-f FILE` (rg/grep), which supplies the patterns. Walks the args so a
+// `-e`/`-f` (rg/grep), which supplies the patterns. Walks the args so a
 // value-taking flag's value is skipped instead of shifting which operand is
 // the pattern vs. a root.
 function walkSearchOperands(name: string, args: string[]): string[] {
   const valueFlags = name === 'grep' ? GREP_VALUE_FLAGS : name === 'fd' ? FD_VALUE_FLAGS : RG_VALUE_FLAGS;
   const roots: string[] = [];
-  let patternAlreadyConsumed = name === 'rg' && args.includes('--files');
+  const dashDashAt = args.indexOf('--');
+  const flagScanArgs = dashDashAt === -1 ? args : args.slice(0, dashDashAt);
+  let patternAlreadyConsumed = name === 'rg' && flagScanArgs.includes('--files');
   let flagParsingDisabled = false;
   let i = 0;
   while (i < args.length) {
@@ -296,7 +316,15 @@ function walkSearchOperands(name: string, args: string[]): string[] {
         }
         continue;
       }
-      if (flagKey === '-f' && name !== 'fd') patternAlreadyConsumed = true;
+      if (name === 'grep') {
+        const bundle = takeBundledGrepFlag(a, valueFlags, PATTERN_SUPPLYING_FLAGS);
+        if (bundle) {
+          if (bundle.patternSupplied) patternAlreadyConsumed = true;
+          i += bundle.consumed;
+          continue;
+        }
+      }
+      if (name !== 'fd' && PATTERN_SUPPLYING_FLAGS.has(flagKey)) patternAlreadyConsumed = true;
       if (valueFlags.has(flagKey) && !a.includes('=')) {
         i += 2;
         continue;
@@ -383,7 +411,7 @@ function singleCommandHit(
   if (isRecursive(cmd)) {
     // Inline flag values (`--search-path=DIR`) are search roots too.
     if ([...cmd.args, ...flagValues].some(a => cls(a) === 'above')) return true;
-    const hasPathArg = recursiveSearchOperands(cmd).some(a => exists(resolve(cwd, expandHome(a, env.HOME))));
+    const hasPathArg = recursiveSearchOperands(cmd).length > 0;
     if (!hasPathArg && cls(cwd) !== 'outside') return true;
   }
 
@@ -410,6 +438,11 @@ export function commandPrivateHit(
   // command is judged from every base the chain has passed through so far.
   const hitFromAnyBase = (cmd: ParsedCommand, i: number) =>
     [...new Set(bases.slice(0, i + 1))].some(b => singleCommandHit(cmd, b, config, env));
+  // A command substitution is classified from the session `cwd` regardless of
+  // any `cd` the enclosing command chain already executed. Known gap (PRD
+  // 00063 R19); closing it needs `subshellCommands` to carry the index of the
+  // command it was extracted from so the matching `cdChainBases` entry can be
+  // looked up. No tracking reference exists yet — left for a future PRD.
   return (
     parsed.commands.some(hitFromAnyBase) ||
     parsed.subshellCommands.some(s => commandPrivateHit(parseCommand(s), cwd, config, env))
