@@ -480,8 +480,19 @@ export function commandPrivateHit(
   const bases = cdChainBases(parsed.commands, cwd, env, parsed.chainAssignments);
   // A cd may not run (`false && cd x`, `(cd x)`, an untaken branch), so each
   // command is judged from every base the chain has passed through so far.
-  const hitFromAnyBase = (cmd: ParsedCommand, i: number) =>
-    [...new Set(bases.slice(0, i + 1))].some(b => singleCommandHit(cmd, b, config, env));
+  // The running set is built once while walking the chain (linear in the
+  // number of commands) instead of re-slicing and re-deduping `bases` for
+  // every command, which cost n(n+1)/2 work on an n-command chain.
+  const seenBases: (string | null)[] = [];
+  const seenBasesSet = new Set<string | null>();
+  const hitFromAnyBase = (cmd: ParsedCommand, i: number) => {
+    const base = bases[i];
+    if (!seenBasesSet.has(base)) {
+      seenBasesSet.add(base);
+      seenBases.push(base);
+    }
+    return seenBases.some(b => singleCommandHit(cmd, b, config, env));
+  };
   // A command substitution is classified from the session `cwd` regardless of
   // any `cd` the enclosing command chain already executed. Known gap (PRD
   // 00063 R19); closing it needs `subshellCommands` to carry the index of the

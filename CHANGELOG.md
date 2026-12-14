@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- **private-paths**: walk long command chains in linear time so the hook answers inside its timeout
 - **copilot**: the shipped hook file now points at the scoped package path, so it starts after an npm install
 - **audit**: expand a leading ~ or $HOME in auditPath so entries are written instead of dropped
 - **codex**: the exported rules no longer allow commands that the hook asks about for some arguments (including names like `!` that the hook sees as an empty command), and glob denies like mkfs.* are expanded
