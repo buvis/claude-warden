@@ -90,17 +90,22 @@ const PROJECT_ALLOW_DROPPED_MESSAGE = 'project config cannot allow; entry ignore
  *  project branch of `trustedContextOverrides`. Callers stamp `fromProject`
  *  on the result. NEVER applied to the user layer, the default layer, or an
  *  escape-hatch layer — those pass `extractLayer`'s output straight through. */
-function filterProjectLayer(layer: ConfigLayer): ConfigLayer {
+function filterProjectLayer(layer: ConfigLayer, pathPrefix = ''): ConfigLayer {
   const rules: CommandRule[] = [];
   layer.alwaysAllow.forEach((_, i) => {
-    report(`alwaysAllow[${i}]`, PROJECT_ALLOW_DROPPED_MESSAGE);
+    report(`${pathPrefix}alwaysAllow[${i}]`, PROJECT_ALLOW_DROPPED_MESSAGE);
   });
   for (let i = 0; i < layer.rules.length; i++) {
     const rule = layer.rules[i];
+    rule.argPatterns?.forEach((p, j) => {
+      if (p.decision === 'allow') {
+        report(`${pathPrefix}rules[${i}].argPatterns[${j}]`, PROJECT_ALLOW_DROPPED_MESSAGE);
+      }
+    });
     const argPatterns = rule.argPatterns?.filter(p => p.decision === 'deny' || p.decision === 'ask');
     const keepDefault = rule.default === 'deny' || rule.default === 'ask';
     if (rule.default === 'allow') {
-      report(`rules[${i}].default`, PROJECT_ALLOW_DROPPED_MESSAGE);
+      report(`${pathPrefix}rules[${i}].default`, PROJECT_ALLOW_DROPPED_MESSAGE);
     }
     rules.push({
       command: rule.command,
@@ -116,6 +121,11 @@ function filterProjectLayer(layer: ConfigLayer): ConfigLayer {
  *  clear `allowAll` and `commands` (warning on `commands`) on every surviving
  *  entry, and stamp `fromProject`. */
 function filterProjectTargetPolicies(policies: TargetPolicy[]): TargetPolicy[] {
+  policies.forEach((p, i) => {
+    if (p.decision === 'allow') {
+      report(`targetPolicies[${i}]`, PROJECT_ALLOW_DROPPED_MESSAGE);
+    }
+  });
   return policies
     .filter(p => p.decision !== 'allow')
     .map((policy, i) => {
@@ -644,7 +654,7 @@ function mergePrivateAndOverrideFields(config: WardenConfig, raw: Record<string,
   if (raw.trustedContextOverrides && typeof raw.trustedContextOverrides === 'object') {
     const overrides = raw.trustedContextOverrides as Record<string, unknown>;
     const extracted = extractLayer(overrides, 'trustedContextOverrides');
-    const filtered = isProject ? filterProjectLayer(extracted) : extracted;
+    const filtered = isProject ? filterProjectLayer(extracted, 'trustedContextOverrides.') : extracted;
     const layer = isProject ? { ...filtered, rules: tagProjectRules(filtered.rules), fromProject: true } : extracted;
     // Merge with existing overrides (later config wins by prepending), but
     // keep the most restrictive `default` per command: a project-sourced

@@ -625,14 +625,22 @@ rules:
 `);
     try {
       const config = loadConfig(tmpDir);
-      // Two project-scope entries cannot widen permissions and are dropped
-      // with a warning each: the top-level trustedContextOverrides.alwaysAllow
-      // (path alwaysAllow[0]) and the project's own trustedRemotes[0] entry
-      // (path trustedRemotes[0] — a project file cannot add a trusted remote
-      // at all, same as a top-level trustedRemotes entry would).
+      // Every project-scope entry that would widen permissions is dropped
+      // with a warning: trustedContextOverrides.alwaysAllow[0], the
+      // project's own trustedRemotes[0] entry (a project file cannot add a
+      // trusted remote at all, same as a top-level trustedRemotes entry
+      // would), each decision:allow targetPolicy, and the rule's
+      // decision:allow argPattern.
       const warnings = config.warnings ?? [];
-      expect(warnings).toHaveLength(2);
-      expect(warnings.map(w => w.path).sort()).toEqual(['alwaysAllow[0]', 'trustedRemotes[0]']);
+      expect(warnings).toHaveLength(6);
+      expect(warnings.map(w => w.path).sort()).toEqual([
+        'rules[0].argPatterns[0]',
+        'targetPolicies[0]',
+        'targetPolicies[1]',
+        'targetPolicies[2]',
+        'trustedContextOverrides.alwaysAllow[0]',
+        'trustedRemotes[0]',
+      ]);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
