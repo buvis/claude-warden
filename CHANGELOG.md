@@ -27,6 +27,7 @@
 - **evaluator**: the persistence-write layer now checks the write-redirect target itself against `targetPolicies`, and returns a matching path-deny directly instead of deferring with `null` (which let an intervening `alwaysAllow` command win the decision first)
 - **evaluator**: the persistence-write layer now defers to an existing command-rule deny (e.g. `git -c core.hooksPath=`) instead of preempting it with a weaker `ask`
 - **private-paths**: `rg`/`grep` now recognize `-e`/`--regexp`/`--file` as pattern-supplying, a missing directory supplied as a search root still suppresses the implicit-cwd fallback (previously only an existing one did), bundled grep short flags (`-rf`, `-rn`) are parsed like their separate forms, and `--files` is no longer missed when it appears after a literal `--`
+- **private-paths**: `rg`/`grep` no longer fail open on a long value flag outside the recognized vocabulary (`--type`, `--max-count`, `--context`/`--after-context`/`--before-context`, `--replace`, `--threads`, `--max-depth`); `--files` is detected only at an actual flag position instead of anywhere in the args, so it can't be misread from another flag's value; `tree`/`find`/`ls` keep their existence-filtered fallback check instead of inheriting `rg`/`fd`/`grep`'s length-based one
 
 ## [0.14.2] - 2026-12-10
 
