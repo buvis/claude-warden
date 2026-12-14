@@ -280,7 +280,9 @@ function takeBundledGrepFlag(
 
 // rg, fd, grep: PATTERN [path...] - the first non-flag operand is the
 // pattern, except for `rg --files` which has no pattern positional, and
-// `-e`/`-f` (rg/grep), which supplies the patterns. Walks the args so a
+// `-e`/`--regexp`/`-f`/`--file` (rg/grep), which supply the pattern. Also
+// splits bundled grep short flags (`-rf`) so a trailing value-taking
+// character is recognized like its separate form. Walks the args so a
 // value-taking flag's value is skipped instead of shifting which operand is
 // the pattern vs. a root.
 function walkSearchOperands(name: string, args: string[]): string[] {
