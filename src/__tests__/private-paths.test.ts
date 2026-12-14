@@ -702,15 +702,24 @@ describe('privatePaths: matching', () => {
     });
 
     it('grep -f pat1.txt -rf patsfile: an unrecognized bundle must not let its own -f value masquerade as a supplied root', () => {
-      // The discriminating case: the pattern is already supplied by an
-      // earlier, separate `-f`, so patternAlreadyConsumed is already true by
-      // the time the bundled `-rf` is reached. Without bundle recognition,
-      // the bundle's own `-f` value ('patsfile') falls through as a plain
-      // positional and gets wrongly pushed as a search root (hasPathArg
-      // true), suppressing the ancestor-cwd fallback that should otherwise
-      // fire (cwd is fx.home, an ancestor of privA, with no real root
-      // supplied). Bundle recognition correctly consumes 'patsfile' as the
-      // -f's own value instead, leaving no root, so the fallback still asks.
+      // The pattern is already supplied by an earlier, separate `-f`, so
+      // patternAlreadyConsumed is already true by the time the bundled
+      // `-rf` is reached. Without bundle recognition, the bundle's own `-f`
+      // value ('patsfile') falls through as a plain positional and gets
+      // wrongly pushed as a search root, suppressing the ancestor-cwd
+      // fallback that should otherwise fire (cwd is fx.home, an ancestor of
+      // privA, with no real root supplied). Bundle recognition correctly
+      // consumes 'patsfile' as the -f's own value instead, leaving no root,
+      // so the fallback still asks.
+      //
+      // 'patsfile' is created on disk so this genuinely discriminates
+      // against the pre-bundle-recognition code: there, hasPathArg was
+      // exists()-filtered, and a non-existent 'patsfile' would have been
+      // dropped from the root list regardless of bundle recognition,
+      // producing the SAME (true) result either way (confirmed via `git
+      // stash` against the pre-R18 commit) - the bug this fixture pins
+      // only surfaces once the candidate root actually exists.
+      writeFileSync(join(fx.home, 'patsfile'), 'x');
       expect(bash('grep -f pat1.txt -rf patsfile', fx.home)).toBe(true);
     });
 
