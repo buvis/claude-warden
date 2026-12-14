@@ -134,6 +134,16 @@ describe('codex export is never looser than warden', () => {
     }
   });
 
+  it('exports_prompt_for_a_name_that_evaluates_to_empty_command', () => {
+    const config = baseConfig([{ alwaysAllow: ['!', 'ls'], alwaysDeny: [], rules: [] }]);
+    expect(wardenEvalWithConfig('!', config)).toEqual(expect.objectContaining({ decision: 'allow', reason: 'Empty command' }));
+
+    const output = generateCodexRules(config);
+    expect(output).not.toContain(line('!', 'allow'));
+    expect(output).toContain(line('!', 'prompt'));
+    expect(output).toContain(line('ls', 'allow'));
+  });
+
   it('keeps deny as forbidden and ask as prompt for runner names', () => {
     const config = baseConfig([{ alwaysAllow: [], alwaysDeny: ['nohup'], rules: [{ command: 'watch', default: 'ask' }] }]);
 
