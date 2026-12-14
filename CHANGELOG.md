@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **rule-merge**: a user `default: allow` no longer loosens a built-in rule; use `override: true` (the /warden:allow and suggest snippets now include it)
+
 ### Fixed
 
 - **private-paths**: walk long command chains in linear time so the hook answers inside its timeout

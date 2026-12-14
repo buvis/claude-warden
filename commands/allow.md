@@ -11,7 +11,18 @@ Parse the argument to extract the command and optional sub-command:
 - If a single word (e.g., `/warden:allow npx`): allow the entire command.
 - If multiple words (e.g., `/warden:allow npx clawhub`): the first word is the command, the second is the sub-command. Ask the user which option they prefer:
 
-  **Option A - Allow all `<command>`**: Adds a rule with `default: allow` for the entire command.
+  **Option A - Allow all `<command>`**: Adds a rule with `default: allow` for the entire command. First check whether `<command>` has a built-in rule (a `command:` entry in the rules of warden's default config). Rules merge across layers and the most restrictive decision wins, so a plain `default: allow` cannot loosen a built-in rule.
+
+  If `<command>` has a built-in rule, add `override: true` and the warning comment above the rule:
+  ```yaml
+  rules:
+    # override: true also drops the built-in argument checks for this command.
+    - command: "<command>"
+      default: allow
+      override: true
+  ```
+
+  If `<command>` has no built-in rule, write `default: allow` with no `override`:
   ```yaml
   rules:
     - command: "<command>"

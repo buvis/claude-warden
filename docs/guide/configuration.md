@@ -24,12 +24,20 @@ in `~/.claude/warden.yaml` (below).
 
 Within each layer, `alwaysDeny` is checked before `alwaysAllow`. The first layer with a matching entry wins.
 
+Command rules work differently: rules for the same command from all layers
+(project, user, built-in) merge, and the most restrictive decision wins
+(deny > ask > allow). Only a rule with `override: true` can loosen a
+built-in rule (see "Rule merging across layers" below).
+
 **Examples:**
 
 - Project `alwaysDeny` for `curl` beats user `alwaysAllow` for `curl`
 - User `alwaysAllow` for `sudo` beats the built-in `alwaysDeny` for `sudo`
-- A project rule denying `npm` beats the built-in rule for `npm`; a project
-  rule trying to *allow* `npm` is dropped and warned on instead
+- A project rule denying `npm` merges with the built-in rule for `npm`, and
+  the deny wins; a project rule trying to *allow* `npm` is dropped and warned
+  on instead
+- A user rule with `default: allow` for `npm` does not loosen the built-in
+  rule for `npm`; add `override: true` to replace it
 
 ## `trustedProjects`: letting one project allow something
 
