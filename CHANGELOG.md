@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- **validate**: warn when a project config entry cannot widen permissions, and point allow advice at the user config
+- **validate**: warn when a project config entry cannot widen permissions, and point allow advice at the user config; this now also covers an individually allow-leaning `argPatterns[]` entry and a `decision: allow` `targetPolicies[]` entry, and a dropped `trustedContextOverrides` entry is now reported with that section's path prefix instead of looking top-level
 - **defaults**: `rm` with zero static operands (`xargs rm`, `find . -exec rm {} \;`) now asks instead of auto-allowing as "a small number of files"
 - **defaults**: `curl` now asks before a file-upload flag (`-d@`, `-F…=@`, `-T`) or `-K`/`--config` (an arbitrary options file that can itself embed an upload flag), instead of always allowing
 - **defaults**: `git -c <key>=` now asks for keys that run a program (`core.pager`, `core.editor`, `core.sshCommand`, `core.fsmonitor`, `alias.*`, `credential.helper`, `diff.external`)
