@@ -13563,7 +13563,7 @@ function filterProjectTargetPolicies(policies) {
       report(`targetPolicies[${i}]`, PROJECT_ALLOW_DROPPED_MESSAGE);
     }
   });
-  return policies.filter((p) => p.decision !== "allow").map((policy, i) => {
+  return policies.map((policy, i) => ({ policy, i })).filter(({ policy }) => policy.decision !== "allow").map(({ policy, i }) => {
     const { allowAll, commands, ...rest } = policy;
     if (commands !== void 0) {
       report("targetPolicies", `targetPolicies[${i}]'s "commands" field is ignored in project config (narrows scope; use the default command set instead)`);
