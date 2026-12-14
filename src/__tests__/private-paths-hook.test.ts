@@ -295,6 +295,36 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
     expect(output.hookSpecificOutput.permissionDecisionReason).toContain('unparseable command');
   });
 
+  describe('long command chains stay inside the hook timeout', () => {
+    it('answers_a_40000_command_chain_in_under_two_seconds', () => {
+      const chain = Array(40000).fill('ls').join(' && ');
+      const start = Date.now();
+      const { exitCode } = runHook({
+        tool_name: 'Bash',
+        tool_input: { command: chain },
+      });
+      const elapsedMs = Date.now() - start;
+
+      expect(elapsedMs).toBeLessThan(2000);
+      expect([0, 2]).toContain(exitCode);
+    });
+
+    it('denies_before_a_long_chain_finishes_walking', () => {
+      const chain = `sudo rm -rf / ; ${Array(40000).fill('ls').join(' && ')}`;
+      const start = Date.now();
+      const { stdout, exitCode } = runHook({
+        tool_name: 'Bash',
+        tool_input: { command: chain },
+      });
+      const elapsedMs = Date.now() - start;
+
+      expect(elapsedMs).toBeLessThan(2000);
+      expect(exitCode).toBe(2);
+      const output = parseOutput(stdout);
+      expect(output.hookSpecificOutput.permissionDecision).toBe('deny');
+    });
+  });
+
   describe('a thrown error inside the private-path check', () => {
     const FORCED_REASON = '[warden] private-path: check failed, denying fail-closed';
 
