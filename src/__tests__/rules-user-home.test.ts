@@ -11,6 +11,8 @@ import { homedir } from 'os';
 import { join } from 'path';
 import { loadConfig, setQuiet } from '../rules';
 import { DEFAULT_CONFIG } from '../defaults';
+import { logDecision } from '../audit';
+import type { HookInput, EvalResult } from '../types';
 
 const TEST_HOME = homedir();
 
@@ -31,9 +33,16 @@ function writeProjectConfig(cwd: string, yaml: string): void {
 describe('rules.ts user-scope home resolution', () => {
   setQuiet(true);
 
+  let originalEnvHome: string | undefined;
+
   afterEach(() => {
     const fs = require('fs');
     fs.rmSync(join(TEST_HOME, '.claude'), { recursive: true, force: true });
+    if (originalEnvHome === undefined) {
+      delete process.env.HOME;
+    } else {
+      process.env.HOME = originalEnvHome;
+    }
   });
 
   it('honors_user_scope_auditPath', () => {
@@ -64,6 +73,8 @@ describe('rules.ts user-scope home resolution', () => {
   });
 
   it('expands_home_token_in_audit_path', () => {
+    originalEnvHome = process.env.HOME;
+    process.env.HOME = TEST_HOME;
     const fs = require('fs');
     const cwd = fs.mkdtempSync(require('os').tmpdir() + '/warden-rules-user-home-cwd-');
     try {
@@ -71,15 +82,65 @@ describe('rules.ts user-scope home resolution', () => {
         ['~/.claude/warden-audit.jsonl', join(TEST_HOME, '.claude', 'warden-audit.jsonl')],
         ['$HOME/x.jsonl', join(TEST_HOME, 'x.jsonl')],
         ['${HOME}/x.jsonl', join(TEST_HOME, 'x.jsonl')],
+        // Quoted, so YAML parses it as the string "~" rather than null.
+        ['"~"', TEST_HOME],
       ];
       for (const [input, expected] of cases) {
         writeUserConfig(`auditPath: ${input}\n`);
         const config = loadConfig(cwd);
         expect(config.auditPath).toBe(expected);
       }
-      writeUserConfig(`auditPath: ~\n`);
-      const bareConfig = loadConfig(cwd);
-      expect(bareConfig.auditPath).toBe(TEST_HOME);
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('expands_home_token_using_env_home_not_os_homedir', () => {
+    // env.HOME and os.homedir() point at different directories here, the
+    // same way a sandboxed or scratch HOME diverges from the passwd home.
+    // privatePaths already resolves `~` from env.HOME; auditPath must match.
+    originalEnvHome = process.env.HOME;
+    const fs = require('fs');
+    const envHome = fs.mkdtempSync(require('os').tmpdir() + '/warden-rules-user-home-envhome-');
+    const cwd = fs.mkdtempSync(require('os').tmpdir() + '/warden-rules-user-home-cwd-');
+    try {
+      process.env.HOME = envHome;
+      writeUserConfig(`auditPath: ~/warden-audit.jsonl\n`);
+      const config = loadConfig(cwd);
+      expect(config.auditPath).toBe(join(envHome, 'warden-audit.jsonl'));
+      expect(config.auditPath).not.toBe(join(TEST_HOME, 'warden-audit.jsonl'));
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+      fs.rmSync(envHome, { recursive: true, force: true });
+    }
+  });
+
+  it('falls_back_to_os_homedir_when_env_home_unset', () => {
+    originalEnvHome = process.env.HOME;
+    delete process.env.HOME;
+    const fs = require('fs');
+    const cwd = fs.mkdtempSync(require('os').tmpdir() + '/warden-rules-user-home-cwd-');
+    try {
+      writeUserConfig(`auditPath: ~/warden-audit.jsonl\n`);
+      const config = loadConfig(cwd);
+      expect(config.auditPath).toBe(join(TEST_HOME, 'warden-audit.jsonl'));
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('ignores_null_or_blank_audit_path', () => {
+    const fs = require('fs');
+    const cwd = fs.mkdtempSync(require('os').tmpdir() + '/warden-rules-user-home-cwd-');
+    try {
+      // YAML parses a bare unquoted `~`, a blank scalar, and the word `null`
+      // all as the same JS `null` - none of them can be told apart from a
+      // blank/unset auditPath, so none of them expand.
+      for (const yaml of ['auditPath: ~\n', 'auditPath:\n', 'auditPath: null\n']) {
+        writeUserConfig(yaml);
+        const config = loadConfig(cwd);
+        expect(config.auditPath).toBe(DEFAULT_CONFIG.auditPath);
+      }
     } finally {
       fs.rmSync(cwd, { recursive: true, force: true });
     }
@@ -95,6 +156,42 @@ describe('rules.ts user-scope home resolution', () => {
         const config = loadConfig(cwd);
         expect(config.auditPath).toBe(input);
       }
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('denied_command_appends_one_line_to_expanded_audit_path', () => {
+    originalEnvHome = process.env.HOME;
+    process.env.HOME = TEST_HOME;
+    const fs = require('fs');
+    const cwd = fs.mkdtempSync(require('os').tmpdir() + '/warden-rules-user-home-cwd-');
+    try {
+      writeUserConfig(`auditPath: ~/.claude/warden-audit.jsonl\n`);
+      const config = loadConfig(cwd);
+      const expandedPath = join(TEST_HOME, '.claude', 'warden-audit.jsonl');
+      expect(config.auditPath).toBe(expandedPath);
+      expect(fs.existsSync(expandedPath)).toBe(false);
+
+      const input: HookInput = {
+        session_id: 'session-abc1234567890xyz',
+        hook_event_name: 'PreToolUse',
+        tool_name: 'Bash',
+        tool_input: { command: 'sudo ls' },
+        cwd,
+        permission_mode: 'default',
+      };
+      const result: EvalResult = {
+        decision: 'deny',
+        reason: 'sudo is always denied',
+        details: [{ command: 'sudo', args: ['ls'], decision: 'deny', reason: 'sudo is always denied', matchedRule: 'sudo:alwaysDeny' }],
+      };
+      logDecision(config, input, result, 1, false);
+
+      expect(fs.existsSync(expandedPath)).toBe(true);
+      const lines = fs.readFileSync(expandedPath, 'utf-8').trim().split('\n').filter(Boolean);
+      expect(lines.length).toBe(1);
+      expect(JSON.parse(lines[0]).decision).toBe('deny');
     } finally {
       fs.rmSync(cwd, { recursive: true, force: true });
     }
