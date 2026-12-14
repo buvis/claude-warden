@@ -210,4 +210,39 @@ describe('rule-merge regression (dist/index.cjs)', () => {
     const output = parseOutput(stdout);
     expect(output.hookSpecificOutput.permissionDecision).toBe('deny');
   });
+
+  it('(d) alwaysDeny beats a broken argPattern on the same command (R7)', () => {
+    // The command is both alwaysDeny'd AND carries a rules[] entry whose
+    // argPattern has no "match" key - extractLayer drops the broken pattern
+    // at load time, but scopedAlwaysPolicy's alwaysDeny short-circuit must
+    // never become reachable through a broken rule either way: it runs
+    // before any rule evaluation, so the alwaysDeny entry alone decides.
+    mkdirSync(join(homeDir, '.claude'), { recursive: true });
+    writeFileSync(
+      join(homeDir, '.claude', 'warden.yaml'),
+      [
+        'alwaysDeny:',
+        '  - my-custom-tool',
+        'rules:',
+        '  - command: my-custom-tool',
+        '    default: allow',
+        '    argPatterns:',
+        '      - decision: allow',
+        '',
+      ].join('\n'),
+    );
+
+    const { stdout, exitCode } = runHook(
+      {
+        tool_name: 'Bash',
+        cwd: projectDir,
+        tool_input: { command: 'my-custom-tool --anything' },
+      },
+      { HOME: homeDir },
+    );
+
+    expect(exitCode).toBe(2);
+    const output = parseOutput(stdout);
+    expect(output.hookSpecificOutput.permissionDecision).toBe('deny');
+  });
 });
