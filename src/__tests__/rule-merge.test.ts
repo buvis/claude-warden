@@ -356,7 +356,7 @@ rules:
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('yields an empty warnings array when the config is valid', () => {
+  it('warns on a project rule default: allow (project config cannot widen permissions)', () => {
     setQuiet(true);
     const stderrSpy = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
 
@@ -374,8 +374,9 @@ rules:
 
     // warnings must always be present and be an array
     expect(Array.isArray(config.warnings)).toBe(true);
-    // a valid config produces zero warnings
-    expect(config.warnings).toHaveLength(0);
+    // a project rule's `default: allow` cannot widen permissions and is dropped with a warning
+    expect(config.warnings).toHaveLength(1);
+    expect(config.warnings?.[0].path).toBe('rules[0].default');
 
     stderrSpy.mockRestore();
     setQuiet(true);
@@ -576,7 +577,7 @@ trustedSSHHosts:
     }
   });
 
-  it('rich valid config with nested constructs and all targetPolicy types produces zero warnings', () => {
+  it('rich valid config with nested constructs and all targetPolicy types warns on the dropped project-scope allow entries', () => {
     const fs = require('fs');
     const tmpDir = writeWorkspaceConfig('rich-valid', `
 trustedContextOverrides:
@@ -624,7 +625,14 @@ rules:
 `);
     try {
       const config = loadConfig(tmpDir);
-      expect(config.warnings ?? []).toHaveLength(0);
+      // Two project-scope entries cannot widen permissions and are dropped
+      // with a warning each: the top-level trustedContextOverrides.alwaysAllow
+      // (path alwaysAllow[0]) and the project's own trustedRemotes[0] entry
+      // (path trustedRemotes[0] — a project file cannot add a trusted remote
+      // at all, same as a top-level trustedRemotes entry would).
+      const warnings = config.warnings ?? [];
+      expect(warnings).toHaveLength(2);
+      expect(warnings.map(w => w.path).sort()).toEqual(['alwaysAllow[0]', 'trustedRemotes[0]']);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
