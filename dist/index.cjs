@@ -13815,7 +13815,16 @@ function commandPrivateHit(parsed, cwd, config, env) {
   if (config.roots.length === 0 && config.commands.length === 0) return false;
   if (parsed.parseError) return true;
   const bases = cdChainBases(parsed.commands, cwd, env, parsed.chainAssignments);
-  const hitFromAnyBase = (cmd, i) => [...new Set(bases.slice(0, i + 1))].some((b) => singleCommandHit(cmd, b, config, env));
+  const seenBases = [];
+  const seenBasesSet = /* @__PURE__ */ new Set();
+  const hitFromAnyBase = (cmd, i) => {
+    const base = bases[i];
+    if (!seenBasesSet.has(base)) {
+      seenBasesSet.add(base);
+      seenBases.push(base);
+    }
+    return seenBases.some((b) => singleCommandHit(cmd, b, config, env));
+  };
   return parsed.commands.some(hitFromAnyBase) || parsed.subshellCommands.some((s) => commandPrivateHit(parseCommand(s), cwd, config, env));
 }
 function privateDecision(host, env, bypassPermissions = false) {
