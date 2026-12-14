@@ -115,6 +115,25 @@ describe('filterProjectTargetPolicies, exercised through loadConfig', () => {
     expect(rootPolicy!.decision).toBe('allow');
     expect(rootPolicy!.allowAll).toBe(true);
   });
+
+  it('names the entry index in the "commands" warning when an earlier entry was dropped', () => {
+    const dir = makeDir('tpol-commands-index');
+    writeProjectConfig(dir, [
+      'targetPolicies:',
+      '  - type: path',
+      '    path: "/tmp/a"',
+      '    decision: allow',
+      '  - type: path',
+      '    path: "/tmp/b"',
+      '    decision: deny',
+      '    commands: [rm]',
+      '',
+    ].join('\n'));
+    const config = loadConfig(dir);
+    const hit = (config.warnings ?? []).find(w => w.path === 'targetPolicies' && w.message.includes('"commands"'));
+    expect(hit).toBeDefined();
+    expect(hit!.message).toContain('targetPolicies[0]');
+  });
 });
 
 describe('target-policy decision redaction (fromProjectConfig)', () => {

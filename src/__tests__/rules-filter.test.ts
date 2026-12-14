@@ -116,4 +116,51 @@ describe('project config filtering: rules, argPatterns, targetPolicies', () => {
     expect(hits).toHaveLength(1);
     expect(hits[0].message).toContain('mytool');
   });
+
+  it('drops a null and a scalar argPattern entry, each warned with its original index, and keeps the valid one', () => {
+    writeProject([
+      'rules:',
+      '  - command: mytool',
+      '    default: ask',
+      '    argPatterns:',
+      '      - null',
+      '      - "oops"',
+      '      - match: { anyArgMatches: ["^boom$"] }',
+      '        decision: deny',
+      '',
+    ].join('\n'));
+    const config = loadConfig(projDir);
+    const rule = config.layers[0].rules.find(r => r.command === 'mytool');
+    expect(rule!.argPatterns).toHaveLength(1);
+    expect(rule!.argPatterns![0].match).toEqual({ anyArgMatches: ['^boom$'] });
+
+    const hits = projectWarnings(config.warnings).filter(w => w.path.startsWith('rules[0].argPatterns['));
+    expect(hits).toHaveLength(2);
+    expect(hits.map(h => h.path)).toEqual(['rules[0].argPatterns[0]', 'rules[0].argPatterns[1]']);
+    for (const hit of hits) {
+      expect(hit.message).toContain('mytool');
+      expect(hit.message).toContain('not an object');
+    }
+  });
+
+  it('does not shift a later dropped entry index when an earlier entry is dropped first', () => {
+    writeProject([
+      'rules:',
+      '  - command: mytool',
+      '    default: ask',
+      '    argPatterns:',
+      '      - null',
+      '      - match: { anyArgMatches: ["^safe$"] }',
+      '        decision: ask',
+      '      - "oops"',
+      '',
+    ].join('\n'));
+    const config = loadConfig(projDir);
+    const rule = config.layers[0].rules.find(r => r.command === 'mytool');
+    expect(rule!.argPatterns).toHaveLength(1);
+    expect(rule!.argPatterns![0].decision).toBe('ask');
+
+    const hits = projectWarnings(config.warnings).filter(w => w.path.startsWith('rules[0].argPatterns['));
+    expect(hits.map(h => h.path)).toEqual(['rules[0].argPatterns[0]', 'rules[0].argPatterns[2]']);
+  });
 });
