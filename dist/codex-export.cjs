@@ -13492,13 +13492,14 @@ function isInside2(path, root) {
 
 // src/rules.ts
 function expandHomeToken(path) {
-  if (path === "~") return (0, import_os4.homedir)();
-  if (path.startsWith("~/")) return (0, import_path5.join)((0, import_os4.homedir)(), path.slice(2));
+  const home = process.env.HOME ?? (0, import_os4.homedir)();
+  if (path === "~") return home;
+  if (path.startsWith("~/")) return (0, import_path5.join)(home, path.slice(2));
   if (path.startsWith("$HOME/") || path === "$HOME") {
-    return (0, import_path5.join)((0, import_os4.homedir)(), path.slice("$HOME".length + 1));
+    return (0, import_path5.join)(home, path.slice("$HOME".length + 1));
   }
   if (path.startsWith("${HOME}/") || path === "${HOME}") {
-    return (0, import_path5.join)((0, import_os4.homedir)(), path.slice("${HOME}".length + 1));
+    return (0, import_path5.join)(home, path.slice("${HOME}".length + 1));
   }
   return path;
 }
@@ -13938,8 +13939,6 @@ function mergeUserOnlyFields(config, raw, isProject) {
   }
   if (typeof raw.auditPath === "string") {
     config.auditPath = expandHomeToken(raw.auditPath);
-  } else if (raw.auditPath === null) {
-    config.auditPath = expandHomeToken("~");
   }
   if (typeof raw.auditAllowDecisions === "boolean") {
     config.auditAllowDecisions = raw.auditAllowDecisions;
