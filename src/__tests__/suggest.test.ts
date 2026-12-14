@@ -260,10 +260,9 @@ describe('suggest_advice_names_user_config_only', () => {
     const { systemMessage } = formatSystemMessage('deny', 'terraform apply', [
       { command: 'terraform', args: ['apply'], decision: 'deny', reason: 'modifies infrastructure', matchedRule: 'terraform:argPattern' },
     ], 'fallback reason');
-    if (systemMessage) {
-      expect(systemMessage).toContain('~/.claude/warden.yaml');
-      expect(systemMessage).not.toContain(' or .claude/warden.yaml');
-    }
+    expect(systemMessage).toBeDefined();
+    expect(systemMessage).toContain('~/.claude/warden.yaml');
+    expect(systemMessage).not.toMatch(/(?<!~\/)\.claude\/warden\.yaml/);
   });
 });
 
