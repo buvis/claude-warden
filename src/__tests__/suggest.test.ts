@@ -101,36 +101,87 @@ describe('allow snippets override built-in rules', () => {
   }
 
   it('snippet_for_built_in_command_includes_override', () => {
-    for (const command of ['npm', 'pnpm']) {
+    // Every command with a built-in rule, read from DEFAULT_CONFIG, not a fixed list.
+    expect(builtInRuleCommands.size).toBeGreaterThan(2);
+    for (const command of ['npm', 'pnpm', 'terraform', 'go', 'rg']) {
       expect(builtInRuleCommands.has(command)).toBe(true);
+    }
+    for (const command of builtInRuleCommands) {
       const snippet = generateFullAllowSnippet(command);
       expect(snippet).toContain('default: allow');
       expect(snippet).toContain('override: true');
       expect(snippetRules(snippet)).toEqual([{ command, default: 'allow', override: true }]);
+      const fromDetail = generateAllowSnippet([
+        { command, args: ['frobnicate'], decision: 'ask', reason: 'needs review', matchedRule: `${command}:default` },
+      ]);
+      expect(snippetRules(fromDetail)).toEqual([{ command, default: 'allow', override: true }]);
     }
   });
 
   it('snippet_for_unknown_command_has_no_override', () => {
-    // 'npm-zorp' shares the 'npm' prefix but has no built-in rule of its own.
-    for (const command of ['zorptool', 'npm-zorp']) {
+    // 'npm-zorp' shares the 'npm' prefix, 'zorp-npm' and 'xnpm' end with 'npm',
+    // and 'foo' and 'zz' are as short as built-ins such as 'go' or 'rg'.
+    // None of them has a built-in rule of its own.
+    const literalUnknown = ['zorptool', 'npm-zorp', 'zorp-npm', 'xnpm', 'foo', 'zz'];
+    // Prefix, suffix and substring variants of every built-in name that are not built-ins themselves.
+    const derivedUnknown = [...builtInRuleCommands]
+      .flatMap(c => [`zorp-${c}`, `x${c}`, `${c}-zorp`, `${c}x`])
+      .filter(c => !builtInRuleCommands.has(c));
+    expect(derivedUnknown.length).toBeGreaterThan(builtInRuleCommands.size);
+    for (const command of literalUnknown) {
       expect(builtInRuleCommands.has(command)).toBe(false);
+    }
+    for (const command of [...literalUnknown, ...derivedUnknown]) {
       const snippet = generateFullAllowSnippet(command);
       expect(snippet).toContain('default: allow');
       expect(snippet).not.toContain('override');
       expect(snippetRules(snippet)).toEqual([{ command, default: 'allow' }]);
     }
+    expect(builtInRuleCommands.has('kill')).toBe(true);
+    expect(builtInRuleCommands.has('git')).toBe(true);
+    // Both matchedRule shapes appear with and without override, so only the
+    // command's built-in status can decide. The allow detail is dropped, the
+    // alwaysDeny and default details go to alwaysAllow, and npm appears once.
     const mixed = generateAllowSnippet([
       { command: 'zorptool', args: ['go'], decision: 'ask', reason: 'needs review', matchedRule: 'zorptool:default' },
       { command: 'npm', args: ['publish'], decision: 'ask', reason: 'modifies package registry', matchedRule: 'npm:argPattern' },
+      { command: 'kill', args: ['1234'], decision: 'ask', reason: 'needs review', matchedRule: 'kill:default' },
+      { command: 'xnpm', args: ['publish'], decision: 'ask', reason: 'needs review', matchedRule: 'xnpm:argPattern' },
+      { command: 'git', args: ['status'], decision: 'allow', reason: 'safe', matchedRule: 'git:default' },
+      { command: 'sudo', args: ['ls'], decision: 'deny', reason: 'blocked by policy', matchedRule: 'alwaysDeny' },
+      { command: 'my-tool', args: [], decision: 'ask', reason: 'unknown command', matchedRule: 'default' },
+      { command: 'npm', args: ['unpublish'], decision: 'ask', reason: 'modifies package registry', matchedRule: 'npm:argPattern' },
     ]);
-    expect(snippetRules(mixed)).toEqual([
-      { command: 'zorptool', default: 'allow' },
-      { command: 'npm', default: 'allow', override: true },
-    ]);
+    expect(parse(mixed)).toEqual({
+      alwaysAllow: ['sudo', 'my-tool'],
+      rules: [
+        { command: 'zorptool', default: 'allow' },
+        { command: 'npm', default: 'allow', override: true },
+        { command: 'kill', default: 'allow', override: true },
+        { command: 'xnpm', default: 'allow' },
+      ],
+    });
+    expect(mixed.match(/"npm"/g)).toHaveLength(1);
     expect(generateAllowSnippet([])).toBe('');
   });
 
   it('pasted_snippet_allows_npm_frobnicate', () => {
+    // generateAllowSnippet output, built from the real evaluator details, must
+    // also loosen the built-in rule once pasted.
+    const asked = ['npm frobnicate', 'terraform apply', 'kill 1234'].map(raw => {
+      const before = evaluate(parseCommand(raw), structuredClone(DEFAULT_CONFIG));
+      expect(before.decision).not.toBe('allow');
+      expect(before.details.length).toBeGreaterThan(0);
+      for (const d of before.details) {
+        expect(builtInRuleCommands.has(d.command)).toBe(true);
+        expect(d.matchedRule).toMatch(/:(default|argPattern)$/);
+      }
+      return { raw, details: before.details };
+    });
+    for (const { raw, details } of asked) {
+      const detailConfig = userConfig(generateAllowSnippet(details));
+      expect(evaluate(parseCommand(raw), detailConfig).decision).toBe('allow');
+    }
     expect(evaluate(parseCommand('npm frobnicate'), structuredClone(DEFAULT_CONFIG)).decision).not.toBe('allow');
     const npmConfig = userConfig(generateFullAllowSnippet('npm'));
     expect(evaluate(parseCommand('npm frobnicate'), npmConfig).decision).toBe('allow');
