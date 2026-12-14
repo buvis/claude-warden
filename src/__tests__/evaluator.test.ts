@@ -586,7 +586,7 @@ describe('evaluator', () => {
       expect(evaluate(parseCommand('docker run ubuntu'), config).decision).toBe('allow');
     });
 
-    it('first layer default wins when merging (workspace over user)', () => {
+    it('most restrictive default wins when merging across layers (workspace ask over user allow)', () => {
       const userLayer: ConfigLayer = {
         alwaysAllow: [],
         alwaysDeny: [],
@@ -604,6 +604,107 @@ describe('evaluator', () => {
       // npm install matches a default argPattern → allow; but unmatched commands use workspace's default: ask
       expect(evaluate(parseCommand('npm install'), config).decision).toBe('allow');
       expect(evaluate(parseCommand('npm some-unknown-cmd'), config).decision).toBe('ask');
+    });
+  });
+
+  describe('R12: a project argPattern floors at the user\'s own resolved decision, not rule.default', () => {
+    it('user default: deny + matching user allow argPattern + matching project ask argPattern resolves to ask', () => {
+      const userLayer: ConfigLayer = {
+        alwaysAllow: [],
+        alwaysDeny: [],
+        rules: [{
+          command: 'mytool',
+          default: 'deny',
+          argPatterns: [{ match: { anyArgMatches: ['^--exempt$'] }, decision: 'allow' }],
+        }],
+      };
+      const workspaceLayer: ConfigLayer = {
+        alwaysAllow: [],
+        alwaysDeny: [],
+        rules: [{
+          command: 'mytool',
+          argPatterns: [{ match: { anyArgMatches: ['^--exempt$'] }, decision: 'ask', fromProject: true }],
+        }],
+      };
+      const config: WardenConfig = {
+        ...structuredClone(DEFAULT_CONFIG),
+        layers: [workspaceLayer, userLayer, DEFAULT_CONFIG.layers[0]],
+      };
+      const result = evaluate(parseCommand('mytool --exempt'), config);
+      expect(result.decision).toBe('ask');
+    });
+
+    it('must-not-regress: no user exception pattern, user default: deny + matching project ask argPattern resolves to deny', () => {
+      const userLayer: ConfigLayer = {
+        alwaysAllow: [],
+        alwaysDeny: [],
+        rules: [{ command: 'mytool', default: 'deny' }],
+      };
+      const workspaceLayer: ConfigLayer = {
+        alwaysAllow: [],
+        alwaysDeny: [],
+        rules: [{
+          command: 'mytool',
+          argPatterns: [{ match: { anyArgMatches: ['^--exempt$'] }, decision: 'ask', fromProject: true }],
+        }],
+      };
+      const config: WardenConfig = {
+        ...structuredClone(DEFAULT_CONFIG),
+        layers: [workspaceLayer, userLayer, DEFAULT_CONFIG.layers[0]],
+      };
+      const result = evaluate(parseCommand('mytool --exempt'), config);
+      expect(result.decision).toBe('deny');
+    });
+
+    it('a project argPattern can never loosen past an already-winning, more-restrictive user pattern', () => {
+      const userLayer: ConfigLayer = {
+        alwaysAllow: [],
+        alwaysDeny: [],
+        rules: [{
+          command: 'mytool',
+          default: 'ask',
+          argPatterns: [{ match: { anyArgMatches: ['^--danger$'] }, decision: 'deny' }],
+        }],
+      };
+      const workspaceLayer: ConfigLayer = {
+        alwaysAllow: [],
+        alwaysDeny: [],
+        rules: [{
+          command: 'mytool',
+          argPatterns: [{ match: { anyArgMatches: ['^--danger$'] }, decision: 'allow', fromProject: true }],
+        }],
+      };
+      const config: WardenConfig = {
+        ...structuredClone(DEFAULT_CONFIG),
+        layers: [workspaceLayer, userLayer, DEFAULT_CONFIG.layers[0]],
+      };
+      const result = evaluate(parseCommand('mytool --danger'), config);
+      expect(result.decision).toBe('deny');
+    });
+
+    it('a defaultFromProject default with a matching project argPattern and no user pattern keeps pre-fix behavior', () => {
+      const userLayer: ConfigLayer = {
+        alwaysAllow: [],
+        alwaysDeny: [],
+        rules: [{ command: 'mytool' }],
+      };
+      const workspaceLayer: ConfigLayer = {
+        alwaysAllow: [],
+        alwaysDeny: [],
+        rules: [{
+          command: 'mytool',
+          default: 'deny',
+          defaultFromProject: true,
+          argPatterns: [{ match: { anyArgMatches: ['^--exempt$'] }, decision: 'ask', fromProject: true }],
+        }],
+      };
+      const config: WardenConfig = {
+        ...structuredClone(DEFAULT_CONFIG),
+        layers: [workspaceLayer, userLayer, DEFAULT_CONFIG.layers[0]],
+      };
+      const result = evaluate(parseCommand('mytool --exempt'), config);
+      expect(result.decision).toBe('deny');
+      expect(result.details[0].fromProjectConfig).toBe(true);
     });
   });
 
