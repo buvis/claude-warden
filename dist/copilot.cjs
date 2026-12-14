@@ -13570,7 +13570,15 @@ var RG_VALUE_FLAGS = /* @__PURE__ */ new Set([
   "-C",
   "-j",
   "--glob",
-  "--iglob"
+  "--iglob",
+  "--type",
+  "--max-count",
+  "--context",
+  "--after-context",
+  "--before-context",
+  "--replace",
+  "--threads",
+  "--max-depth"
 ]);
 var GREP_VALUE_FLAGS = /* @__PURE__ */ new Set([
   "-e",
@@ -13583,12 +13591,39 @@ var GREP_VALUE_FLAGS = /* @__PURE__ */ new Set([
   "-C",
   "--include",
   "--exclude",
-  "--exclude-dir"
+  "--exclude-dir",
+  "--max-count",
+  "--context",
+  "--after-context",
+  "--before-context"
 ]);
 var FD_VALUE_FLAGS = /* @__PURE__ */ new Set(["-e", "-E", "-t", "-d", "--max-depth"]);
 var FD_EXEC_FLAGS = /* @__PURE__ */ new Set(["-x", "-X", "--exec", "--exec-batch"]);
 var FD_ROOT_FLAGS = /* @__PURE__ */ new Set(["-C", "--base-directory", "--search-path"]);
 var PATTERN_SUPPLYING_FLAGS = /* @__PURE__ */ new Set(["-e", "--regexp", "-f", "--file"]);
+function rgHasFilesFlag(args) {
+  const dashDashAt = args.indexOf("--");
+  const scan = dashDashAt === -1 ? args : args.slice(0, dashDashAt);
+  let i = 0;
+  while (i < scan.length) {
+    const a = scan[i];
+    if (a === "--files") return true;
+    const flagKey = a.split("=")[0];
+    if (RG_VALUE_FLAGS.has(flagKey) && !a.includes("=")) {
+      i += 2;
+      continue;
+    }
+    i += 1;
+  }
+  return false;
+}
+function takeFdRootFlag(a, next) {
+  const flagKey = a.split("=")[0];
+  if (!FD_ROOT_FLAGS.has(flagKey)) return null;
+  if (a.includes("=")) return { consumed: 1, root: a.slice(a.indexOf("=") + 1) };
+  if (next !== void 0) return { consumed: 2, root: next };
+  return { consumed: 1 };
+}
 function takeBundledGrepFlag(a, valueFlags, patternFlags) {
   if (a.includes("=") || !/^-[A-Za-z]{2,}$/.test(a)) return null;
   const chars = a.slice(1).split("");
@@ -13597,12 +13632,26 @@ function takeBundledGrepFlag(a, valueFlags, patternFlags) {
   if (!valueFlags.has(lastFlag)) return { consumed: 1, patternSupplied: false };
   return { consumed: 2, patternSupplied: patternFlags.has(lastFlag) };
 }
+function tryConsumeFlagToken(name, a, next, valueFlags) {
+  if (name === "fd" && FD_EXEC_FLAGS.has(a)) return { consumed: 0, stopWalk: true };
+  if (name === "fd") {
+    const taken = takeFdRootFlag(a, next);
+    if (taken) return { consumed: taken.consumed, root: taken.root };
+  }
+  if (name === "grep") {
+    const bundle = takeBundledGrepFlag(a, valueFlags, PATTERN_SUPPLYING_FLAGS);
+    if (bundle) return { consumed: bundle.consumed, patternSupplied: bundle.patternSupplied };
+  }
+  const flagKey = a.split("=")[0];
+  const patternSupplied = name !== "fd" && PATTERN_SUPPLYING_FLAGS.has(flagKey);
+  if (valueFlags.has(flagKey) && !a.includes("=")) return { consumed: 2, patternSupplied };
+  if (a.startsWith("-")) return { consumed: 1, patternSupplied };
+  return null;
+}
 function walkSearchOperands(name, args) {
   const valueFlags = name === "grep" ? GREP_VALUE_FLAGS : name === "fd" ? FD_VALUE_FLAGS : RG_VALUE_FLAGS;
   const roots = [];
-  const dashDashAt = args.indexOf("--");
-  const flagScanArgs = dashDashAt === -1 ? args : args.slice(0, dashDashAt);
-  let patternAlreadyConsumed = name === "rg" && flagScanArgs.includes("--files");
+  let patternAlreadyConsumed = name === "rg" && rgHasFilesFlag(args);
   let flagParsingDisabled = false;
   let i = 0;
   while (i < args.length) {
@@ -13613,35 +13662,12 @@ function walkSearchOperands(name, args) {
       continue;
     }
     if (!flagParsingDisabled) {
-      if (name === "fd" && FD_EXEC_FLAGS.has(a)) break;
-      const flagKey = a.split("=")[0];
-      if (name === "fd" && FD_ROOT_FLAGS.has(flagKey)) {
-        if (a.includes("=")) {
-          roots.push(a.slice(a.indexOf("=") + 1));
-          i += 1;
-        } else if (i + 1 < args.length) {
-          roots.push(args[i + 1]);
-          i += 2;
-        } else {
-          i += 1;
-        }
-        continue;
-      }
-      if (name === "grep") {
-        const bundle = takeBundledGrepFlag(a, valueFlags, PATTERN_SUPPLYING_FLAGS);
-        if (bundle) {
-          if (bundle.patternSupplied) patternAlreadyConsumed = true;
-          i += bundle.consumed;
-          continue;
-        }
-      }
-      if (name !== "fd" && PATTERN_SUPPLYING_FLAGS.has(flagKey)) patternAlreadyConsumed = true;
-      if (valueFlags.has(flagKey) && !a.includes("=")) {
-        i += 2;
-        continue;
-      }
-      if (a.startsWith("-")) {
-        i += 1;
+      const taken = tryConsumeFlagToken(name, a, args[i + 1], valueFlags);
+      if (taken) {
+        if (taken.stopWalk) break;
+        if (taken.patternSupplied) patternAlreadyConsumed = true;
+        if (taken.root !== void 0) roots.push(taken.root);
+        i += taken.consumed;
         continue;
       }
     }
@@ -13694,7 +13720,9 @@ function singleCommandHit(cmd, base, config, env) {
   if (operands2.some((p) => cls(p) === "inside")) return true;
   if (isRecursive(cmd)) {
     if ([...cmd.args, ...flagValues].some((a) => cls(a) === "above")) return true;
-    const hasPathArg = recursiveSearchOperands(cmd).length > 0;
+    const name = (0, import_path4.basename)(cmd.command);
+    const ops = recursiveSearchOperands(cmd);
+    const hasPathArg = name === "rg" || name === "fd" || name === "grep" ? ops.length > 0 : ops.some((a) => exists((0, import_path4.resolve)(cwd, expandHome2(a, env.HOME))));
     if (!hasPathArg && cls(cwd) !== "outside") return true;
   }
   const rule = config.commands.find((r) => r.command === (0, import_path4.basename)(cmd.command));

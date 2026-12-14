@@ -602,9 +602,12 @@ describe('privatePaths: matching', () => {
     // generic one.
     genericValueFlagCases('rg', [
       '-g', '-t', '-T', '--type-add', '-m', '-A', '-B', '-C', '-j', '--glob', '--iglob',
+      '--type', '--max-count', '--context', '--after-context', '--before-context',
+      '--replace', '--threads', '--max-depth',
     ]);
     genericValueFlagCases('grep', [
       '-m', '-A', '-B', '-C', '--include', '--exclude', '--exclude-dir',
+      '--max-count', '--context', '--after-context', '--before-context',
     ], '-r');
     genericValueFlagCases('fd', ['-e', '-E', '-t', '-d', '--max-depth']);
 
@@ -630,6 +633,29 @@ describe('privatePaths: matching', () => {
 
     it('rg --files dir: detects dir as a root', () => {
       expect(bash(`rg --files ${fx.pub}`, fx.home, fx.env)).toBe(false);
+    });
+
+    it('rg -g --files pattern: "--files" as another flag\'s value must not be misread as the --files mode flag', () => {
+      // Pre-fix, the pre-scan matched the literal substring "--files"
+      // anywhere in the args, including as -g's own value, and wrongly
+      // treated the mode flag as set. 'pattern' then became the first
+      // "positional" instead of the real search pattern.
+      expect(bash('rg -g --files pattern', fx.home, fx.env)).toBe(true);
+      expect(bash('rg -g --files pattern', fx.pub, fx.env)).toBe(false);
+    });
+
+    it('rg pattern -- --files: a literal operand after `--` is a root, not the --files mode flag', () => {
+      expect(bash('rg pattern -- --files', fx.home, fx.env)).toBe(false);
+    });
+  });
+
+  describe('hasPathArg: find/tree/ls keep the existence-filtered fallback (their operand filter cannot tell an option value from a path)', () => {
+    it('tree -L 2: a depth-option value that names no file must not suppress the implicit cwd check', () => {
+      // Pre-fix, the shared length-based hasPathArg counted tree's '-L'
+      // value ('2') as a path operand (its filter only excludes tokens
+      // starting with '-'), wrongly suppressing the ancestor-cwd fallback.
+      expect(bash('tree -L 2', fx.home, fx.env)).toBe(true);
+      expect(bash('tree -L 2', fx.pub, fx.env)).toBe(false);
     });
   });
 

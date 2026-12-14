@@ -133,3 +133,9 @@ on which host, and what was decided.
   on every call for every warden user, not something scoped to users who
   configure `privatePaths`. It is the same per-call cost the Bash path has
   already paid; this feature only widens the matcher set that pays it.
+- **A command substitution is classified from the session cwd, not the base
+  a prior `cd` in the same chain set.** `cd <vault> && echo $(rg foo)` run
+  from an outside cwd does not hit, because the substitution's base is never
+  looked up against the chain's `cd` history (PRD 00063 R19). Closing this
+  needs the substitution's position in the command list threaded through to
+  the matching `cdChainBases` entry; no tracking reference exists yet.

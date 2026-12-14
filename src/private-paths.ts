@@ -251,16 +251,54 @@ function isRecursive(cmd: ParsedCommand): boolean {
 
 const RG_VALUE_FLAGS = new Set([
   '-e', '--regexp', '-f', '--file', '-g', '-t', '-T', '--type-add', '-m',
-  '-A', '-B', '-C', '-j', '--glob', '--iglob',
+  '-A', '-B', '-C', '-j', '--glob', '--iglob', '--type', '--max-count',
+  '--context', '--after-context', '--before-context', '--replace',
+  '--threads', '--max-depth',
 ]);
 const GREP_VALUE_FLAGS = new Set([
   '-e', '--regexp', '-f', '--file', '-m', '-A', '-B', '-C', '--include',
-  '--exclude', '--exclude-dir',
+  '--exclude', '--exclude-dir', '--max-count', '--context',
+  '--after-context', '--before-context',
 ]);
 const FD_VALUE_FLAGS = new Set(['-e', '-E', '-t', '-d', '--max-depth']);
 const FD_EXEC_FLAGS = new Set(['-x', '-X', '--exec', '--exec-batch']);
 const FD_ROOT_FLAGS = new Set(['-C', '--base-directory', '--search-path']);
 const PATTERN_SUPPLYING_FLAGS = new Set(['-e', '--regexp', '-f', '--file']);
+
+// rg's --files has no pattern positional. Detect it only at an actual flag
+// position (before `--`, and not consumed as a preceding value-flag's
+// value) - a naive substring/includes() scan would also match "--files"
+// when it is itself the VALUE of another value-taking flag (e.g. `-g`).
+function rgHasFilesFlag(args: string[]): boolean {
+  const dashDashAt = args.indexOf('--');
+  const scan = dashDashAt === -1 ? args : args.slice(0, dashDashAt);
+  let i = 0;
+  while (i < scan.length) {
+    const a = scan[i];
+    if (a === '--files') return true;
+    const flagKey = a.split('=')[0];
+    if (RG_VALUE_FLAGS.has(flagKey) && !a.includes('=')) {
+      i += 2;
+      continue;
+    }
+    i += 1;
+  }
+  return false;
+}
+
+// fd's root flags (`-C`, `--base-directory`, `--search-path`) take a value
+// that is itself a search root. Extracted out of walkSearchOperands to keep
+// that function under the file's line-budget convention.
+function takeFdRootFlag(
+  a: string,
+  next: string | undefined,
+): { consumed: 1 | 2; root?: string } | null {
+  const flagKey = a.split('=')[0];
+  if (!FD_ROOT_FLAGS.has(flagKey)) return null;
+  if (a.includes('=')) return { consumed: 1, root: a.slice(a.indexOf('=') + 1) };
+  if (next !== undefined) return { consumed: 2, root: next };
+  return { consumed: 1 };
+}
 
 // Bundled grep short flags (`-rf`, `-rn`): only the LAST character may take a
 // value. Returns null when the arg isn't a bundle or has a non-last
@@ -285,58 +323,54 @@ function takeBundledGrepFlag(
 // character is recognized like its separate form. Walks the args so a
 // value-taking flag's value is skipped instead of shifting which operand is
 // the pattern vs. a root.
+// Single-flag-token decision for walkSearchOperands below, extracted to keep
+// that function under the file's line-budget convention. Returns null for a
+// positional (non-flag) token.
+function tryConsumeFlagToken(
+  name: string,
+  a: string,
+  next: string | undefined,
+  valueFlags: ReadonlySet<string>,
+): { consumed: number; root?: string; patternSupplied?: boolean; stopWalk?: boolean } | null {
+  if (name === 'fd' && FD_EXEC_FLAGS.has(a)) return { consumed: 0, stopWalk: true };
+  if (name === 'fd') {
+    const taken = takeFdRootFlag(a, next);
+    if (taken) return { consumed: taken.consumed, root: taken.root };
+  }
+  if (name === 'grep') {
+    const bundle = takeBundledGrepFlag(a, valueFlags, PATTERN_SUPPLYING_FLAGS);
+    if (bundle) return { consumed: bundle.consumed, patternSupplied: bundle.patternSupplied };
+  }
+  const flagKey = a.split('=')[0];
+  const patternSupplied = name !== 'fd' && PATTERN_SUPPLYING_FLAGS.has(flagKey);
+  if (valueFlags.has(flagKey) && !a.includes('=')) return { consumed: 2, patternSupplied };
+  if (a.startsWith('-')) return { consumed: 1, patternSupplied };
+  return null;
+}
+
 function walkSearchOperands(name: string, args: string[]): string[] {
   const valueFlags = name === 'grep' ? GREP_VALUE_FLAGS : name === 'fd' ? FD_VALUE_FLAGS : RG_VALUE_FLAGS;
   const roots: string[] = [];
-  const dashDashAt = args.indexOf('--');
-  const flagScanArgs = dashDashAt === -1 ? args : args.slice(0, dashDashAt);
-  let patternAlreadyConsumed = name === 'rg' && flagScanArgs.includes('--files');
+  let patternAlreadyConsumed = name === 'rg' && rgHasFilesFlag(args);
   let flagParsingDisabled = false;
   let i = 0;
   while (i < args.length) {
     const a = args[i];
-
     if (!flagParsingDisabled && a === '--') {
       flagParsingDisabled = true;
       i += 1;
       continue;
     }
-
     if (!flagParsingDisabled) {
-      if (name === 'fd' && FD_EXEC_FLAGS.has(a)) break;
-
-      const flagKey = a.split('=')[0];
-      if (name === 'fd' && FD_ROOT_FLAGS.has(flagKey)) {
-        if (a.includes('=')) {
-          roots.push(a.slice(a.indexOf('=') + 1));
-          i += 1;
-        } else if (i + 1 < args.length) {
-          roots.push(args[i + 1]);
-          i += 2;
-        } else {
-          i += 1;
-        }
-        continue;
-      }
-      if (name === 'grep') {
-        const bundle = takeBundledGrepFlag(a, valueFlags, PATTERN_SUPPLYING_FLAGS);
-        if (bundle) {
-          if (bundle.patternSupplied) patternAlreadyConsumed = true;
-          i += bundle.consumed;
-          continue;
-        }
-      }
-      if (name !== 'fd' && PATTERN_SUPPLYING_FLAGS.has(flagKey)) patternAlreadyConsumed = true;
-      if (valueFlags.has(flagKey) && !a.includes('=')) {
-        i += 2;
-        continue;
-      }
-      if (a.startsWith('-')) {
-        i += 1;
+      const taken = tryConsumeFlagToken(name, a, args[i + 1], valueFlags);
+      if (taken) {
+        if (taken.stopWalk) break;
+        if (taken.patternSupplied) patternAlreadyConsumed = true;
+        if (taken.root !== undefined) roots.push(taken.root);
+        i += taken.consumed;
         continue;
       }
     }
-
     // positional
     if (!patternAlreadyConsumed) {
       patternAlreadyConsumed = true;
@@ -413,7 +447,15 @@ function singleCommandHit(
   if (isRecursive(cmd)) {
     // Inline flag values (`--search-path=DIR`) are search roots too.
     if ([...cmd.args, ...flagValues].some(a => cls(a) === 'above')) return true;
-    const hasPathArg = recursiveSearchOperands(cmd).length > 0;
+    const name = basename(cmd.command);
+    const ops = recursiveSearchOperands(cmd);
+    // rg/fd/grep's walker now distinguishes a flag's value from a real
+    // operand, so any survivor is a genuine root. find/tree/ls still filter
+    // only on a leading '-', so a bare option value (tree's `-L 2`) survives
+    // too - keep the existence check there until their own walker catches up.
+    const hasPathArg = name === 'rg' || name === 'fd' || name === 'grep'
+      ? ops.length > 0
+      : ops.some(a => exists(resolve(cwd, expandHome(a, env.HOME))));
     if (!hasPathArg && cls(cwd) !== 'outside') return true;
   }
 
