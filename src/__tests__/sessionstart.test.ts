@@ -47,7 +47,7 @@ describe('SessionStart config-health note', () => {
     const ws = mkdtempSync(join(tmpdir(), 'warden-ssws-'));
     try {
       mkdirSync(join(ws, '.claude'), { recursive: true });
-      writeFileSync(join(ws, '.claude', 'warden.yaml'), 'rules:\n  - command: git\n    default: allow\n');
+      writeFileSync(join(ws, '.claude', 'warden.yaml'), 'rules:\n  - command: git\n    default: ask\n');
 
       const { stdout } = runHook(
         { hook_event_name: 'SessionStart', session_id: 's1', cwd: ws, source: 'startup' },
@@ -164,6 +164,32 @@ describe('SessionStart config-health note', () => {
       expect(ctx).toContain('[warden] config:');
       expect(ctx).not.toContain('maliciousPayload____XSS____attempt');
       expect(ctx).not.toContain(ws);
+      const match = ctx.match(/\[warden\] config: (\d+) warning\(s\)/);
+      expect(match).not.toBeNull();
+      expect(Number(match?.[1])).toBeGreaterThanOrEqual(1);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
+
+  it('sessionstart_counts_dropped_project_entries', () => {
+    const home = mkdtempSync(join(tmpdir(), 'warden-sshome-'));
+    const ws = mkdtempSync(join(tmpdir(), 'warden-ssws-'));
+    try {
+      mkdirSync(join(ws, '.claude'), { recursive: true });
+      writeFileSync(join(ws, '.claude', 'warden.yaml'), 'alwaysAllow:\n  - terraform\n');
+
+      const { stdout } = runHook(
+        { hook_event_name: 'SessionStart', session_id: 's1', cwd: ws, source: 'startup' },
+        home,
+      );
+
+      const output = JSON.parse(stdout);
+      const ctx: string = output.hookSpecificOutput.additionalContext;
+
+      expect(ctx).toContain('[warden] config:');
+      expect(ctx).not.toContain('terraform');
       const match = ctx.match(/\[warden\] config: (\d+) warning\(s\)/);
       expect(match).not.toBeNull();
       expect(Number(match?.[1])).toBeGreaterThanOrEqual(1);
