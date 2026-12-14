@@ -495,6 +495,42 @@ export function collectMergedRule(cmd: ParsedCommand, config: WardenConfig): Com
   };
 }
 
+// True when `pattern.match` matches `args`/`argsJoined`. Shared by evaluateRule's
+// winner-selection loop and by resolveUserDecision, so the match semantics
+// (noArgs / argsMatch / anyArgMatches / argCount / not) live in exactly one
+// place. A match-less pattern never matches (defensive: extractLayer already
+// drops those at load time).
+function matchesPattern(pattern: ArgPattern, args: string[], argsJoined: string): boolean {
+  const m = pattern.match;
+  if (!m) return false;
+  let matched = true;
+  if (m.noArgs !== undefined) matched = matched && (m.noArgs === (args.length === 0));
+  if (m.argsMatch && matched) matched = m.argsMatch.some(re => safeRegexTest(re, argsJoined));
+  if (m.anyArgMatches && matched) matched = args.some(arg => m.anyArgMatches!.some(re => safeRegexTest(re, arg)));
+  if (m.argCount && matched) {
+    if (m.argCount.min !== undefined) matched = matched && args.length >= m.argCount.min;
+    if (m.argCount.max !== undefined) matched = matched && args.length <= m.argCount.max;
+  }
+  if (m.not) matched = !matched;
+  return matched;
+}
+
+// The decision the USER's own config resolves to for this rule, ignoring every
+// `fromProject` argPattern and ignoring `rule.default` when it is itself
+// `defaultFromProject`. Returns undefined when the user config supplies no
+// opinion at all - the caller then falls back to the rule's own `default`
+// exactly as before (R12).
+function resolveUserDecision(rule: CommandRule, args: string[], argsJoined: string): Decision | undefined {
+  let winner: ArgPattern | null = null;
+  for (const pattern of rule.argPatterns ?? []) {
+    if (pattern.fromProject || !matchesPattern(pattern, args, argsJoined)) continue;
+    if (!winner || DECISION_RANK[pattern.decision] > DECISION_RANK[winner.decision]) winner = pattern;
+  }
+  if (winner) return winner.decision;
+  if (rule.default !== undefined && !rule.defaultFromProject) return rule.default;
+  return undefined;
+}
+
 // Most-restrictive matching argPattern wins (not first-match); with no match,
 // the rule default applies, or null when the rule defines none.
 function evaluateRule(cmd: ParsedCommand, rule: CommandRule): CommandEvalDetail | null {
@@ -503,37 +539,29 @@ function evaluateRule(cmd: ParsedCommand, rule: CommandRule): CommandEvalDetail 
   let winner: ArgPattern | null = null;
 
   for (const pattern of rule.argPatterns ?? []) {
-    const m = pattern.match;
-    if (!m) continue; // a match-less pattern is never a match, never a crash
-    let matched = true;
-    if (m.noArgs !== undefined) matched = matched && (m.noArgs === (args.length === 0));
-    if (m.argsMatch && matched) matched = m.argsMatch.some(re => safeRegexTest(re, argsJoined));
-    if (m.anyArgMatches && matched) matched = args.some(arg => m.anyArgMatches!.some(re => safeRegexTest(re, arg)));
-    if (m.argCount && matched) {
-      if (m.argCount.min !== undefined) matched = matched && args.length >= m.argCount.min;
-      if (m.argCount.max !== undefined) matched = matched && args.length <= m.argCount.max;
-    }
-    if (m.not) matched = !matched;
-    if (!matched) continue;
+    if (!matchesPattern(pattern, args, argsJoined)) continue;
     if (!winner || DECISION_RANK[pattern.decision] > DECISION_RANK[winner.decision]) winner = pattern;
   }
 
-  if (winner) {
-    // A project-sourced argPattern may only narrow, never weaken: it must
-    // not win over a merged default that is more restrictive than it is.
-    // Non-project (built-in/user) argPatterns are unaffected - they are
-    // deliberately allowed to be less restrictive than the rule's own
-    // default (e.g. a default: ask rule with an allow argPattern for a
-    // known-safe subcommand).
-    if (winner.fromProject && rule.default !== undefined && DECISION_RANK[rule.default] > DECISION_RANK[winner.decision]) {
+  if (winner?.fromProject) {
+    // R12: floor a winning project pattern at whatever the user's OWN config
+    // already resolved to (a matching user argPattern, or else a non-project
+    // default) - not at rule.default outright, which may itself have been
+    // widened by a project default and must not out-rank the user's own
+    // narrower exception.
+    const userDecision = resolveUserDecision(rule, args, argsJoined);
+    const floor = userDecision ?? rule.default;
+    if (floor !== undefined && DECISION_RANK[floor] > DECISION_RANK[winner.decision]) {
       return {
         command, args,
-        decision: rule.default,
+        decision: floor,
         reason: 'needs review',
         matchedRule: `${command}:default`,
-        ...(rule.defaultFromProject && { fromProjectConfig: true }),
+        ...(userDecision === undefined && rule.defaultFromProject && { fromProjectConfig: true }),
       };
     }
+  }
+  if (winner) {
     return {
       command, args,
       decision: winner.decision,
