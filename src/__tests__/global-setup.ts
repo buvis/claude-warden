@@ -1,60 +1,44 @@
-import { readdirSync, rmSync } from 'fs';
-import { tmpdir } from 'os';
+import { mkdtempSync, rmSync } from 'fs';
+import { tmpdir as osTmpdir } from 'os';
 import { join } from 'path';
 
-// warden-pp-audit- (private-paths-hook.test.ts) and warden-pp-copilot-audit-
-// (copilot.test.ts) create a throwaway dir to hold an audit.jsonl file but
-// never remove it in their afterEach hooks, so they leak into tmpdir() on
-// every run. warden-test-home- is setup.ts's own sandbox HOME, already
-// cleaned per-worker via its own `process.on('exit', ...)` handler, but is
-// swept here too as a second line of defense for any run that skips that
-// handler (e.g. a hard kill). warden-pp-throw- (throwIn() in
-// private-paths-hook.test.ts) holds a throw-simulation preload and
-// warden-pp-bare-home- (two tests in private-paths-hook.test.ts) is a bare HOME
-// fixture; neither is ever removed by its test.
-const PREFIXES = [
-  'warden-test-home-',
-  'warden-pp-audit-',
-  'warden-pp-copilot-audit-',
-  'warden-pp-throw-',
-  'warden-pp-bare-home-',
-];
+// A prior version swept tmpdir() by diffing a "before" snapshot against the
+// post-run listing, to catch audit-temp dirs that private-paths-hook.test.ts
+// and copilot.test.ts never remove in their own afterEach hooks. That worked
+// only when exactly one test run touched the shared tmpdir() at a time. Two
+// concurrent runs (e.g. two reviewer lanes each invoking `pnpm run test`)
+// share the real tmpdir(): one run's teardown then sees the other run's
+// still-active audit dirs as "new" relative to its own baseline and deletes
+// them mid-run, producing the intermittent "expected [] to have length 1"
+// audit-file failures (observed 2026-12, failing test varies between runs).
+// Giving each run a private TMPDIR removes the shared namespace, so no run
+// can observe or delete another run's temp dirs.
+export type TmpdirSource = () => string;
 
-// Throws when the listing fails: "could not list" must never read as "empty".
-export type Lister = () => string[];
+const defaultBaseTmpdir: TmpdirSource = osTmpdir;
 
-const defaultLister: Lister = () => readdirSync(tmpdir());
-
-function matching(entries: string[]): string[] {
-  return entries.filter(name => PREFIXES.some(p => name.startsWith(p)));
-}
-
-// vitest calls the default export with a GlobalSetupContext object, so only a
-// function argument counts as an injected lister.
-export default function setup(arg?: unknown): () => void {
-  const list: Lister = typeof arg === 'function' ? (arg as Lister) : defaultLister;
-  let before: Set<string> | null;
+export default function setup(_ctx?: unknown, baseTmpdir: TmpdirSource = defaultBaseTmpdir): () => void {
+  let privateRoot: string;
   try {
-    before = new Set(matching(list()));
+    privateRoot = mkdtempSync(join(baseTmpdir(), 'warden-test-run-'));
   } catch (err) {
-    console.warn(`[global-setup] temp-dir sweep disabled: baseline listing failed: ${err instanceof Error ? err.message : String(err)}`);
-    before = null; // no baseline: every entry would look new, so sweep nothing
+    console.warn(
+      `[global-setup] private TMPDIR creation failed, leaving tmpdir() shared: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return function teardown(): void {
+      // no-op: nothing was created, nothing to isolate or remove
+    };
   }
+
+  process.env.TMPDIR = privateRoot;
+  process.env.TMP = privateRoot;
+  process.env.TEMP = privateRoot;
+
   return function teardown(): void {
-    if (before === null) return;
-    let entries: string[];
     try {
-      entries = matching(list());
+      rmSync(privateRoot, { recursive: true, force: true });
     } catch {
-      return;
-    }
-    for (const name of entries) {
-      if (before.has(name)) continue; // existed before this run: leave it
-      try {
-        rmSync(join(tmpdir(), name), { recursive: true, force: true });
-      } catch {
-        // best-effort, mirrors setup.ts's own exit-handler cleanup style
-      }
+      // best-effort, mirrors setup.ts's own exit-handler cleanup style
     }
   };
 }

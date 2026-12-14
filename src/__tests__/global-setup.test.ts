@@ -1,12 +1,18 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { mkdtempSync, rmSync, existsSync, readdirSync } from 'fs';
+import { mkdtempSync, rmSync, existsSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import setup from './global-setup';
 
 const cleanupDirs: string[] = [];
+const savedEnv: Record<string, string | undefined> = {};
 
 afterEach(() => {
+  for (const key of ['TMPDIR', 'TMP', 'TEMP']) {
+    if (savedEnv[key] === undefined) delete process.env[key];
+    else process.env[key] = savedEnv[key];
+    delete savedEnv[key];
+  }
   for (const d of cleanupDirs.splice(0)) {
     try {
       rmSync(d, { recursive: true, force: true });
@@ -16,77 +22,76 @@ afterEach(() => {
   }
 });
 
+function saveEnv(): void {
+  savedEnv.TMPDIR = process.env.TMPDIR;
+  savedEnv.TMP = process.env.TMP;
+  savedEnv.TEMP = process.env.TEMP;
+}
+
 describe('global-setup', () => {
-  it('removes only dirs created during the run, leaving pre-existing ones', () => {
-    const preExisting = mkdtempSync(join(tmpdir(), 'warden-test-home-'));
-    cleanupDirs.push(preExisting);
+  it('points TMPDIR/TMP/TEMP at a fresh private directory under the base tmpdir', () => {
+    saveEnv();
+    const base = mkdtempSync(join(tmpdir(), 'warden-test-base-'));
+    cleanupDirs.push(base);
 
-    const teardown = setup();
+    const teardown = setup(undefined, () => base);
 
-    const createdDuringRun = mkdtempSync(join(tmpdir(), 'warden-test-home-'));
-    cleanupDirs.push(createdDuringRun);
+    expect(process.env.TMPDIR).toBeDefined();
+    expect(process.env.TMPDIR).toBe(process.env.TMP);
+    expect(process.env.TMPDIR).toBe(process.env.TEMP);
+    expect(process.env.TMPDIR!.startsWith(base)).toBe(true);
+    expect(existsSync(process.env.TMPDIR!)).toBe(true);
+
+    teardown();
+  });
+
+  it('removes the private directory and everything inside it at teardown', () => {
+    saveEnv();
+    const base = mkdtempSync(join(tmpdir(), 'warden-test-base-'));
+    cleanupDirs.push(base);
+
+    const teardown = setup(undefined, () => base);
+    const privateRoot = process.env.TMPDIR!;
+    const auditDir = mkdtempSync(join(privateRoot, 'warden-pp-audit-'));
+    writeFileSync(join(auditDir, 'audit.jsonl'), '{}\n');
 
     teardown();
 
-    expect(existsSync(createdDuringRun)).toBe(false);
-    expect(existsSync(preExisting)).toBe(true);
+    expect(existsSync(privateRoot)).toBe(false);
   });
 
-  it('still sweeps when called with the context object vitest passes', () => {
-    const preExisting = mkdtempSync(join(tmpdir(), 'warden-test-home-'));
-    cleanupDirs.push(preExisting);
+  it('never touches anything outside the private directory', () => {
+    saveEnv();
+    const base = mkdtempSync(join(tmpdir(), 'warden-test-base-'));
+    cleanupDirs.push(base);
+    const outsideDir = mkdtempSync(join(base, 'warden-pp-audit-'));
 
-    const teardown = setup({ config: {}, provide: () => {} } as never);
-
-    const createdDuringRun = mkdtempSync(join(tmpdir(), 'warden-test-home-'));
-    cleanupDirs.push(createdDuringRun);
-
+    const teardown = setup(undefined, () => base);
     teardown();
 
-    expect(existsSync(createdDuringRun)).toBe(false);
-    expect(existsSync(preExisting)).toBe(true);
+    expect(existsSync(outsideDir)).toBe(true);
+    expect(existsSync(base)).toBe(true);
   });
 
-  it('sweeps warden-pp-throw- dirs created during the run, not pre-existing ones', () => {
-    const preExisting = mkdtempSync(join(tmpdir(), 'warden-pp-throw-'));
-    cleanupDirs.push(preExisting);
+  it('still works when called with the context object vitest passes', () => {
+    saveEnv();
+    const base = mkdtempSync(join(tmpdir(), 'warden-test-base-'));
+    cleanupDirs.push(base);
 
-    const teardown = setup();
+    const teardown = setup({ config: {}, provide: () => {} } as never, () => base);
 
-    const createdDuringRun = mkdtempSync(join(tmpdir(), 'warden-pp-throw-'));
-    cleanupDirs.push(createdDuringRun);
-
+    expect(existsSync(process.env.TMPDIR!)).toBe(true);
     teardown();
-
-    expect(existsSync(createdDuringRun)).toBe(false);
-    expect(existsSync(preExisting)).toBe(true);
+    expect(existsSync(process.env.TMPDIR!)).toBe(false);
   });
 
-  it('deletes nothing when the setup-time listing failed', () => {
-    const preExisting = mkdtempSync(join(tmpdir(), 'warden-test-home-'));
-    cleanupDirs.push(preExisting);
+  it('disables itself with a no-op teardown when creating the private directory fails', () => {
+    saveEnv();
+    const failingBase: () => string = () => {
+      throw new Error('ENOSPC');
+    };
 
-    let calls = 0;
-    const teardown = setup(() => {
-      if (calls++ === 0) throw new Error('EMFILE');
-      return readdirSync(tmpdir());
-    });
-
-    const createdDuringRun = mkdtempSync(join(tmpdir(), 'warden-test-home-'));
-    cleanupDirs.push(createdDuringRun);
-
-    teardown();
-
-    expect(existsSync(createdDuringRun)).toBe(true);
-    expect(existsSync(preExisting)).toBe(true);
-  });
-
-  it('does not throw when the teardown-time listing fails', () => {
-    let calls = 0;
-    const teardown = setup(() => {
-      if (calls++ > 0) throw new Error('EMFILE');
-      return [];
-    });
+    const teardown = setup(undefined, failingBase);
 
     expect(() => teardown()).not.toThrow();
   });
