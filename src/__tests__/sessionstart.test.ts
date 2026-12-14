@@ -192,7 +192,8 @@ describe('SessionStart config-health note', () => {
       expect(ctx).not.toContain('terraform');
       const match = ctx.match(/\[warden\] config: (\d+) warning\(s\)/);
       expect(match).not.toBeNull();
-      expect(Number(match?.[1])).toBeGreaterThanOrEqual(1);
+      expect(Number(match?.[1])).toBe(1);
+      expect(ctx).toContain('Run `warden validate` for details.');
     } finally {
       rmSync(home, { recursive: true, force: true });
       rmSync(ws, { recursive: true, force: true });
