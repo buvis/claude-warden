@@ -21,6 +21,22 @@ import { parsePrivatePaths } from './private-paths';
 import { realpathLenient } from './write-scope';
 import { DECISION_RANK } from './decision-rank';
 
+// Expands a leading `~`, `$HOME`, or `${HOME}` token in a user-scope-only
+// path field (currently just auditPath) to the real home directory. Only a
+// leading token is expanded (`~other/x` is a different user's home, left
+// untouched); anything else (absolute/relative paths) passes through as-is.
+function expandHomeToken(path: string): string {
+  if (path === '~') return homedir();
+  if (path.startsWith('~/')) return join(homedir(), path.slice(2));
+  if (path.startsWith('$HOME/') || path === '$HOME') {
+    return join(homedir(), path.slice('$HOME'.length + 1));
+  }
+  if (path.startsWith('${HOME}/') || path === '${HOME}') {
+    return join(homedir(), path.slice('${HOME}'.length + 1));
+  }
+  return path;
+}
+
 const VALID_DECISIONS = new Set(['allow', 'deny', 'ask']);
 function isValidDecision(value: string): value is 'allow' | 'deny' | 'ask' {
   return VALID_DECISIONS.has(value);
@@ -590,7 +606,10 @@ function mergeUserOnlyFields(config: WardenConfig, raw: Record<string, unknown>,
     config.audit = raw.audit;
   }
   if (typeof raw.auditPath === 'string') {
-    config.auditPath = raw.auditPath;
+    config.auditPath = expandHomeToken(raw.auditPath);
+  } else if (raw.auditPath === null) {
+    // YAML parses a bare, unquoted `~` scalar as null, not the string "~".
+    config.auditPath = expandHomeToken('~');
   }
   if (typeof raw.auditAllowDecisions === 'boolean') {
     config.auditAllowDecisions = raw.auditAllowDecisions;

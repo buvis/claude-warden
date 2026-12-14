@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- **audit**: expand a leading ~ or $HOME in auditPath so entries are written instead of dropped
 - **codex**: the exported rules no longer allow commands that the hook asks about for some arguments (including names like `!` that the hook sees as an empty command), and glob denies like mkfs.* are expanded
 - **script-scanner**: scan long TypeScript type annotations in linear time so the hook stays under its timeout
 - **validate**: warn when a project config entry cannot widen permissions, and point allow advice at the user config; this now also covers an individually allow-leaning `argPatterns[]` entry and a `decision: allow` `targetPolicies[]` entry, and a dropped `trustedContextOverrides` entry is now reported with that section's path prefix instead of looking top-level
