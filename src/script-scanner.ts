@@ -180,7 +180,7 @@ const SAFE_SHAPE_PATTERNS: Partial<Record<Language, RegExp[]>> = {
   ],
   typescript: [
     /^console\.(log|error|warn|info|debug)\s*\(/,
-    /^(const|let|var)\s+\w+(:\s?[\w.<>[\]|,]+(?:\s[\w.<>[\]|,]+)*)?\s*=\s*[^()]*$/, // no-call assignment, optional type annotation (no parens in RHS); type tokens separated by exactly one space to avoid adjacent space-matching quantifiers
+    /^(const|let|var)\s+\w+(?: *: *[\w.<>[\]|,]+(?: +[\w.<>[\]|,]+)*)? *=[^()]*$/, // no-call assignment, optional type annotation (no parens in RHS); literal spaces only (never \s) around ':' and between type tokens to preserve the pre-00094 whitespace language without adjacent quantifiers matching the same class
     /^(import|export)\s/,
     /\bJSON\.(parse|stringify)\s*\(/,
     /\.(readFileSync|readFile)\s*\(/,

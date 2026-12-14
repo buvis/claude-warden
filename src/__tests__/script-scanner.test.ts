@@ -650,6 +650,17 @@ describe('scanScriptCode safe-shape', () => {
     expect(scanScriptCode('const x: number = foo()', 'typescript').verdict).not.toBe('safe');
   });
 
+  it('typescript annotation accepts literal-space variation on both sides of the colon', () => {
+    expect(scanScriptCode('const x : number = 1', 'typescript').verdict).toBe('safe');
+    expect(scanScriptCode('const x:  number = 1', 'typescript').verdict).toBe('safe');
+    expect(scanScriptCode('const x: A  | B = 1', 'typescript').verdict).toBe('safe');
+  });
+
+  it('typescript annotation rejects tabs and newlines between type tokens', () => {
+    expect(scanScriptCode('const x: a\tb = 1', 'typescript').verdict).not.toBe('safe');
+    expect(scanScriptCode('const x: a\nb = 1', 'typescript').verdict).not.toBe('safe');
+  });
+
   it('perl print is safe', () => {
     expect(scanScriptCode('print "hello\\n"', 'perl').verdict).toBe('safe');
   });
