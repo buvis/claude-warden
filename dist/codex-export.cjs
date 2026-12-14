@@ -13534,11 +13534,19 @@ var PROJECT_CONFIG_NAMES = [
   ".claude/warden.yaml",
   ".claude/warden.json"
 ];
+var PROJECT_ALLOW_DROPPED_MESSAGE = "project config cannot allow; entry ignored (use ~/.claude/warden.yaml or trustedProjects)";
 function filterProjectLayer(layer) {
   const rules = [];
-  for (const rule of layer.rules) {
+  layer.alwaysAllow.forEach((_, i) => {
+    report(`alwaysAllow[${i}]`, PROJECT_ALLOW_DROPPED_MESSAGE);
+  });
+  for (let i = 0; i < layer.rules.length; i++) {
+    const rule = layer.rules[i];
     const argPatterns = rule.argPatterns?.filter((p) => p.decision === "deny" || p.decision === "ask");
     const keepDefault = rule.default === "deny" || rule.default === "ask";
+    if (rule.default === "allow") {
+      report(`rules[${i}].default`, PROJECT_ALLOW_DROPPED_MESSAGE);
+    }
     rules.push({
       command: rule.command,
       ...keepDefault ? { default: rule.default } : {},
@@ -13578,6 +13586,10 @@ function loadConfig(cwd) {
     currentFile = userResult ? userResult.path : currentFile;
     currentIsProject = false;
     const hatch = userResult ? resolveTrustedProjectOverride(userResult.raw.trustedProjects, cwd) : null;
+    if (workspaceResult) {
+      currentFile = workspaceResult.path;
+      currentIsProject = true;
+    }
     config.layers = [
       ...hatch ? [hatch.layer] : [],
       ...workspaceResult ? [{ ...filterProjectLayer(workspaceResult.layer), fromProject: true }] : [],
@@ -13838,6 +13850,9 @@ function mergeTrustedRemotesFields(config, raw, isProject) {
   if (Array.isArray(raw.trustedRemotes)) {
     if (isProject) {
       parseTrustedRemotes(raw.trustedRemotes);
+      raw.trustedRemotes.forEach((_, i) => {
+        report(`trustedRemotes[${i}]`, PROJECT_ALLOW_DROPPED_MESSAGE);
+      });
     } else {
       config.trustedRemotes = [...config.trustedRemotes, ...parseTrustedRemotes(raw.trustedRemotes)];
     }

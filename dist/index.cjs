@@ -13864,11 +13864,19 @@ var PROJECT_CONFIG_NAMES = [
   ".claude/warden.yaml",
   ".claude/warden.json"
 ];
+var PROJECT_ALLOW_DROPPED_MESSAGE = "project config cannot allow; entry ignored (use ~/.claude/warden.yaml or trustedProjects)";
 function filterProjectLayer(layer) {
   const rules = [];
-  for (const rule of layer.rules) {
+  layer.alwaysAllow.forEach((_, i) => {
+    report(`alwaysAllow[${i}]`, PROJECT_ALLOW_DROPPED_MESSAGE);
+  });
+  for (let i = 0; i < layer.rules.length; i++) {
+    const rule = layer.rules[i];
     const argPatterns = rule.argPatterns?.filter((p) => p.decision === "deny" || p.decision === "ask");
     const keepDefault = rule.default === "deny" || rule.default === "ask";
+    if (rule.default === "allow") {
+      report(`rules[${i}].default`, PROJECT_ALLOW_DROPPED_MESSAGE);
+    }
     rules.push({
       command: rule.command,
       ...keepDefault ? { default: rule.default } : {},
@@ -13908,6 +13916,10 @@ function loadConfig(cwd) {
     currentFile = userResult ? userResult.path : currentFile;
     currentIsProject = false;
     const hatch = userResult ? resolveTrustedProjectOverride(userResult.raw.trustedProjects, cwd) : null;
+    if (workspaceResult) {
+      currentFile = workspaceResult.path;
+      currentIsProject = true;
+    }
     config.layers = [
       ...hatch ? [hatch.layer] : [],
       ...workspaceResult ? [{ ...filterProjectLayer(workspaceResult.layer), fromProject: true }] : [],
@@ -14168,6 +14180,9 @@ function mergeTrustedRemotesFields(config, raw, isProject) {
   if (Array.isArray(raw.trustedRemotes)) {
     if (isProject) {
       parseTrustedRemotes(raw.trustedRemotes);
+      raw.trustedRemotes.forEach((_, i) => {
+        report(`trustedRemotes[${i}]`, PROJECT_ALLOW_DROPPED_MESSAGE);
+      });
     } else {
       config.trustedRemotes = [...config.trustedRemotes, ...parseTrustedRemotes(raw.trustedRemotes)];
     }
@@ -16319,7 +16334,7 @@ function formatSystemMessage(decision, rawCommand, details, fallbackReason) {
     const allowHint = cmds.length === 1 ? `/warden:allow ${cmds[0]}` : "/warden:allow";
     const body2 = parts2.length > 0 ? parts2.join("; ") : fallbackReason || "";
     const reason2 = `[warden] ${body2} (${allowHint})`;
-    const helpLines = ["To auto-allow, add to ~/.claude/warden.yaml or .claude/warden.yaml:"];
+    const helpLines = ["To auto-allow, add to ~/.claude/warden.yaml:"];
     for (const d of relevant) {
       helpLines.push(`- Allow all \`${d.command}\` \u2192 \`/warden:allow ${d.command}\``);
       if (d.args.length > 0) {
@@ -16338,7 +16353,7 @@ function formatSystemMessage(decision, rawCommand, details, fallbackReason) {
   if (snippet) {
     const helpLines = [];
     const cmds = relevant.map((d) => `"${d.command}"`).join(", ");
-    helpLines.push(`To allow ${cmds}, add to ~/.claude/warden.yaml or .claude/warden.yaml:`);
+    helpLines.push(`To allow ${cmds}, add to ~/.claude/warden.yaml:`);
     helpLines.push(snippet);
     systemMessage = helpLines.join("\n");
   }
