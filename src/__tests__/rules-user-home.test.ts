@@ -322,4 +322,77 @@ describe('rules.ts user-scope home resolution', () => {
       fs.rmSync(cwd, { recursive: true, force: true });
     }
   });
+
+  // findConfigFile keeps scanning candidates after a parse failure (the later
+  // warden.json still loads), but the flag it returns must stay true: the
+  // user's intended warden.yaml never loaded, even though a fallback did.
+  it('flags_user_config_failed_even_when_a_later_candidate_loads', () => {
+    const fs = require('fs');
+    const cwd = fs.mkdtempSync(require('os').tmpdir() + '/warden-rules-user-home-cwd-');
+    try {
+      const userConfigDir = join(TEST_HOME, '.claude');
+      fs.mkdirSync(userConfigDir, { recursive: true });
+      // warden.yaml fails to parse; warden.json is a valid fallback candidate.
+      fs.writeFileSync(join(userConfigDir, 'warden.yaml'), 'alwaysDeny:\n  - git\n rules:\n  - command: ls\n');
+      fs.writeFileSync(join(userConfigDir, 'warden.json'), JSON.stringify({ alwaysDeny: ['whoami'] }));
+      const config = loadConfig(cwd);
+      expect(config.userConfigFailed).toBe(true);
+      // The fallback still loaded as a real layer.
+      expect(config.layers.some(layer => layer.alwaysDeny.includes('whoami'))).toBe(true);
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  // An explicit top-level `null`/`~` document is not the same as a missing or
+  // empty file: the user wrote something and it resolved to no usable
+  // mapping. Silently treating it as "missing" would return the defaults
+  // without the user's intended rules and without ever flagging the failure.
+  it('flags_an_explicit_top_level_null_user_config_as_failed', () => {
+    const fs = require('fs');
+    const cwd = fs.mkdtempSync(require('os').tmpdir() + '/warden-rules-user-home-cwd-');
+    try {
+      writeUserConfig('~\n');
+      const config = loadConfig(cwd);
+      expect(config.userConfigFailed).toBe(true);
+      expect(config.warnings?.some(w => w.message.startsWith('failed to parse config '))).toBe(true);
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  // An empty user config file is still treated as "missing", not "failed" -
+  // only an explicit null document, not the absence of content, is a failure.
+  it('does_not_flag_an_empty_user_config_file', () => {
+    const fs = require('fs');
+    const cwd = fs.mkdtempSync(require('os').tmpdir() + '/warden-rules-user-home-cwd-');
+    try {
+      writeUserConfig('');
+      const config = loadConfig(cwd);
+      expect(config.userConfigFailed).toBeFalsy();
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  // A project config that parses to a YAML list is not a usable mapping. The
+  // shared parser now warns about it (previously accepted silently) and lets
+  // candidate lookup continue to a later project config file.
+  it('warns_on_a_project_config_that_parses_to_a_list_and_tries_the_next_candidate', () => {
+    const fs = require('fs');
+    const cwd = fs.mkdtempSync(require('os').tmpdir() + '/warden-rules-user-home-cwd-');
+    try {
+      const projectConfigDir = join(cwd, '.claude');
+      fs.mkdirSync(projectConfigDir, { recursive: true });
+      fs.writeFileSync(join(projectConfigDir, 'warden.yaml'), '- git\n- ls\n');
+      fs.writeFileSync(join(projectConfigDir, 'warden.json'), JSON.stringify({ alwaysDeny: ['whoami'] }));
+      const config = loadConfig(cwd);
+      expect(config.warnings?.some(w => w.message.startsWith('failed to parse config '))).toBe(true);
+      expect(config.layers.some(layer => layer.fromProject && layer.alwaysDeny.includes('whoami'))).toBe(true);
+      // A broken project config is not a failed user config.
+      expect(config.userConfigFailed).toBeFalsy();
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
 });

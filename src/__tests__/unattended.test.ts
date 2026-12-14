@@ -1,8 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { execFileSync } from 'child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, unlinkSync } from 'fs';
 import { tmpdir } from 'os';
 import { resolve, join } from 'path';
+import { randomUUID } from 'crypto';
+import { activateYolo } from '../yolo';
 
 /**
  * WARDEN_UNATTENDED: in an unattended run (e.g. the autopilot loop) there is no
@@ -32,9 +34,10 @@ function runHook(
   command: string,
   extraEnv: Record<string, string>,
   cwd: string = sandboxHome,
+  sessionId: string = 'test-unattended',
 ): { decision: string | undefined; reason: string | undefined; exitCode: number; systemMessage: string | undefined } {
   const input = JSON.stringify({
-    session_id: 'test-unattended',
+    session_id: sessionId,
     hook_event_name: 'PreToolUse',
     tool_name: 'Bash',
     tool_input: { command },
@@ -200,5 +203,48 @@ describe('user config that fails to parse (attended hook)', () => {
     expect(ls.decision).toBe('allow');
     expect(ls.reason ?? '').not.toContain('failed to parse');
     expect(runHook('git status', ATTENDED, cwd).decision).toBe('deny');
+  });
+
+  // An ordinary ask (one the evaluator itself produced, not the allow->ask
+  // upgrade) must keep its plain systemMessage even while userConfigFailed is
+  // set - the upgrade help text ("your rules are gone") would be misleading
+  // for a reason the broken config never caused.
+  it('ordinary_ask_keeps_plain_systemMessage_despite_failed_user_config', () => {
+    const command = 'some-unknown-command --dangerous';
+    const baseline = runHook(command, ATTENDED, cwd);
+    expect(baseline.decision).toBe('ask');
+    writeUserYaml(BROKEN_USER_YAML);
+    const broken = runHook(command, ATTENDED, cwd);
+    expect(broken.decision).toBe('ask');
+    expect(broken.systemMessage).toBe(baseline.systemMessage);
+    expect(broken.systemMessage ?? '').not.toContain(UPGRADE_REASON);
+  });
+
+  // WARDEN_UNATTENDED converts ask->deny regardless of why the decision is
+  // ask - including an allow the broken-config upgrade turned into ask. An
+  // unattended run with no usable user config must deny, not hang on an ask
+  // it can never upgrade to (PRD 00100: unattended still turns ask into deny).
+  it('unattended_denies_when_broken_user_config_upgraded_allow_to_ask', () => {
+    writeUserYaml(BROKEN_USER_YAML);
+    const { decision, reason, exitCode } = runHook('ls -la', { WARDEN_UNATTENDED: '1' }, cwd);
+    expect(decision).toBe('deny');
+    expect(exitCode).toBe(2);
+    expect(reason ?? '').toContain(UPGRADE_REASON);
+  });
+
+  // A session YOLO activation must still allow despite a broken user config:
+  // the allow->ask upgrade happens before the YOLO check, but YOLO allows
+  // anything that is not a deny, so the ask it produces is still let through.
+  it('session_yolo_still_allows_despite_failed_user_config', () => {
+    writeUserYaml(BROKEN_USER_YAML);
+    const sessionId = `test-yolo-badcfg-${randomUUID()}`;
+    activateYolo(sessionId, null);
+    try {
+      const { decision, exitCode } = runHook('ls -la', ATTENDED, cwd, sessionId);
+      expect(decision).toBe('allow');
+      expect(exitCode).toBe(0);
+    } finally {
+      try { unlinkSync(join(tmpdir(), `claude-warden-yolo-${sessionId}`)); } catch { /* best-effort */ }
+    }
   });
 });

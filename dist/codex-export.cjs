@@ -13648,11 +13648,11 @@ function tryLoadFile(filePath) {
   if (!(0, import_fs2.existsSync)(filePath)) return null;
   try {
     const raw = (0, import_fs2.readFileSync)(filePath, "utf-8");
+    if (raw.trim() === "") return null;
     const parsed = filePath.endsWith(".yaml") || filePath.endsWith(".yml") ? (0, import_yaml.parse)(raw) : JSON.parse(raw);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       return parsed;
     }
-    if (parsed === null || parsed === void 0) return null;
     report(filePath, `failed to parse config ${filePath}: top level is not a mapping`);
   } catch (err) {
     report(filePath, `failed to parse config ${filePath}: ${err instanceof Error ? err.message : String(err)}`);

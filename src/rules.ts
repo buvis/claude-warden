@@ -234,13 +234,19 @@ export function loadConfig(cwd?: string): WardenConfig {
   }
 }
 
-// Returns null for a missing or empty file, 'failed' when the file does not
-// parse to a plain object.
+// Returns null for a missing or whitespace-only file, 'failed' when the file
+// parses to something other than a plain object (including an explicit
+// top-level null document).
 function tryLoadFile(filePath: string): Record<string, unknown> | 'failed' | null {
   if (!existsSync(filePath)) return null;
 
   try {
     const raw = readFileSync(filePath, 'utf-8');
+    // A blank (or whitespace-only) file is the same as no file. `yaml.parse`
+    // returns `null` for it, which is indistinguishable from an explicit
+    // top-level `null`/`~` document - so the emptiness check has to run on
+    // the raw text, not on the parsed value, before that ambiguity is lost.
+    if (raw.trim() === '') return null;
     const parsed = filePath.endsWith('.yaml') || filePath.endsWith('.yml')
       ? parseYaml(raw)
       : JSON.parse(raw);
@@ -248,7 +254,10 @@ function tryLoadFile(filePath: string): Record<string, unknown> | 'failed' | nul
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       return parsed as Record<string, unknown>;
     }
-    if (parsed === null || parsed === undefined) return null;
+    // An explicit top-level null/scalar/list document is not "missing": the
+    // user wrote something and it resolved to no usable mapping. Silently
+    // treating it as missing would return the defaults without the user's
+    // intended rules and without ever setting userConfigFailed.
     report(filePath, `failed to parse config ${filePath}: top level is not a mapping`);
   } catch (err) {
     report(filePath, `failed to parse config ${filePath}: ${err instanceof Error ? err.message : String(err)}`);
