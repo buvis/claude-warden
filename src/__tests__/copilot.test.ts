@@ -77,6 +77,18 @@ describe('Copilot CLI adapter', () => {
   });
 });
 
+describe('Copilot CLI adapter: hook package path', () => {
+  it('copilot_hook_file_points_at_the_package_name', () => {
+    const warden = JSON.parse(
+      readFileSync(resolve(__dirname, '../../.github/hooks/warden.json'), 'utf-8'),
+    );
+    const pkg = JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf-8'));
+
+    const bash = warden.hooks.preToolUse[0].bash;
+    expect(bash).toBe(`node node_modules/${pkg.name}/dist/copilot.cjs`);
+  });
+});
+
 describe('Copilot CLI adapter: private-paths gate', () => {
   let vaultDir: string;
   let projectDir: string;
