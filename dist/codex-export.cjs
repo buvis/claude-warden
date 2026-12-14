@@ -16042,7 +16042,7 @@ function buildCodexRuleRecords(config) {
   const records = [];
   for (const command of collectCandidateCommands(config)) {
     const result = wardenEvalWithConfig(command, config);
-    if (result.decision === "allow" && (TRANSPARENT_RUNNERS.has(command) || PATH_COMMANDS2.has(command) || hasRestrictingRule(config, command))) {
+    if (result.decision === "allow" && (result.reason === "Empty command" || TRANSPARENT_RUNNERS.has(command) || PATH_COMMANDS2.has(command) || hasRestrictingRule(config, command))) {
       records.push({ command, decision: "ask", reason: `${command}: depends on arguments` });
       continue;
     }
