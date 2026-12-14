@@ -633,6 +633,23 @@ describe('scanScriptCode safe-shape', () => {
     expect(scanScriptCode('fs.readFileSync("f")', 'typescript').verdict).toBe('safe');
   });
 
+  it('scans_long_type_annotation_in_linear_time', () => {
+    const code = 'const x: ' + ' '.repeat(5000) + 'z';
+    const start = Date.now();
+    const result = scanScriptCode(code, 'typescript');
+    const elapsed = Date.now() - start;
+    expect(elapsed).toBeLessThan(500);
+    expect(result.verdict).not.toBe('safe');
+  });
+
+  it('keeps_typescript_annotated_assignments_safe', () => {
+    expect(scanScriptCode('const x: number = 1', 'typescript').verdict).toBe('safe');
+    expect(scanScriptCode('let y: Array<string> = []', 'typescript').verdict).toBe('safe');
+    expect(scanScriptCode('var z: A | B = null', 'typescript').verdict).toBe('safe');
+    expect(scanScriptCode('const x = 1', 'typescript').verdict).toBe('safe');
+    expect(scanScriptCode('const x: number = foo()', 'typescript').verdict).not.toBe('safe');
+  });
+
   it('perl print is safe', () => {
     expect(scanScriptCode('print "hello\\n"', 'perl').verdict).toBe('safe');
   });
