@@ -110,7 +110,7 @@ export function formatSystemMessage(
     const reason = `[warden] ${body} (${allowHint})`;
 
     // Verbose help in systemMessage - use resolved command name for allow hints
-    const helpLines: string[] = ['To auto-allow, add to ~/.claude/warden.yaml or .claude/warden.yaml:'];
+    const helpLines: string[] = ['To auto-allow, add to ~/.claude/warden.yaml:'];
     for (const d of relevant) {
       helpLines.push(`- Allow all \`${d.command}\` → \`/warden:allow ${d.command}\``);
       if (d.args.length > 0) {
@@ -133,7 +133,7 @@ export function formatSystemMessage(
   if (snippet) {
     const helpLines: string[] = [];
     const cmds = relevant.map(d => `"${d.command}"`).join(', ');
-    helpLines.push(`To allow ${cmds}, add to ~/.claude/warden.yaml or .claude/warden.yaml:`);
+    helpLines.push(`To allow ${cmds}, add to ~/.claude/warden.yaml:`);
     helpLines.push(snippet);
     systemMessage = helpLines.join('\n');
   }
