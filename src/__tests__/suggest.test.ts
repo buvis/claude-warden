@@ -194,6 +194,65 @@ describe('allow snippets override built-in rules', () => {
   });
 });
 
+describe('deny advice chosen by cause (matchedLayer)', () => {
+  it('argpattern_deny_advice_includes_override', () => {
+    const details: CommandEvalDetail[] = [
+      { command: 'git', args: ['commit', '--no-verify', '-m', 'x'], decision: 'deny', reason: '--no-verify bypasses git hooks', matchedRule: 'git:argPattern' },
+    ];
+    const snippet = generateAllowSnippet(details);
+    expect(snippet).toContain('rules:');
+    expect(snippet).toContain('command: "git"');
+    expect(snippet).toContain('default: allow');
+    expect(snippet).toContain('override: true');
+    expect(snippet).toContain('# override: true also drops the built-in argument checks for this command.');
+  });
+
+  it('user_always_deny_advice_says_remove_entry', () => {
+    const details: CommandEvalDetail[] = [
+      { command: 'git', args: ['status'], decision: 'deny', reason: 'blocked by policy', matchedRule: 'alwaysDeny', matchedLayer: 'user' },
+    ];
+    const snippet = generateAllowSnippet(details);
+    expect(snippet).not.toContain('alwaysAllow:');
+    expect(snippet).toContain('"git" is blocked by your own alwaysDeny in ~/.claude/warden.yaml. Remove that entry to allow it.');
+
+    const projectDetails: CommandEvalDetail[] = [
+      { command: 'git', args: ['status'], decision: 'deny', reason: 'blocked by policy', matchedRule: 'alwaysDeny', matchedLayer: 'project' },
+    ];
+    const projectSnippet = generateAllowSnippet(projectDetails);
+    expect(projectSnippet).not.toContain('alwaysAllow:');
+    expect(projectSnippet).toContain('"git" is blocked by .claude/warden.yaml in this project. Remove that entry to allow it.');
+  });
+
+  it('built_in_always_deny_advice_still_allows_sudo', () => {
+    const detailsWithLayer: CommandEvalDetail[] = [
+      { command: 'sudo', args: ['apt', 'install'], decision: 'deny', reason: 'blocked by policy', matchedRule: 'alwaysDeny', matchedLayer: 'default' },
+    ];
+    expect(generateAllowSnippet(detailsWithLayer)).toContain('alwaysAllow:');
+    expect(generateAllowSnippet(detailsWithLayer)).toContain('"sudo"');
+
+    // Legacy callers (no matchedLayer at all) keep today's behavior.
+    const detailsNoLayer: CommandEvalDetail[] = [
+      { command: 'sudo', args: ['apt', 'install'], decision: 'deny', reason: 'blocked by policy', matchedRule: 'alwaysDeny' },
+    ];
+    expect(generateAllowSnippet(detailsNoLayer)).toContain('alwaysAllow:');
+    expect(generateAllowSnippet(detailsNoLayer)).toContain('"sudo"');
+  });
+
+  it('pasted_argpattern_advice_unblocks_the_command', () => {
+    const raw = 'git commit --no-verify -m x';
+    const before = evaluate(parseCommand(raw), structuredClone(DEFAULT_CONFIG));
+    expect(before.decision).toBe('deny');
+    const snippet = generateAllowSnippet(before.details);
+    const userLayer: ConfigLayer = {
+      alwaysAllow: [],
+      alwaysDeny: [],
+      rules: (parse(snippet) as { rules: CommandRule[] }).rules,
+    };
+    const config: WardenConfig = { ...structuredClone(DEFAULT_CONFIG), layers: [userLayer, ...structuredClone(DEFAULT_CONFIG.layers)] };
+    expect(evaluate(parseCommand(raw), config).decision).toBe('allow');
+  });
+});
+
 describe('generateSubcommandSnippet', () => {
   it('generates argPattern rule for sub-command', () => {
     const snippet = generateSubcommandSnippet('npx', 'clawhub');
