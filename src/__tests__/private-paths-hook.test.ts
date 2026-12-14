@@ -306,7 +306,7 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
       const elapsedMs = Date.now() - start;
 
       expect(elapsedMs).toBeLessThan(2000);
-      expect([0, 2]).toContain(exitCode);
+      expect(exitCode).toBe(0);
     });
 
     it('denies_before_a_long_chain_finishes_walking', () => {
