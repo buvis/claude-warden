@@ -7,9 +7,15 @@ import { DEFAULT_CONFIG } from './defaults';
 const BUILT_IN_RULE_COMMANDS = new Set(DEFAULT_CONFIG.layers.flatMap(l => l.rules.map(r => r.command)));
 
 function allowRuleLines(command: string): string[] {
-  const lines = [`  - command: "${command}"`, '    default: allow'];
-  if (BUILT_IN_RULE_COMMANDS.has(command)) lines.push('    override: true');
-  return lines;
+  if (BUILT_IN_RULE_COMMANDS.has(command)) {
+    return [
+      '  # override: true also drops the built-in argument checks for this command.',
+      `  - command: "${command}"`,
+      '    default: allow',
+      '    override: true',
+    ];
+  }
+  return [`  - command: "${command}"`, '    default: allow'];
 }
 
 export function generateAllowSnippet(details: CommandEvalDetail[]): string {
