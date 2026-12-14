@@ -580,3 +580,91 @@ describe('CLI: warden diagnose', () => {
     }
   });
 });
+
+// --- broken user config: a parse failure must not leave allow decisions silent ---
+
+// Same keys as BROKEN_USER_YAML, correctly indented: the near-miss that must parse.
+const VALID_USER_YAML = 'alwaysDeny:\n  - git\nrules:\n  - command: ls\n    default: allow\n';
+// One extra leading space before `rules:` makes the YAML parser throw.
+const BROKEN_USER_YAML = 'alwaysDeny:\n  - git\n rules:\n  - command: ls\n    default: allow\n';
+
+describe('CLI: warden eval with a user config that fails to parse', () => {
+  let home: string;
+  let cwd: string;
+
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'warden-badcfg-home-'));
+    // Separate cwd, so the user file is never also read as the project config.
+    cwd = mkdtempSync(join(tmpdir(), 'warden-badcfg-cwd-'));
+  });
+
+  afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
+    rmSync(cwd, { recursive: true, force: true });
+  });
+
+  function writeUserYaml(text: string): void {
+    mkdirSync(join(home, '.claude'), { recursive: true });
+    writeFileSync(join(home, '.claude', 'warden.yaml'), text);
+  }
+
+  function evalIn(command: string): { decision: string; reason: string; exitCode: number } {
+    const { stdout, exitCode } = cliWithEnv(
+      { HOME: home, USERPROFILE: home, WARDEN_UNATTENDED: '', WARDEN_YOLO: '', CLAUDE_UNATTENDED: '' },
+      'eval', '--json', '--cwd', cwd, command,
+    );
+    const output = JSON.parse(stdout);
+    return { decision: output.decision, reason: output.reason, exitCode };
+  }
+
+  it('user_config_parse_error_upgrades_allow_to_ask', () => {
+    writeUserYaml(BROKEN_USER_YAML);
+    for (const command of ['ls -la', 'cat README.md', 'ls -la | wc -l']) {
+      const result = evalIn(command);
+      expect(result.decision, command).toBe('ask');
+      expect(result.exitCode, command).toBe(1);
+      expect(result.reason, command).toContain('failed to parse');
+    }
+  });
+
+  it('user_config_parse_error_keeps_deny', () => {
+    writeUserYaml(BROKEN_USER_YAML);
+    // shutdown is a built-in always-deny: a broken config must not soften it to ask.
+    for (const command of ['shutdown -h now', 'ls -la && shutdown -h now']) {
+      const result = evalIn(command);
+      expect(result.decision, command).toBe('deny');
+      expect(result.exitCode, command).toBe(2);
+    }
+    // The user's `alwaysDeny: [git]` is lost with the parse failure. git status
+    // falls back to the built-in allow, which the broken config upgrades to ask.
+    const git = evalIn('git status');
+    expect(git.decision).toBe('ask');
+    expect(git.reason).toContain('failed to parse');
+  });
+
+  it('user_config_that_parses_to_a_list_upgrades_allow_to_ask', () => {
+    writeUserYaml('- git\n- ls\n');
+    const result = evalIn('ls -la');
+    expect(result.decision).toBe('ask');
+    expect(result.reason).toContain('failed to parse');
+  });
+
+  it('missing_user_config_is_not_a_failed_config', () => {
+    // No <home>/.claude at all: built-in defaults apply unchanged.
+    const ls = evalIn('ls -la');
+    expect(ls.decision).toBe('allow');
+    expect(ls.exitCode).toBe(0);
+    expect(ls.reason).not.toContain('failed to parse');
+    expect(evalIn('git status').decision).toBe('allow');
+    expect(evalIn('shutdown -h now').decision).toBe('deny');
+  });
+
+  it('valid_user_config_is_not_a_failed_config', () => {
+    writeUserYaml(VALID_USER_YAML);
+    const ls = evalIn('ls -la');
+    expect(ls.decision).toBe('allow');
+    expect(ls.reason).not.toContain('failed to parse');
+    // Proves the uncorrupted fixture loads: its alwaysDeny now applies.
+    expect(evalIn('git status').decision).toBe('deny');
+  });
+});

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { execFileSync } from 'child_process';
-import { mkdtempSync, rmSync } from 'fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { resolve, join } from 'path';
 
@@ -31,13 +31,14 @@ afterEach(() => {
 function runHook(
   command: string,
   extraEnv: Record<string, string>,
-): { decision: string | undefined; exitCode: number } {
+  cwd: string = sandboxHome,
+): { decision: string | undefined; reason: string | undefined; exitCode: number } {
   const input = JSON.stringify({
     session_id: 'test-unattended',
     hook_event_name: 'PreToolUse',
     tool_name: 'Bash',
     tool_input: { command },
-    cwd: sandboxHome,
+    cwd,
     permission_mode: 'default',
   });
   const env = {
@@ -62,12 +63,15 @@ function runHook(
     exitCode = err.status ?? 1;
   }
   let decision: string | undefined;
+  let reason: string | undefined;
   try {
-    decision = JSON.parse(stdout)?.hookSpecificOutput?.permissionDecision;
+    const output = JSON.parse(stdout)?.hookSpecificOutput;
+    decision = output?.permissionDecision;
+    reason = output?.permissionDecisionReason;
   } catch {
     decision = undefined;
   }
-  return { decision, exitCode };
+  return { decision, reason, exitCode };
 }
 
 describe('WARDEN_UNATTENDED ask->deny gate', () => {
@@ -102,5 +106,61 @@ describe('WARDEN_UNATTENDED ask->deny gate', () => {
     const { decision, exitCode } = runHook('shutdown -h now', { WARDEN_UNATTENDED: '1' });
     expect(decision).toBe('deny');
     expect(exitCode).toBe(2);
+  });
+});
+
+describe('user config that fails to parse (attended hook)', () => {
+  // One extra leading space before `rules:` makes the YAML parser throw.
+  const BROKEN_USER_YAML = 'alwaysDeny:\n  - git\n rules:\n  - command: ls\n    default: allow\n';
+  const VALID_USER_YAML = 'alwaysDeny:\n  - git\nrules:\n  - command: ls\n    default: allow\n';
+  const ATTENDED = { WARDEN_UNATTENDED: '', CLAUDE_UNATTENDED: '' };
+  let cwd: string;
+
+  beforeEach(() => {
+    // Separate cwd, so the user file is never also read as the project config.
+    cwd = mkdtempSync(join(tmpdir(), 'warden-badcfg-hook-cwd-'));
+  });
+
+  afterEach(() => {
+    rmSync(cwd, { recursive: true, force: true });
+  });
+
+  function writeUserYaml(text: string): void {
+    mkdirSync(join(sandboxHome, '.claude'), { recursive: true });
+    writeFileSync(join(sandboxHome, '.claude', 'warden.yaml'), text);
+  }
+
+  it('user_config_parse_error_upgrades_allow_to_ask', () => {
+    writeUserYaml(BROKEN_USER_YAML);
+    for (const command of ['ls -la', 'cat README.md', 'git status']) {
+      const { decision, reason, exitCode } = runHook(command, ATTENDED, cwd);
+      expect(decision, command).toBe('ask');
+      expect(exitCode, command).toBe(0);
+      expect(reason, command).toContain('failed to parse');
+    }
+  });
+
+  it('user_config_parse_error_keeps_deny', () => {
+    writeUserYaml(BROKEN_USER_YAML);
+    for (const command of ['shutdown -h now', 'ls -la && shutdown -h now']) {
+      const { decision, exitCode } = runHook(command, ATTENDED, cwd);
+      expect(decision, command).toBe('deny');
+      expect(exitCode, command).toBe(2);
+    }
+  });
+
+  it('missing_user_config_is_not_a_failed_config', () => {
+    const { decision, reason, exitCode } = runHook('ls -la', ATTENDED, cwd);
+    expect(decision).toBe('allow');
+    expect(exitCode).toBe(0);
+    expect(reason ?? '').not.toContain('failed to parse');
+  });
+
+  it('valid_user_config_is_not_a_failed_config', () => {
+    writeUserYaml(VALID_USER_YAML);
+    const ls = runHook('ls -la', ATTENDED, cwd);
+    expect(ls.decision).toBe('allow');
+    expect(ls.reason ?? '').not.toContain('failed to parse');
+    expect(runHook('git status', ATTENDED, cwd).decision).toBe('deny');
   });
 });

@@ -218,4 +218,68 @@ describe('rules.ts user-scope home resolution', () => {
       fs.rmSync(cwd, { recursive: true, force: true });
     }
   });
+
+  it('flags_user_config_that_exists_but_fails_to_parse', () => {
+    const fs = require('fs');
+    const cwd = fs.mkdtempSync(require('os').tmpdir() + '/warden-rules-user-home-cwd-');
+    try {
+      const failing: Array<[string, string]> = [
+        // bad indentation: one extra leading space before `rules:`
+        ['bad-indent', 'alwaysDeny:\n  - git\n rules:\n  - command: ls\n'],
+        // parses, but to a list, not a plain object
+        ['bare-list', '- git\n- ls\n'],
+        // parses, but to a scalar, not a plain object
+        ['bare-scalar', 'just a string\n'],
+      ];
+      for (const [label, yaml] of failing) {
+        writeUserConfig(yaml);
+        expect(loadConfig(cwd).userConfigFailed, label).toBe(true);
+      }
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('flags_user_json_config_that_fails_to_parse', () => {
+    const fs = require('fs');
+    const cwd = fs.mkdtempSync(require('os').tmpdir() + '/warden-rules-user-home-cwd-');
+    try {
+      const userConfigDir = join(TEST_HOME, '.claude');
+      fs.mkdirSync(userConfigDir, { recursive: true });
+      fs.writeFileSync(join(userConfigDir, 'warden.json'), '{"alwaysDeny": ["git"');
+      expect(loadConfig(cwd).userConfigFailed).toBe(true);
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('does_not_flag_a_missing_or_valid_user_config', () => {
+    const fs = require('fs');
+    const cwd = fs.mkdtempSync(require('os').tmpdir() + '/warden-rules-user-home-cwd-');
+    try {
+      // No <home>/.claude at all.
+      expect(fs.existsSync(join(TEST_HOME, '.claude'))).toBe(false);
+      const missing = loadConfig(cwd);
+      expect(missing.userConfigFailed).toBeFalsy();
+
+      // The bad-indent fixture with correct indentation parses fine.
+      writeUserConfig('alwaysDeny:\n  - git\nrules:\n  - command: ls\n');
+      const valid = loadConfig(cwd);
+      expect(valid.userConfigFailed).toBeFalsy();
+      expect(valid.layers.some(layer => layer.alwaysDeny.includes('git'))).toBe(true);
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('does_not_flag_a_broken_project_config_as_a_failed_user_config', () => {
+    const fs = require('fs');
+    const cwd = fs.mkdtempSync(require('os').tmpdir() + '/warden-rules-user-home-cwd-');
+    try {
+      writeProjectConfig(cwd, 'alwaysDeny:\n  - git\n rules:\n  - command: ls\n');
+      expect(loadConfig(cwd).userConfigFailed).toBeFalsy();
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
 });

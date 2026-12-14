@@ -161,3 +161,67 @@ describe('Copilot CLI adapter: private-paths gate', () => {
     expect(readAuditLines()).toHaveLength(0);
   });
 });
+
+describe('Copilot CLI adapter: user config that fails to parse', () => {
+  // One extra leading space before `rules:` makes the YAML parser throw.
+  const BROKEN_USER_YAML = 'alwaysDeny:\n  - git\n rules:\n  - command: ls\n    default: allow\n';
+  const VALID_USER_YAML = 'alwaysDeny:\n  - git\nrules:\n  - command: ls\n    default: allow\n';
+  let home: string;
+  let cwd: string;
+
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'warden-badcfg-copilot-home-'));
+    cwd = mkdtempSync(join(tmpdir(), 'warden-badcfg-copilot-cwd-'));
+  });
+
+  afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
+    rmSync(cwd, { recursive: true, force: true });
+  });
+
+  function writeUserYaml(text: string): void {
+    mkdirSync(join(home, '.claude'), { recursive: true });
+    writeFileSync(join(home, '.claude', 'warden.yaml'), text);
+  }
+
+  function decide(command: string) {
+    const { stdout } = copilot('bash', command, cwd, {
+      HOME: home,
+      USERPROFILE: home,
+      WARDEN_UNATTENDED: '',
+      WARDEN_YOLO: '',
+      CLAUDE_UNATTENDED: '',
+    });
+    return parseCopilotOutput(stdout);
+  }
+
+  it('user_config_parse_error_upgrades_allow_to_ask', () => {
+    writeUserYaml(BROKEN_USER_YAML);
+    for (const command of ['ls -la', 'cat README.md', 'git status']) {
+      const output = decide(command);
+      expect(output.permissionDecision, command).toBe('ask');
+      expect(output.permissionDecisionReason, command).toContain('failed to parse');
+    }
+  });
+
+  it('user_config_parse_error_keeps_deny', () => {
+    writeUserYaml(BROKEN_USER_YAML);
+    for (const command of ['shutdown -h now', 'ls -la && shutdown -h now']) {
+      expect(decide(command).permissionDecision, command).toBe('deny');
+    }
+  });
+
+  it('missing_user_config_is_not_a_failed_config', () => {
+    const output = decide('ls -la');
+    expect(output.permissionDecision).toBe('allow');
+    expect(output.permissionDecisionReason).not.toContain('failed to parse');
+  });
+
+  it('valid_user_config_is_not_a_failed_config', () => {
+    writeUserYaml(VALID_USER_YAML);
+    const output = decide('ls -la');
+    expect(output.permissionDecision).toBe('allow');
+    expect(output.permissionDecisionReason).not.toContain('failed to parse');
+    expect(decide('git status').permissionDecision).toBe('deny');
+  });
+});
