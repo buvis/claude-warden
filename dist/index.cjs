@@ -16042,12 +16042,15 @@ function unwrapCommandBuiltin(name, args) {
   return [name, args];
 }
 var scopedAlwaysPolicy = ({ cmd, config }) => {
-  for (const layer of config.layers) {
+  const lastIndex = config.layers.length - 1;
+  for (let i = 0; i < config.layers.length; i++) {
+    const layer = config.layers[i];
+    const matchedLayer = layer.fromProject ? "project" : i === lastIndex ? "default" : "user";
     if (layer.alwaysDeny.some((pattern) => commandMatchesName(cmd, pattern))) {
-      return { command: cmd.command, args: cmd.args, decision: "deny", reason: "blocked by policy", matchedRule: "alwaysDeny" };
+      return { command: cmd.command, args: cmd.args, decision: "deny", reason: "blocked by policy", matchedRule: "alwaysDeny", matchedLayer };
     }
     if (layer.alwaysAllow.some((pattern) => commandMatchesName(cmd, pattern))) {
-      return { command: cmd.command, args: cmd.args, decision: "allow", reason: "safe", matchedRule: "alwaysAllow" };
+      return { command: cmd.command, args: cmd.args, decision: "allow", reason: "safe", matchedRule: "alwaysAllow", matchedLayer };
     }
   }
   return null;
@@ -16348,13 +16351,26 @@ function allowRuleLines(command) {
   }
   return [`  - command: "${command}"`, "    default: allow"];
 }
+function blockedByOwnPolicyMessage(cmd, layer) {
+  return layer === "project" ? `"${cmd}" is blocked by .claude/warden.yaml in this project. Remove that entry to allow it.` : `"${cmd}" is blocked by your own alwaysDeny in ~/.claude/warden.yaml. Remove that entry to allow it.`;
+}
 function generateAllowSnippet(details) {
   const lines = [];
   const alwaysAllowCmds = [];
   const ruleCmds = [];
+  const blockedMessages = [];
   for (const d of details) {
     if (d.decision === "allow") continue;
-    if (d.matchedRule === "alwaysDeny" || d.matchedRule === "default") {
+    if (d.matchedRule === "alwaysDeny") {
+      if (d.matchedLayer === "user" || d.matchedLayer === "project") {
+        const msg = blockedByOwnPolicyMessage(d.command, d.matchedLayer);
+        if (!blockedMessages.includes(msg)) blockedMessages.push(msg);
+        continue;
+      }
+      if (!alwaysAllowCmds.includes(d.command)) {
+        alwaysAllowCmds.push(d.command);
+      }
+    } else if (d.matchedRule === "default") {
       if (!alwaysAllowCmds.includes(d.command)) {
         alwaysAllowCmds.push(d.command);
       }
@@ -16363,6 +16379,9 @@ function generateAllowSnippet(details) {
         ruleCmds.push(d.command);
       }
     }
+  }
+  for (const msg of blockedMessages) {
+    lines.push(msg);
   }
   if (alwaysAllowCmds.length > 0) {
     lines.push("alwaysAllow:");
@@ -16410,8 +16429,11 @@ function formatSystemMessage(decision, rawCommand, details, fallbackReason) {
   let systemMessage;
   if (snippet) {
     const helpLines = [];
-    const cmds = relevant.map((d) => `"${d.command}"`).join(", ");
-    helpLines.push(`To allow ${cmds}, add to ~/.claude/warden.yaml:`);
+    const hasYamlSnippet = snippet.includes("alwaysAllow:") || snippet.includes("rules:");
+    if (hasYamlSnippet) {
+      const cmds = relevant.map((d) => `"${d.command}"`).join(", ");
+      helpLines.push(`To allow ${cmds}, add to ~/.claude/warden.yaml:`);
+    }
     helpLines.push(snippet);
     systemMessage = helpLines.join("\n");
   }

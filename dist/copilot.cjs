@@ -15964,12 +15964,15 @@ function unwrapCommandBuiltin(name, args) {
   return [name, args];
 }
 var scopedAlwaysPolicy = ({ cmd, config }) => {
-  for (const layer of config.layers) {
+  const lastIndex = config.layers.length - 1;
+  for (let i = 0; i < config.layers.length; i++) {
+    const layer = config.layers[i];
+    const matchedLayer = layer.fromProject ? "project" : i === lastIndex ? "default" : "user";
     if (layer.alwaysDeny.some((pattern) => commandMatchesName(cmd, pattern))) {
-      return { command: cmd.command, args: cmd.args, decision: "deny", reason: "blocked by policy", matchedRule: "alwaysDeny" };
+      return { command: cmd.command, args: cmd.args, decision: "deny", reason: "blocked by policy", matchedRule: "alwaysDeny", matchedLayer };
     }
     if (layer.alwaysAllow.some((pattern) => commandMatchesName(cmd, pattern))) {
-      return { command: cmd.command, args: cmd.args, decision: "allow", reason: "safe", matchedRule: "alwaysAllow" };
+      return { command: cmd.command, args: cmd.args, decision: "allow", reason: "safe", matchedRule: "alwaysAllow", matchedLayer };
     }
   }
   return null;
