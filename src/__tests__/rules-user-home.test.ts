@@ -63,6 +63,43 @@ describe('rules.ts user-scope home resolution', () => {
     }
   });
 
+  it('expands_home_token_in_audit_path', () => {
+    const fs = require('fs');
+    const cwd = fs.mkdtempSync(require('os').tmpdir() + '/warden-rules-user-home-cwd-');
+    try {
+      const cases: Array<[string, string]> = [
+        ['~/.claude/warden-audit.jsonl', join(TEST_HOME, '.claude', 'warden-audit.jsonl')],
+        ['$HOME/x.jsonl', join(TEST_HOME, 'x.jsonl')],
+        ['${HOME}/x.jsonl', join(TEST_HOME, 'x.jsonl')],
+      ];
+      for (const [input, expected] of cases) {
+        writeUserConfig(`auditPath: ${input}\n`);
+        const config = loadConfig(cwd);
+        expect(config.auditPath).toBe(expected);
+      }
+      writeUserConfig(`auditPath: ~\n`);
+      const bareConfig = loadConfig(cwd);
+      expect(bareConfig.auditPath).toBe(TEST_HOME);
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('leaves_other_audit_paths_unchanged', () => {
+    const fs = require('fs');
+    const cwd = fs.mkdtempSync(require('os').tmpdir() + '/warden-rules-user-home-cwd-');
+    try {
+      const cases = ['/abs/x.jsonl', 'rel/x.jsonl', '~other/x.jsonl'];
+      for (const input of cases) {
+        writeUserConfig(`auditPath: ${input}\n`);
+        const config = loadConfig(cwd);
+        expect(config.auditPath).toBe(input);
+      }
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   it('project_cannot_grant_itself_the_hatch', () => {
     const fs = require('fs');
     const cwd = fs.mkdtempSync(require('os').tmpdir() + '/warden-rules-user-home-cwd-');
