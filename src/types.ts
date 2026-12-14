@@ -193,6 +193,9 @@ export interface WardenConfig {
   tempScriptDir?: string;
   privatePaths?: import('./private-paths').PrivatePathsConfig;
   warnings?: ConfigWarning[];
+  /** Set when a user config file exists but fails to parse to a plain object.
+   *  Every allow decision is then upgraded to ask. */
+  userConfigFailed?: boolean;
 }
 
 export interface EvalResult {

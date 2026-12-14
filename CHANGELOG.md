@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- **config**: while the user warden.yaml fails to parse, allow decisions become ask and the hook says why, instead of silently dropping the user's rules
 - **private-paths**: walk long command chains in linear time so the hook answers inside its timeout
 - **copilot**: the shipped hook file now points at the scoped package path, so it starts after an npm install
 - **audit**: expand a leading ~ or $HOME in auditPath so entries are written instead of dropped

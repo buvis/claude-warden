@@ -158,14 +158,19 @@ function filterProjectTargetPolicies(policies: TargetPolicy[]): TargetPolicy[] {
 function findConfigFile(
   paths: string[],
   isProject: boolean,
-): { path: string; raw: Record<string, unknown>; layer: ConfigLayer } | null {
+): { found: { path: string; raw: Record<string, unknown>; layer: ConfigLayer } | null; failed: boolean } {
+  let failed = false;
   for (const configPath of paths) {
     currentFile = configPath;
     currentIsProject = isProject;
     const raw = tryLoadFile(configPath);
-    if (raw) return { path: configPath, raw, layer: extractLayer(raw) };
+    if (raw === 'failed') {
+      failed = true;
+    } else if (raw) {
+      return { found: { path: configPath, raw, layer: extractLayer(raw) }, failed };
+    }
   }
-  return null;
+  return { found: null, failed };
 }
 
 export function loadConfig(cwd?: string): WardenConfig {
@@ -175,9 +180,10 @@ export function loadConfig(cwd?: string): WardenConfig {
     const config = structuredClone(DEFAULT_CONFIG);
     const defaultLayer = config.layers[0];
 
-    const userResult = findConfigFile(USER_CONFIG_PATHS, false);
+    const { found: userResult, failed: userConfigFailed } = findConfigFile(USER_CONFIG_PATHS, false);
+    if (userConfigFailed) config.userConfigFailed = true;
     const projectPaths = cwd ? PROJECT_CONFIG_NAMES.map(n => join(cwd, n)) : [];
-    const workspaceResult = findConfigFile(projectPaths, true);
+    const { found: workspaceResult } = findConfigFile(projectPaths, true);
 
     // Reset provenance to the user file before resolving the hatch: the
     // `findConfigFile(projectPaths, true)` call just above left module state
@@ -228,7 +234,9 @@ export function loadConfig(cwd?: string): WardenConfig {
   }
 }
 
-function tryLoadFile(filePath: string): Record<string, unknown> | null {
+// Returns null for a missing or empty file, 'failed' when the file does not
+// parse to a plain object.
+function tryLoadFile(filePath: string): Record<string, unknown> | 'failed' | null {
   if (!existsSync(filePath)) return null;
 
   try {
@@ -237,13 +245,15 @@ function tryLoadFile(filePath: string): Record<string, unknown> | null {
       ? parseYaml(raw)
       : JSON.parse(raw);
 
-    if (parsed && typeof parsed === 'object') {
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       return parsed as Record<string, unknown>;
     }
+    if (parsed === null || parsed === undefined) return null;
+    report(filePath, `failed to parse config ${filePath}: top level is not a mapping`);
   } catch (err) {
     report(filePath, `failed to parse config ${filePath}: ${err instanceof Error ? err.message : String(err)}`);
   }
-  return null;
+  return 'failed';
 }
 
 // Validates and filters a rule's argPatterns, dropping (with one warning each,

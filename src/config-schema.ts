@@ -129,6 +129,7 @@ export const LEGACY_TOP_LEVEL_KEYS: ReadonlySet<string> = new Set([
 export const WARDEN_CONFIG_FIELD_ORIGIN: Record<keyof WardenConfig, 'raw' | 'layer' | 'runtime'> = {
   layers: 'layer',
   warnings: 'runtime',
+  userConfigFailed: 'runtime',
   trustedRemotes: 'raw',
   targetPolicies: 'raw',
   trustedContextOverrides: 'raw',
