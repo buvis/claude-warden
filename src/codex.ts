@@ -17,7 +17,33 @@ function quote(value: string): string {
   return JSON.stringify(value);
 }
 
-function collectCandidateCommands(config: WardenConfig): string[] {
+// Codex prefix rules match the name alone, so a runner that delegates to an
+// inner command must never be exported as allow.
+const TRANSPARENT_RUNNERS = new Set([
+  'env', 'time', 'nice', 'nohup', 'timeout', 'watch', 'command', 'xargs', 'find', 'uv', 'npx', 'bunx', 'pnpx',
+]);
+
+// Warden checks the path arguments of these commands against target policies
+// and the write scope (mirrors PATH_COMMANDS in targets.ts), so never allow them by name.
+const PATH_COMMANDS = new Set(['rm', 'chmod', 'chown', 'cp', 'mv', 'tee', 'mkdir', 'rmdir', 'touch', 'ln']);
+
+// Codex has no glob patterns, so a glob name expands to these known names.
+const KNOWN_GLOB_EXPANSIONS = [
+  'mkfs.bfs', 'mkfs.btrfs', 'mkfs.cramfs', 'mkfs.exfat', 'mkfs.ext2', 'mkfs.ext3', 'mkfs.ext4',
+  'mkfs.f2fs', 'mkfs.fat', 'mkfs.minix', 'mkfs.msdos', 'mkfs.ntfs', 'mkfs.vfat', 'mkfs.xfs',
+];
+
+function isGlob(name: string): boolean {
+  return /[*?]/.test(name);
+}
+
+function expandGlob(glob: string): string[] {
+  const source = glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
+  const regex = new RegExp(`^${source}$`);
+  return KNOWN_GLOB_EXPANSIONS.filter(n => regex.test(n));
+}
+
+function collectNames(config: WardenConfig): string[] {
   const names = new Set<string>();
   for (const layer of config.layers) {
     for (const name of layer.alwaysAllow) names.add(name);
@@ -32,10 +58,29 @@ function collectCandidateCommands(config: WardenConfig): string[] {
     .sort();
 }
 
+function collectCandidateCommands(config: WardenConfig): string[] {
+  const names = new Set<string>();
+  for (const name of collectNames(config)) {
+    for (const expanded of isGlob(name) ? expandGlob(name) : [name]) names.add(expanded);
+  }
+  return [...names].sort();
+}
+
+// Allow only when no layer could ask or deny for some arguments.
+function hasRestrictingRule(config: WardenConfig, command: string): boolean {
+  return config.layers.some(layer =>
+    layer.rules.some(rule => rule.command === command && (rule.default !== 'allow' || (rule.argPatterns ?? []).length > 0)),
+  );
+}
+
 export function buildCodexRuleRecords(config: WardenConfig): CodexRuleRecord[] {
   const records: CodexRuleRecord[] = [];
   for (const command of collectCandidateCommands(config)) {
     const result = wardenEvalWithConfig(command, config);
+    if (result.decision === 'allow' && (TRANSPARENT_RUNNERS.has(command) || PATH_COMMANDS.has(command) || hasRestrictingRule(config, command))) {
+      records.push({ command, decision: 'ask', reason: `${command}: depends on arguments` });
+      continue;
+    }
     records.push({
       command,
       decision: result.decision,
@@ -51,6 +96,10 @@ export function generateCodexRules(config: WardenConfig): string {
     '# Regenerate with: pnpm codex:export-rules',
     '',
   ];
+
+  for (const name of collectNames(config)) {
+    if (isGlob(name) && expandGlob(name).length === 0) lines.push(`# skipped glob: ${name}`);
+  }
 
   for (const record of buildCodexRuleRecords(config)) {
     lines.push(
