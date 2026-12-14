@@ -15213,8 +15213,8 @@ var SAFE_SHAPE_PATTERNS = {
   ],
   typescript: [
     /^console\.(log|error|warn|info|debug)\s*\(/,
-    /^(const|let|var)\s+\w+(:\s?[\w.<>[\]|,]+(?:\s[\w.<>[\]|,]+)*)?\s*=\s*[^()]*$/,
-    // no-call assignment, optional type annotation (no parens in RHS); type tokens separated by exactly one space to avoid adjacent space-matching quantifiers
+    /^(const|let|var)\s+\w+(?: *: *[\w.<>[\]|,]+(?: +[\w.<>[\]|,]+)*)? *=[^()]*$/,
+    // no-call assignment, optional type annotation (no parens in RHS); literal spaces only (never \s) around ':' and between type tokens to preserve the pre-00094 whitespace language without adjacent quantifiers matching the same class
     /^(import|export)\s/,
     /\bJSON\.(parse|stringify)\s*\(/,
     /\.(readFileSync|readFile)\s*\(/
@@ -15977,7 +15977,47 @@ function toCodexDecision(decision) {
 function quote(value) {
   return JSON.stringify(value);
 }
-function collectCandidateCommands(config) {
+var TRANSPARENT_RUNNERS = /* @__PURE__ */ new Set([
+  "env",
+  "time",
+  "nice",
+  "nohup",
+  "timeout",
+  "watch",
+  "command",
+  "xargs",
+  "find",
+  "uv",
+  "npx",
+  "bunx",
+  "pnpx"
+]);
+var PATH_COMMANDS2 = /* @__PURE__ */ new Set(["rm", "chmod", "chown", "cp", "mv", "tee", "mkdir", "rmdir", "touch", "ln"]);
+var KNOWN_GLOB_EXPANSIONS = [
+  "mkfs.bfs",
+  "mkfs.btrfs",
+  "mkfs.cramfs",
+  "mkfs.exfat",
+  "mkfs.ext2",
+  "mkfs.ext3",
+  "mkfs.ext4",
+  "mkfs.f2fs",
+  "mkfs.fat",
+  "mkfs.minix",
+  "mkfs.msdos",
+  "mkfs.ntfs",
+  "mkfs.vfat",
+  "mkfs.xfs"
+];
+function isGlob(name) {
+  return /[*?]/.test(name);
+}
+function expandGlob(glob) {
+  const source = glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+  const regex = new RegExp(`^${source}$`);
+  return KNOWN_GLOB_EXPANSIONS.filter((n) => regex.test(n));
+}
+function collectNames(config) {
   const names = /* @__PURE__ */ new Set();
   for (const layer of config.layers) {
     for (const name of layer.alwaysAllow) names.add(name);
@@ -15986,10 +16026,26 @@ function collectCandidateCommands(config) {
   }
   return [...names].map((n) => n.trim()).filter((n) => n.length > 0 && !/\s/.test(n)).sort();
 }
+function collectCandidateCommands(config) {
+  const names = /* @__PURE__ */ new Set();
+  for (const name of collectNames(config)) {
+    for (const expanded of isGlob(name) ? expandGlob(name) : [name]) names.add(expanded);
+  }
+  return [...names].sort();
+}
+function hasRestrictingRule(config, command) {
+  return config.layers.some(
+    (layer) => layer.rules.some((rule) => rule.command === command && (rule.default !== "allow" || (rule.argPatterns ?? []).length > 0))
+  );
+}
 function buildCodexRuleRecords(config) {
   const records = [];
   for (const command of collectCandidateCommands(config)) {
     const result = wardenEvalWithConfig(command, config);
+    if (result.decision === "allow" && (TRANSPARENT_RUNNERS.has(command) || PATH_COMMANDS2.has(command) || hasRestrictingRule(config, command))) {
+      records.push({ command, decision: "ask", reason: `${command}: depends on arguments` });
+      continue;
+    }
     records.push({
       command,
       decision: result.decision,
@@ -16004,6 +16060,9 @@ function generateCodexRules(config) {
     "# Regenerate with: pnpm codex:export-rules",
     ""
   ];
+  for (const name of collectNames(config)) {
+    if (isGlob(name) && expandGlob(name).length === 0) lines.push(`# skipped glob: ${name}`);
+  }
   for (const record of buildCodexRuleRecords(config)) {
     lines.push(
       `prefix_rule(pattern = [${quote(record.command)}], decision = ${quote(toCodexDecision(record.decision))}, justification = ${quote(`Warden: ${record.reason}`)})`
