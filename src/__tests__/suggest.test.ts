@@ -247,6 +247,26 @@ describe('formatSystemMessage', () => {
   });
 });
 
+describe('suggest_advice_names_user_config_only', () => {
+  it('ask systemMessage for sudo ls names only the user-level warden.yaml', () => {
+    const { systemMessage } = formatSystemMessage('ask', 'sudo ls', [
+      { command: 'sudo', args: ['ls'], decision: 'ask', reason: 'unknown command', matchedRule: 'default' },
+    ], 'fallback reason');
+    expect(systemMessage).toContain('~/.claude/warden.yaml');
+    expect(systemMessage).not.toContain(' or .claude/warden.yaml');
+  });
+
+  it('deny systemMessage for terraform apply names only the user-level warden.yaml', () => {
+    const { systemMessage } = formatSystemMessage('deny', 'terraform apply', [
+      { command: 'terraform', args: ['apply'], decision: 'deny', reason: 'modifies infrastructure', matchedRule: 'terraform:argPattern' },
+    ], 'fallback reason');
+    if (systemMessage) {
+      expect(systemMessage).toContain('~/.claude/warden.yaml');
+      expect(systemMessage).not.toContain(' or .claude/warden.yaml');
+    }
+  });
+});
+
 describe('formatSuggestionReport', () => {
   // Helpers to build AskGroup fixtures
   function makeGroup(overrides: Partial<AskGroup> & Pick<AskGroup, 'command' | 'argShape' | 'count'>): AskGroup {
