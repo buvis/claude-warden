@@ -483,15 +483,13 @@ export function commandPrivateHit(
   // The running set is built once while walking the chain (linear in the
   // number of commands) instead of re-slicing and re-deduping `bases` for
   // every command, which cost n(n+1)/2 work on an n-command chain.
-  const seenBases: (string | null)[] = [];
-  const seenBasesSet = new Set<string | null>();
+  const seenBases = new Set<string | null>();
   const hitFromAnyBase = (cmd: ParsedCommand, i: number) => {
-    const base = bases[i];
-    if (!seenBasesSet.has(base)) {
-      seenBasesSet.add(base);
-      seenBases.push(base);
+    seenBases.add(bases[i]);
+    for (const b of seenBases) {
+      if (singleCommandHit(cmd, b, config, env)) return true;
     }
-    return seenBases.some(b => singleCommandHit(cmd, b, config, env));
+    return false;
   };
   // A command substitution is classified from the session `cwd` regardless of
   // any `cd` the enclosing command chain already executed. Known gap (PRD
