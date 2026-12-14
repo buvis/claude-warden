@@ -2249,6 +2249,33 @@ describe('evaluator', () => {
       });
       expect(r.details.some(d => d.matchedRule === 'tempDirRm')).toBe(false);
     });
+
+    // R8/R14: the SAME command and SAME base config as the deny case directly
+    // above - only the argPattern's match condition differs (it targets a
+    // different target name than this invocation uses) - proving the
+    // auto-allow layer's anyRuleDenies check is pattern-sensitive, not just
+    // default-sensitive: a non-matching deny argPattern must not block the
+    // auto-allow the way the matching one above does.
+    it('still auto-allows rm -rf in temp dir when the argPattern deny does not match this invocation', () => {
+      const argDenyLayer: ConfigLayer = {
+        alwaysAllow: [],
+        alwaysDeny: [],
+        rules: [{
+          command: 'rm',
+          default: 'ask',
+          argPatterns: [{
+            description: 'deny recursive force',
+            decision: 'deny',
+            match: { argsMatch: ['-rf other-target'] },
+          }],
+        }],
+      };
+      const r = evalWith('cd /tmp && rm -rf foo', {
+        layers: [argDenyLayer, ...DEFAULT_CONFIG.layers],
+      });
+      expect(r.decision).toBe('allow');
+      expect(r.details.some(d => d.matchedRule === 'tempDirRm')).toBe(true);
+    });
   });
 });
 
