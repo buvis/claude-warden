@@ -19,6 +19,7 @@ import {
 } from './config-schema';
 import { parsePrivatePaths } from './private-paths';
 import { realpathLenient } from './write-scope';
+import { DECISION_RANK } from './decision-rank';
 
 const VALID_DECISIONS = new Set(['allow', 'deny', 'ask']);
 function isValidDecision(value: string): value is 'allow' | 'deny' | 'ask' {
@@ -108,10 +109,10 @@ function filterProjectLayer(layer: ConfigLayer): ConfigLayer {
 function filterProjectTargetPolicies(policies: TargetPolicy[]): TargetPolicy[] {
   return policies
     .filter(p => p.decision !== 'allow')
-    .map(policy => {
+    .map((policy, i) => {
       const { allowAll, commands, ...rest } = policy;
       if (commands !== undefined) {
-        report('targetPolicies', `targetPolicies entry's "commands" field is ignored in project config (narrows scope; use the default command set instead)`);
+        report('targetPolicies', `targetPolicies[${i}]'s "commands" field is ignored in project config (narrows scope; use the default command set instead)`);
       }
       return { ...rest, fromProject: true } as TargetPolicy;
     });
@@ -202,6 +203,42 @@ function tryLoadFile(filePath: string): Record<string, unknown> | null {
   return null;
 }
 
+// Validates and filters a rule's argPatterns, dropping (with one warning each,
+// naming the pattern's ORIGINAL index in the source array) null entries, scalar
+// entries, and object entries with no usable "match". A surviving object entry
+// gets the same validation extractLayer always ran: scanKeys against
+// KNOWN_ARG_PATTERN_KEYS, decision coercion to "ask" when missing/invalid, and
+// the nested match/argCount key scan.
+function filterArgPatterns(patterns: unknown[], rulePath: string, command: unknown): unknown[] {
+  const kept: unknown[] = [];
+  for (let originalIndex = 0; originalIndex < patterns.length; originalIndex++) {
+    const pattern = patterns[originalIndex];
+    const patPath = `${rulePath}.argPatterns[${originalIndex}]`;
+    if (!pattern || typeof pattern !== 'object') {
+      report(patPath, `argPattern for "${command}" is not an object, dropping the pattern`);
+      continue;
+    }
+    const pat = pattern as Record<string, unknown>;
+    scanKeys(pat, KNOWN_ARG_PATTERN_KEYS, patPath);
+    if (pat.match === undefined || typeof pat.match !== 'object' || pat.match === null || Array.isArray(pat.match)) {
+      report(`${patPath}.match`, `argPattern for "${command}" has no "match", dropping the pattern`);
+      continue;
+    }
+    // A missing decision would evaluate as undefined, which reads as allow.
+    if (!isValidDecision(pat.decision as string)) {
+      report(`${patPath}.decision`, `missing or invalid pattern decision "${pat.decision}" for "${command}", using "ask"`);
+      pat.decision = 'ask';
+    }
+    const matchObj = pat.match as Record<string, unknown>;
+    scanKeys(matchObj, KNOWN_MATCH_CONDITION_KEYS, `${patPath}.match`);
+    if (matchObj.argCount && typeof matchObj.argCount === 'object') {
+      scanKeys(matchObj.argCount as Record<string, unknown>, KNOWN_ARG_COUNT_KEYS, `${patPath}.match.argCount`);
+    }
+    kept.push(pattern);
+  }
+  return kept;
+}
+
 function extractLayer(
   raw: Record<string, unknown>,
   pathPrefix?: string,
@@ -217,36 +254,7 @@ function extractLayer(
         rule.default = 'ask';
       }
       if (Array.isArray(rule.argPatterns)) {
-        for (let j = 0; j < rule.argPatterns.length; j++) {
-          const pattern = rule.argPatterns[j];
-          if (pattern === null) {
-            rules[i].argPatterns.splice(j, 1);
-            j--;
-            continue;
-          }
-          if (pattern && typeof pattern === 'object') {
-            const patPath = `${rulePath}.argPatterns[${j}]`;
-            scanKeys(pattern as Record<string, unknown>, KNOWN_ARG_PATTERN_KEYS, patPath);
-            if (pattern.match === undefined || typeof pattern.match !== 'object' || pattern.match === null || Array.isArray(pattern.match)) {
-              report(`${patPath}.match`, `argPattern for "${rule.command}" has no "match", dropping the pattern`);
-              rules[i].argPatterns.splice(j, 1);
-              j--;
-              continue;
-            }
-            // A missing decision would evaluate as undefined, which reads as allow.
-            if (!isValidDecision(pattern.decision)) {
-              report(`${patPath}.decision`, `missing or invalid pattern decision "${pattern.decision}" for "${rule.command}", using "ask"`);
-              pattern.decision = 'ask';
-            }
-            if (pattern.match && typeof pattern.match === 'object') {
-              const matchObj = pattern.match as Record<string, unknown>;
-              scanKeys(matchObj, KNOWN_MATCH_CONDITION_KEYS, `${patPath}.match`);
-              if (matchObj.argCount && typeof matchObj.argCount === 'object') {
-                scanKeys(matchObj.argCount as Record<string, unknown>, KNOWN_ARG_COUNT_KEYS, `${patPath}.match.argCount`);
-              }
-            }
-          }
-        }
+        rule.argPatterns = filterArgPatterns(rule.argPatterns, rulePath, rule.command);
       }
     }
   }
@@ -560,13 +568,6 @@ function mergeUserOnlyFields(config: WardenConfig, raw: Record<string, unknown>,
   }
 }
 
-// privatePaths (user-scope only, warned when seen in a project file),
-// trustedContextOverrides (filtered through filterProjectLayer under
-// isProject, merged with existing overrides), and the trustedProjects
-// project-scope warning (the hatch itself is resolved and applied
-// separately in loadConfig, which needs `cwd`).
-const DECISION_RESTRICTIVENESS: Record<Decision, number> = { deny: 3, ask: 2, allow: 1 };
-
 // Merge same-command trustedContextOverrides rules the way collectMergedRule
 // merges layers: keep both rules' argPatterns and the most restrictive
 // `default` (deny > ask > allow > none) with its provenance, so neither the
@@ -579,8 +580,11 @@ function mergeOverrideRules(incoming: CommandRule[], existing: CommandRule[]): C
       byCommand.set(rule.command, rule);
       continue;
     }
-    const currentScore = current.default ? DECISION_RESTRICTIVENESS[current.default] : 0;
-    const ruleScore = rule.default ? DECISION_RESTRICTIVENESS[rule.default] : 0;
+    // -1 (not 0) for "no default": DECISION_RANK's lowest real rank is
+    // allow:0, so 0 would collide with an explicit `default: allow` and lose
+    // it to a rule that defines no default at all.
+    const currentScore = current.default ? DECISION_RANK[current.default] : -1;
+    const ruleScore = rule.default ? DECISION_RANK[rule.default] : -1;
     byCommand.set(rule.command, {
       ...current,
       argPatterns: [...(current.argPatterns ?? []), ...(rule.argPatterns ?? [])],
@@ -601,6 +605,11 @@ function tagProjectRules(rules: CommandRule[]): CommandRule[] {
   }));
 }
 
+// privatePaths (user-scope only, warned when seen in a project file),
+// trustedContextOverrides (filtered through filterProjectLayer under
+// isProject, merged with existing overrides), and the trustedProjects
+// project-scope warning (the hatch itself is resolved and applied
+// separately in loadConfig, which needs `cwd`).
 function mergePrivateAndOverrideFields(config: WardenConfig, raw: Record<string, unknown>, isProject: boolean): void {
   if ('trustedProjects' in raw && isProject) {
     report('trustedProjects', 'trustedProjects is user-scope only; ignored in project config');
