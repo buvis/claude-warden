@@ -26,13 +26,14 @@ import { DECISION_RANK } from './decision-rank';
 // leading token is expanded (`~other/x` is a different user's home, left
 // untouched); anything else (absolute/relative paths) passes through as-is.
 function expandHomeToken(path: string): string {
-  if (path === '~') return homedir();
-  if (path.startsWith('~/')) return join(homedir(), path.slice(2));
+  const home = process.env.HOME ?? homedir();
+  if (path === '~') return home;
+  if (path.startsWith('~/')) return join(home, path.slice(2));
   if (path.startsWith('$HOME/') || path === '$HOME') {
-    return join(homedir(), path.slice('$HOME'.length + 1));
+    return join(home, path.slice('$HOME'.length + 1));
   }
   if (path.startsWith('${HOME}/') || path === '${HOME}') {
-    return join(homedir(), path.slice('${HOME}'.length + 1));
+    return join(home, path.slice('${HOME}'.length + 1));
   }
   return path;
 }
@@ -607,9 +608,6 @@ function mergeUserOnlyFields(config: WardenConfig, raw: Record<string, unknown>,
   }
   if (typeof raw.auditPath === 'string') {
     config.auditPath = expandHomeToken(raw.auditPath);
-  } else if (raw.auditPath === null) {
-    // YAML parses a bare, unquoted `~` scalar as null, not the string "~".
-    config.auditPath = expandHomeToken('~');
   }
   if (typeof raw.auditAllowDecisions === 'boolean') {
     config.auditAllowDecisions = raw.auditAllowDecisions;
