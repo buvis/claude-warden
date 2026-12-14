@@ -13545,10 +13545,10 @@ function filterProjectLayer(layer) {
   return { alwaysAllow: [], alwaysDeny: layer.alwaysDeny, rules };
 }
 function filterProjectTargetPolicies(policies) {
-  return policies.filter((p) => p.decision !== "allow").map((policy) => {
+  return policies.filter((p) => p.decision !== "allow").map((policy, i) => {
     const { allowAll, commands, ...rest } = policy;
     if (commands !== void 0) {
-      report("targetPolicies", `targetPolicies entry's "commands" field is ignored in project config (narrows scope; use the default command set instead)`);
+      report("targetPolicies", `targetPolicies[${i}]'s "commands" field is ignored in project config (narrows scope; use the default command set instead)`);
     }
     return { ...rest, fromProject: true };
   });
@@ -13612,6 +13612,34 @@ function tryLoadFile(filePath) {
   }
   return null;
 }
+function filterArgPatterns(patterns, rulePath, command) {
+  const kept = [];
+  for (let originalIndex = 0; originalIndex < patterns.length; originalIndex++) {
+    const pattern = patterns[originalIndex];
+    const patPath = `${rulePath}.argPatterns[${originalIndex}]`;
+    if (!pattern || typeof pattern !== "object") {
+      report(patPath, `argPattern for "${command}" is not an object, dropping the pattern`);
+      continue;
+    }
+    const pat = pattern;
+    scanKeys(pat, KNOWN_ARG_PATTERN_KEYS, patPath);
+    if (pat.match === void 0 || typeof pat.match !== "object" || pat.match === null || Array.isArray(pat.match)) {
+      report(`${patPath}.match`, `argPattern for "${command}" has no "match", dropping the pattern`);
+      continue;
+    }
+    if (!isValidDecision(pat.decision)) {
+      report(`${patPath}.decision`, `missing or invalid pattern decision "${pat.decision}" for "${command}", using "ask"`);
+      pat.decision = "ask";
+    }
+    const matchObj = pat.match;
+    scanKeys(matchObj, KNOWN_MATCH_CONDITION_KEYS, `${patPath}.match`);
+    if (matchObj.argCount && typeof matchObj.argCount === "object") {
+      scanKeys(matchObj.argCount, KNOWN_ARG_COUNT_KEYS, `${patPath}.match.argCount`);
+    }
+    kept.push(pattern);
+  }
+  return kept;
+}
 function extractLayer(raw, pathPrefix) {
   const rules = Array.isArray(raw.rules) ? raw.rules : [];
   for (let i = 0; i < rules.length; i++) {
@@ -13624,35 +13652,7 @@ function extractLayer(raw, pathPrefix) {
         rule.default = "ask";
       }
       if (Array.isArray(rule.argPatterns)) {
-        for (let j = 0; j < rule.argPatterns.length; j++) {
-          const pattern = rule.argPatterns[j];
-          if (pattern === null) {
-            rules[i].argPatterns.splice(j, 1);
-            j--;
-            continue;
-          }
-          if (pattern && typeof pattern === "object") {
-            const patPath = `${rulePath}.argPatterns[${j}]`;
-            scanKeys(pattern, KNOWN_ARG_PATTERN_KEYS, patPath);
-            if (pattern.match === void 0 || typeof pattern.match !== "object" || pattern.match === null || Array.isArray(pattern.match)) {
-              report(`${patPath}.match`, `argPattern for "${rule.command}" has no "match", dropping the pattern`);
-              rules[i].argPatterns.splice(j, 1);
-              j--;
-              continue;
-            }
-            if (!isValidDecision(pattern.decision)) {
-              report(`${patPath}.decision`, `missing or invalid pattern decision "${pattern.decision}" for "${rule.command}", using "ask"`);
-              pattern.decision = "ask";
-            }
-            if (pattern.match && typeof pattern.match === "object") {
-              const matchObj = pattern.match;
-              scanKeys(matchObj, KNOWN_MATCH_CONDITION_KEYS, `${patPath}.match`);
-              if (matchObj.argCount && typeof matchObj.argCount === "object") {
-                scanKeys(matchObj.argCount, KNOWN_ARG_COUNT_KEYS, `${patPath}.match.argCount`);
-              }
-            }
-          }
-        }
+        rule.argPatterns = filterArgPatterns(rule.argPatterns, rulePath, rule.command);
       }
     }
   }
@@ -13903,7 +13903,6 @@ function mergeUserOnlyFields(config, raw, isProject) {
     config.auditAllowDecisions = raw.auditAllowDecisions;
   }
 }
-var DECISION_RESTRICTIVENESS = { deny: 3, ask: 2, allow: 1 };
 function mergeOverrideRules(incoming, existing) {
   const byCommand = /* @__PURE__ */ new Map();
   for (const rule of [...incoming, ...existing]) {
@@ -13912,8 +13911,8 @@ function mergeOverrideRules(incoming, existing) {
       byCommand.set(rule.command, rule);
       continue;
     }
-    const currentScore = current.default ? DECISION_RESTRICTIVENESS[current.default] : 0;
-    const ruleScore = rule.default ? DECISION_RESTRICTIVENESS[rule.default] : 0;
+    const currentScore = current.default ? DECISION_RANK[current.default] : -1;
+    const ruleScore = rule.default ? DECISION_RANK[rule.default] : -1;
     byCommand.set(rule.command, {
       ...current,
       argPatterns: [...current.argPatterns ?? [], ...rule.argPatterns ?? []],
@@ -15852,36 +15851,53 @@ function collectMergedRule(cmd, config) {
     argPatterns: mergedPatterns
   };
 }
+function matchesPattern(pattern, args, argsJoined) {
+  const m = pattern.match;
+  if (!m) return false;
+  let matched = true;
+  if (m.noArgs !== void 0) matched = matched && m.noArgs === (args.length === 0);
+  if (m.argsMatch && matched) matched = m.argsMatch.some((re) => safeRegexTest(re, argsJoined));
+  if (m.anyArgMatches && matched) matched = args.some((arg) => m.anyArgMatches.some((re) => safeRegexTest(re, arg)));
+  if (m.argCount && matched) {
+    if (m.argCount.min !== void 0) matched = matched && args.length >= m.argCount.min;
+    if (m.argCount.max !== void 0) matched = matched && args.length <= m.argCount.max;
+  }
+  if (m.not) matched = !matched;
+  return matched;
+}
+function resolveUserDecision(rule, args, argsJoined) {
+  let winner = null;
+  for (const pattern of rule.argPatterns ?? []) {
+    if (pattern.fromProject || !matchesPattern(pattern, args, argsJoined)) continue;
+    if (!winner || DECISION_RANK[pattern.decision] > DECISION_RANK[winner.decision]) winner = pattern;
+  }
+  if (winner) return winner.decision;
+  if (rule.default !== void 0 && !rule.defaultFromProject) return rule.default;
+  return void 0;
+}
 function evaluateRule(cmd, rule) {
   const { command, args } = cmd;
   const argsJoined = args.join(" ");
   let winner = null;
   for (const pattern of rule.argPatterns ?? []) {
-    const m = pattern.match;
-    if (!m) continue;
-    let matched = true;
-    if (m.noArgs !== void 0) matched = matched && m.noArgs === (args.length === 0);
-    if (m.argsMatch && matched) matched = m.argsMatch.some((re) => safeRegexTest(re, argsJoined));
-    if (m.anyArgMatches && matched) matched = args.some((arg) => m.anyArgMatches.some((re) => safeRegexTest(re, arg)));
-    if (m.argCount && matched) {
-      if (m.argCount.min !== void 0) matched = matched && args.length >= m.argCount.min;
-      if (m.argCount.max !== void 0) matched = matched && args.length <= m.argCount.max;
-    }
-    if (m.not) matched = !matched;
-    if (!matched) continue;
+    if (!matchesPattern(pattern, args, argsJoined)) continue;
     if (!winner || DECISION_RANK[pattern.decision] > DECISION_RANK[winner.decision]) winner = pattern;
   }
-  if (winner) {
-    if (winner.fromProject && rule.default !== void 0 && DECISION_RANK[rule.default] > DECISION_RANK[winner.decision]) {
+  if (winner?.fromProject) {
+    const userDecision = resolveUserDecision(rule, args, argsJoined);
+    const floor = userDecision ?? rule.default;
+    if (floor !== void 0 && DECISION_RANK[floor] > DECISION_RANK[winner.decision]) {
       return {
         command,
         args,
-        decision: rule.default,
+        decision: floor,
         reason: "needs review",
         matchedRule: `${command}:default`,
-        ...rule.defaultFromProject && { fromProjectConfig: true }
+        ...userDecision === void 0 && rule.defaultFromProject && { fromProjectConfig: true }
       };
     }
+  }
+  if (winner) {
     return {
       command,
       args,

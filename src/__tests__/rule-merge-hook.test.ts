@@ -245,4 +245,112 @@ describe('rule-merge regression (dist/index.cjs)', () => {
     const output = parseOutput(stdout);
     expect(output.hookSpecificOutput.permissionDecision).toBe('deny');
   });
+
+  // R8/R14: hook-level fixtures that reach the rm auto-allow layers, with the
+  // SAME command and SAME base config in the allow and deny cases - only the
+  // argPattern's match condition differs. Covers both tempDirRm and
+  // chainLocalRm, which fixture (a)/(c) above do not pair (a) never reaches
+  // the auto-allow layer at all, and (c) uses a different command/config
+  // than any deny fixture in this file.
+  it('(e) tempDirRm: same command and config, non-matching deny argPattern still auto-allows', () => {
+    mkdirSync(join(homeDir, '.claude'), { recursive: true });
+    writeFileSync(
+      join(homeDir, '.claude', 'warden.yaml'),
+      [
+        'rules:',
+        '  - command: rm',
+        '    default: ask',
+        '    argPatterns:',
+        '      - match:',
+        '          argsMatch: ["-rf other-target"]',
+        '        decision: deny',
+        '',
+      ].join('\n'),
+    );
+
+    const { stdout, exitCode } = runHook(
+      { tool_name: 'Bash', cwd: homeDir, tool_input: { command: `cd ${homeDir} && rm -rf foo` } },
+      { HOME: homeDir },
+    );
+
+    expect(exitCode).toBe(0);
+    const output = parseOutput(stdout);
+    expect(output.hookSpecificOutput.permissionDecision).toBe('allow');
+  });
+
+  it('(f) tempDirRm: same command and config, matching deny argPattern blocks the auto-allow', () => {
+    mkdirSync(join(homeDir, '.claude'), { recursive: true });
+    writeFileSync(
+      join(homeDir, '.claude', 'warden.yaml'),
+      [
+        'rules:',
+        '  - command: rm',
+        '    default: ask',
+        '    argPatterns:',
+        '      - match:',
+        '          argsMatch: ["-rf foo"]',
+        '        decision: deny',
+        '',
+      ].join('\n'),
+    );
+
+    const { stdout, exitCode } = runHook(
+      { tool_name: 'Bash', cwd: homeDir, tool_input: { command: `cd ${homeDir} && rm -rf foo` } },
+      { HOME: homeDir },
+    );
+
+    expect(exitCode).toBe(2);
+    const output = parseOutput(stdout);
+    expect(output.hookSpecificOutput.permissionDecision).toBe('deny');
+  });
+
+  it('(g) chainLocalRm: same command and config, non-matching deny argPattern still auto-allows', () => {
+    mkdirSync(join(homeDir, '.claude'), { recursive: true });
+    writeFileSync(
+      join(homeDir, '.claude', 'warden.yaml'),
+      [
+        'rules:',
+        '  - command: rm',
+        '    argPatterns:',
+        '      - match:',
+        '          argsMatch: ["-rf \\\\$OTHER"]',
+        '        decision: deny',
+        '',
+      ].join('\n'),
+    );
+
+    const { stdout, exitCode } = runHook(
+      { tool_name: 'Bash', cwd: projectDir, tool_input: { command: 'D=build && rm -rf $D' } },
+      { HOME: homeDir },
+    );
+
+    expect(exitCode).toBe(0);
+    const output = parseOutput(stdout);
+    expect(output.hookSpecificOutput.permissionDecision).toBe('allow');
+  });
+
+  it('(h) chainLocalRm: same command and config, matching deny argPattern blocks the auto-allow', () => {
+    mkdirSync(join(homeDir, '.claude'), { recursive: true });
+    writeFileSync(
+      join(homeDir, '.claude', 'warden.yaml'),
+      [
+        'rules:',
+        '  - command: rm',
+        '    argPatterns:',
+        '      - match:',
+        '          argsMatch: ["-rf \\\\$D"]',
+        '        decision: deny',
+        '',
+      ].join('\n'),
+    );
+
+    const { stdout, exitCode } = runHook(
+      { tool_name: 'Bash', cwd: projectDir, tool_input: { command: 'D=build && rm -rf $D' } },
+      { HOME: homeDir },
+    );
+
+    expect(exitCode).toBe(2);
+    const output = parseOutput(stdout);
+    expect(output.hookSpecificOutput.permissionDecision).toBe('deny');
+  });
 });
