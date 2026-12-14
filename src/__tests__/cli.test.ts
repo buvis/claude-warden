@@ -295,7 +295,7 @@ describe('CLI: warden validate', () => {
       mkdirSync(join(ws, '.claude'), { recursive: true });
       writeFileSync(
         join(ws, '.claude', 'warden.yaml'),
-        'rules:\n  - command: git\n    default: allow\n',
+        'rules:\n  - command: git\n    default: ask\n',
       );
       const { exitCode } = runValidate(['--cwd', ws], home);
       expect(exitCode).toBe(0);
@@ -312,7 +312,7 @@ describe('CLI: warden validate', () => {
       mkdirSync(join(ws, '.claude'), { recursive: true });
       writeFileSync(
         join(ws, '.claude', 'warden.yaml'),
-        'rules:\n  - command: git\n    default: allow\n',
+        'rules:\n  - command: git\n    default: ask\n',
       );
       const { exitCode, stdout } = runValidate(['--cwd', ws, '--json'], home);
       expect(exitCode).toBe(0);
