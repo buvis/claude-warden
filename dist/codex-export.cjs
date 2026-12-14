@@ -15984,6 +15984,7 @@ function anyRuleDenies(cmd, config) {
 }
 
 // src/core.ts
+var USER_CONFIG_FAILED_REASON = "user config ~/.claude/warden.yaml failed to parse; allow upgraded to ask (run warden validate)";
 function wardenEvalWithConfig(command, config, cwd) {
   const parsed = parseCommand(command);
   const result = evaluate(parsed, config, 0, cwd);
@@ -15991,7 +15992,7 @@ function wardenEvalWithConfig(command, config, cwd) {
     return {
       ...result,
       decision: "ask",
-      reason: "user config ~/.claude/warden.yaml failed to parse; allow upgraded to ask (run warden validate)"
+      reason: USER_CONFIG_FAILED_REASON
     };
   }
   return result;

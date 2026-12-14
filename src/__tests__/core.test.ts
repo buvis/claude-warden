@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { wardenEvalWithConfig } from '../core';
+import { wardenEvalWithConfig, USER_CONFIG_FAILED_REASON } from '../core';
 import { DEFAULT_CONFIG } from '../defaults';
 
 describe('wardenEvalWithConfig', () => {
@@ -31,5 +31,23 @@ describe('wardenEvalWithConfig', () => {
   it('returns reason string', () => {
     const result = wardenEvalWithConfig('ls', DEFAULT_CONFIG);
     expect(result.reason).toBeTruthy();
+  });
+
+  // The exported constant is the exact reason the allow->ask upgrade uses -
+  // src/index.ts matches it with `===`, not a "failed to parse" substring
+  // check, so an unrelated ask reason that happens to contain that text
+  // cannot misfire into the upgrade's systemMessage help text.
+  it('upgrades allow to ask with exactly USER_CONFIG_FAILED_REASON when userConfigFailed', () => {
+    const config = { ...DEFAULT_CONFIG, userConfigFailed: true };
+    const result = wardenEvalWithConfig('ls -la', config);
+    expect(result.decision).toBe('ask');
+    expect(result.reason).toBe(USER_CONFIG_FAILED_REASON);
+  });
+
+  it('does not upgrade an existing ask or deny when userConfigFailed', () => {
+    const config = { ...DEFAULT_CONFIG, userConfigFailed: true };
+    const deny = wardenEvalWithConfig('sudo rm -rf /', config);
+    expect(deny.decision).toBe('deny');
+    expect(deny.reason).not.toBe(USER_CONFIG_FAILED_REASON);
   });
 });

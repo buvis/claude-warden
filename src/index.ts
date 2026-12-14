@@ -1,5 +1,5 @@
 import { writeSync } from 'fs';
-import { wardenEvalWithConfig } from './core';
+import { wardenEvalWithConfig, USER_CONFIG_FAILED_REASON } from './core';
 import { loadConfig } from './rules';
 import { formatSystemMessage } from './suggest';
 import { sendNotification } from './notify';
@@ -351,7 +351,7 @@ async function main() {
   // The upgrade from allow to ask (src/core.ts) carries no per-detail finding,
   // so formatSystemMessage's generic "add an allow rule" help would be
   // misleading here - the real cause is that the user's own rules are gone.
-  const finalSystemMessage = config.userConfigFailed && result.reason.includes('failed to parse')
+  const finalSystemMessage = result.reason === USER_CONFIG_FAILED_REASON
     ? `${result.reason}\n\n${systemMessage}`
     : systemMessage;
   const output: HookOutput = {

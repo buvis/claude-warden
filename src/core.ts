@@ -3,6 +3,13 @@ import { evaluate } from './evaluator';
 import { loadConfig } from './rules';
 import type { WardenConfig, EvalResult } from './types';
 
+// The exact reason text for the userConfigFailed allow->ask upgrade below.
+// Exported so callers (src/index.ts) can match it precisely instead of
+// substring-matching on "failed to parse", which also appears in ordinary
+// parse-failure warnings and could misfire on an unrelated ask reason that
+// happens to contain the same text.
+export const USER_CONFIG_FAILED_REASON = 'user config ~/.claude/warden.yaml failed to parse; allow upgraded to ask (run warden validate)';
+
 /** Evaluate a shell command against Warden rules, loading config automatically. */
 export function wardenEval(command: string, options?: { cwd?: string }): EvalResult {
   const config = loadConfig(options?.cwd);
@@ -17,7 +24,7 @@ export function wardenEvalWithConfig(command: string, config: WardenConfig, cwd?
     return {
       ...result,
       decision: 'ask',
-      reason: 'user config ~/.claude/warden.yaml failed to parse; allow upgraded to ask (run warden validate)',
+      reason: USER_CONFIG_FAILED_REASON,
     };
   }
   return result;
