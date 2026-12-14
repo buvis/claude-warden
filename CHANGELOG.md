@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- **validate**: warn when a project config entry cannot widen permissions, and point allow advice at the user config
 - **defaults**: `rm` with zero static operands (`xargs rm`, `find . -exec rm {} \;`) now asks instead of auto-allowing as "a small number of files"
 - **defaults**: `curl` now asks before a file-upload flag (`-d@`, `-F…=@`, `-T`) or `-K`/`--config` (an arbitrary options file that can itself embed an upload flag), instead of always allowing
 - **defaults**: `git -c <key>=` now asks for keys that run a program (`core.pager`, `core.editor`, `core.sshCommand`, `core.fsmonitor`, `alias.*`, `credential.helper`, `diff.external`)

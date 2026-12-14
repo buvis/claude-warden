@@ -42,13 +42,20 @@ If the message shows both options (Option A for the full command, Option B for a
 
 ## Applying the config
 
-Apply the chosen YAML snippet to the appropriate warden config file:
+Apply the chosen YAML snippet to `~/.claude/warden.yaml` (user scope). A project
+`.claude/warden.yaml` can only make decisions stricter — it cannot add an
+allow. For a per-project allow, use the `trustedProjects` hatch in
+`~/.claude/warden.yaml` instead:
 
-- **Project-level** (recommended for project-specific commands): `.claude/warden.yaml`
-- **User-level** (for commands you want to allow everywhere): `~/.claude/warden.yaml`
+```yaml
+trustedProjects:
+  - path: "/path/to/project"
+    alwaysAllow:
+      - "<command>"
+```
 
 If the config file doesn't exist yet, create it with just the snippet content. If it already exists, merge the snippet into the existing config:
 - For `alwaysAllow`: append to the existing array, avoiding duplicates.
 - For `rules`: if a rule for the same command already exists, merge `argPatterns` into it (append new patterns, avoid duplicates by checking the `anyArgMatches` value). If no rule exists for the command, add the new rule entry.
 
-Ask the user which scope (project or user) they prefer if it's not obvious from context.
+Ask the user whether this allow should apply everywhere (plain `~/.claude/warden.yaml`) or only to the current project (`trustedProjects` entry) if it's not obvious from context.

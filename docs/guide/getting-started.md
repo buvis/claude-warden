@@ -32,7 +32,9 @@ When you want to adjust the rules, create a config file:
 - **User-level** (applies everywhere): `~/.claude/warden.yaml`
 - **Project-level** (applies to one repo): `.claude/warden.yaml`
 
-Project config overrides user config, which overrides built-in defaults.
+A project file can only make decisions stricter than user config — it can
+narrow or deny, but it cannot add a new allow. User config overrides
+built-in defaults; built-in defaults are the loosest layer.
 
 Copy the reference config as a starting point:
 

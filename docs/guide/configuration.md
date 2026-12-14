@@ -13,15 +13,43 @@ Copy `config/warden.default.yaml` from the plugin as a starting point.
 
 ## Config priority
 
-Three layers are evaluated in order: **project > user > built-in defaults**.
+A project file can only make decisions **stricter** than user config — it can
+deny or narrow a rule, but it can never add a new allow. Project config is
+evaluated ahead of user config, which is evaluated ahead of built-in
+defaults, but only a deny/narrowing entry from a project file takes effect;
+an allow-leaning project entry (`alwaysAllow`, a rule or argPattern whose
+decision is `allow`, a `trustedRemotes` entry) is dropped with a warning (see
+`warden validate`). To let one project allow something, use `trustedProjects`
+in `~/.claude/warden.yaml` (below).
 
 Within each layer, `alwaysDeny` is checked before `alwaysAllow`. The first layer with a matching entry wins.
 
 **Examples:**
 
-- Project `alwaysDeny` for `curl` overrides user `alwaysAllow` for `curl`
-- User `alwaysAllow` for `sudo` overrides the built-in `alwaysDeny` for `sudo`
-- Project rule for `npm` overrides the built-in rule for `npm`
+- Project `alwaysDeny` for `curl` beats user `alwaysAllow` for `curl`
+- User `alwaysAllow` for `sudo` beats the built-in `alwaysDeny` for `sudo`
+- A project rule denying `npm` beats the built-in rule for `npm`; a project
+  rule trying to *allow* `npm` is dropped and warned on instead
+
+## `trustedProjects`: letting one project allow something
+
+`trustedProjects` is a user-scope-only hatch: an entry in `~/.claude/warden.yaml`
+that applies project config's *unfiltered* rules, but only when a session's
+cwd resolves to the listed `path`.
+
+```yaml
+trustedProjects:
+  - path: "/Users/me/git/trusted-repo"
+    alwaysAllow:
+      - "terraform"
+    rules:
+      - command: "npm"
+        default: allow
+```
+
+Everything under a `trustedProjects` entry behaves like user config for that
+one project — including allows — because it is authored in the user's own
+file, not in the project's `.claude/warden.yaml`.
 
 ## Full evaluation order
 

@@ -2,10 +2,13 @@
 #
 # Copy to ~/.claude/warden.yaml (user-level) or .claude/warden.yaml (project-level) to customize.
 #
-# Config priority: project > user > built-in defaults.
+# A project file can only make decisions stricter than user config - it can
+# deny or narrow a rule, but it can never add a new allow (an allow-leaning
+# project entry is dropped with a warning; see `warden validate`). For a
+# per-project allow, use `trustedProjects` in ~/.claude/warden.yaml instead.
 # Within each scope, alwaysDeny is checked before alwaysAllow, and the first
-# scope with a matching rule wins (e.g. a project rule overrides a user rule
-# for the same command).
+# scope with a matching deny/narrowing rule wins (e.g. a project deny rule
+# beats a user allow rule for the same command).
 
 # Default decision for commands not covered by any rule: allow | deny | ask
 defaultDecision: ask
@@ -156,7 +159,9 @@ notifyOnDeny: true
 #       valueFlags: [--config]
 
 # Command-specific rules (override built-in rules by command name).
-# The first scope (project > user > default) with a rule for a given command wins.
+# The first scope with a deny/narrowing rule for a given command wins; a
+# project rule can only narrow, never widen, what user or default config
+# allows.
 #
 # IMPORTANT: Rules are matched by the command being executed, not by arguments.
 # For example, when Claude runs `python -c "import foo"`, warden looks up rules
