@@ -110,6 +110,7 @@ describe('allow snippets override built-in rules', () => {
       const snippet = generateFullAllowSnippet(command);
       expect(snippet).toContain('default: allow');
       expect(snippet).toContain('override: true');
+      expect(snippet).toContain('# override: true also drops the built-in argument checks for this command.');
       expect(snippetRules(snippet)).toEqual([{ command, default: 'allow', override: true }]);
       const fromDetail = generateAllowSnippet([
         { command, args: ['frobnicate'], decision: 'ask', reason: 'needs review', matchedRule: `${command}:default` },
@@ -135,6 +136,7 @@ describe('allow snippets override built-in rules', () => {
       const snippet = generateFullAllowSnippet(command);
       expect(snippet).toContain('default: allow');
       expect(snippet).not.toContain('override');
+      expect(snippet).not.toContain('# override: true also drops the built-in argument checks for this command.');
       expect(snippetRules(snippet)).toEqual([{ command, default: 'allow' }]);
     }
     expect(builtInRuleCommands.has('kill')).toBe(true);
