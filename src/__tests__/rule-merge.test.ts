@@ -11,7 +11,8 @@ import { evaluate } from '../evaluator';
 import { parseCommand } from '../parser';
 import { loadConfig, setQuiet } from '../rules';
 import { DEFAULT_CONFIG } from '../defaults';
-import type { WardenConfig, ConfigLayer, ConfigWarning } from '../types';
+import { DECISION_RANK } from '../decision-rank';
+import type { WardenConfig, ConfigLayer, ConfigWarning, CommandRule } from '../types';
 
 function emptyLayer(overrides: Partial<ConfigLayer> = {}): ConfigLayer {
   return { alwaysAllow: [], alwaysDeny: [], rules: [], ...overrides };
@@ -773,6 +774,47 @@ rules:
       expect(matchLevelWarnings).toHaveLength(0);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('mergeOverrideRules via loadConfig: trustedContextOverrides merge across user + project', () => {
+  it('deny beats allow, and allow beats no default, pinned against DECISION_RANK', () => {
+    const fs = require('fs');
+    const tmpDir = writeWorkspaceConfig('trusted-override-merge', `
+trustedContextOverrides:
+  rules:
+    - command: deny-vs-allow-cmd
+      default: deny
+    - command: allow-vs-nodefault-cmd
+      default: allow
+`);
+    const userConfigPath = join(homedir(), '.claude', 'warden.yaml');
+    try {
+      fs.mkdirSync(join(homedir(), '.claude'), { recursive: true });
+      fs.writeFileSync(userConfigPath, `
+trustedContextOverrides:
+  rules:
+    - command: deny-vs-allow-cmd
+      default: allow
+    - command: allow-vs-nodefault-cmd
+      default: allow
+`);
+
+      const config = loadConfig(tmpDir);
+      const rules = config.trustedContextOverrides!.rules;
+      const byCommand = new Map(rules.map((r: CommandRule) => [r.command, r]));
+
+      // deny (project) vs allow (user) for the same command -> most restrictive wins
+      const denyVsAllow = byCommand.get('deny-vs-allow-cmd')!;
+      expect(DECISION_RANK[denyVsAllow.default!]).toBe(DECISION_RANK.deny);
+
+      // allow (project) vs no default at all (user) -> allow wins over "no default"
+      const allowVsNoDefault = byCommand.get('allow-vs-nodefault-cmd')!;
+      expect(DECISION_RANK[allowVsNoDefault.default!]).toBe(DECISION_RANK.allow);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+      fs.rmSync(join(homedir(), '.claude'), { recursive: true, force: true });
     }
   });
 });
