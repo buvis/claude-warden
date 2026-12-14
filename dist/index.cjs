@@ -13815,15 +13815,13 @@ function commandPrivateHit(parsed, cwd, config, env) {
   if (config.roots.length === 0 && config.commands.length === 0) return false;
   if (parsed.parseError) return true;
   const bases = cdChainBases(parsed.commands, cwd, env, parsed.chainAssignments);
-  const seenBases = [];
-  const seenBasesSet = /* @__PURE__ */ new Set();
+  const seenBases = /* @__PURE__ */ new Set();
   const hitFromAnyBase = (cmd, i) => {
-    const base = bases[i];
-    if (!seenBasesSet.has(base)) {
-      seenBasesSet.add(base);
-      seenBases.push(base);
+    seenBases.add(bases[i]);
+    for (const b of seenBases) {
+      if (singleCommandHit(cmd, b, config, env)) return true;
     }
-    return seenBases.some((b) => singleCommandHit(cmd, b, config, env));
+    return false;
   };
   return parsed.commands.some(hitFromAnyBase) || parsed.subshellCommands.some((s) => commandPrivateHit(parseCommand(s), cwd, config, env));
 }
@@ -16320,6 +16318,18 @@ function wardenEvalWithConfig(command, config, cwd) {
 }
 
 // src/suggest.ts
+var BUILT_IN_RULE_COMMANDS = new Set(DEFAULT_CONFIG.layers.flatMap((l) => l.rules.map((r) => r.command)));
+function allowRuleLines(command) {
+  if (BUILT_IN_RULE_COMMANDS.has(command)) {
+    return [
+      "  # override: true also drops the built-in argument checks for this command.",
+      `  - command: "${command}"`,
+      "    default: allow",
+      "    override: true"
+    ];
+  }
+  return [`  - command: "${command}"`, "    default: allow"];
+}
 function generateAllowSnippet(details) {
   const lines = [];
   const alwaysAllowCmds = [];
@@ -16345,8 +16355,7 @@ function generateAllowSnippet(details) {
   if (ruleCmds.length > 0) {
     lines.push("rules:");
     for (const cmd of ruleCmds) {
-      lines.push(`  - command: "${cmd}"`);
-      lines.push("    default: allow");
+      lines.push(...allowRuleLines(cmd));
     }
   }
   return lines.join("\n");

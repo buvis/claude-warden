@@ -16146,13 +16146,20 @@ function parseDurationMs(spec) {
 }
 
 // src/suggest.ts
+var BUILT_IN_RULE_COMMANDS = new Set(DEFAULT_CONFIG.layers.flatMap((l) => l.rules.map((r) => r.command)));
+function allowRuleLines(command) {
+  if (BUILT_IN_RULE_COMMANDS.has(command)) {
+    return [
+      "  # override: true also drops the built-in argument checks for this command.",
+      `  - command: "${command}"`,
+      "    default: allow",
+      "    override: true"
+    ];
+  }
+  return [`  - command: "${command}"`, "    default: allow"];
+}
 function generateFullAllowSnippet(command) {
-  const lines = [
-    "rules:",
-    `  - command: "${command}"`,
-    "    default: allow"
-  ];
-  return lines.join("\n");
+  return ["rules:", ...allowRuleLines(command)].join("\n");
 }
 function generateSubcommandSnippet(command, subcommand) {
   const lines = [
