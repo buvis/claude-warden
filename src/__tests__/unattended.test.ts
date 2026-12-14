@@ -32,7 +32,7 @@ function runHook(
   command: string,
   extraEnv: Record<string, string>,
   cwd: string = sandboxHome,
-): { decision: string | undefined; reason: string | undefined; exitCode: number } {
+): { decision: string | undefined; reason: string | undefined; exitCode: number; systemMessage: string | undefined } {
   const input = JSON.stringify({
     session_id: 'test-unattended',
     hook_event_name: 'PreToolUse',
@@ -64,14 +64,17 @@ function runHook(
   }
   let decision: string | undefined;
   let reason: string | undefined;
+  let systemMessage: string | undefined;
   try {
-    const output = JSON.parse(stdout)?.hookSpecificOutput;
+    const parsed = JSON.parse(stdout);
+    const output = parsed?.hookSpecificOutput;
     decision = output?.permissionDecision;
     reason = output?.permissionDecisionReason;
+    systemMessage = parsed?.systemMessage;
   } catch {
     decision = undefined;
   }
-  return { decision, reason, exitCode };
+  return { decision, reason, exitCode, systemMessage };
 }
 
 describe('WARDEN_UNATTENDED ask->deny gate', () => {
@@ -143,6 +146,12 @@ describe('user config that fails to parse (attended hook)', () => {
       expect(reason, command).toContain('failed to parse');
       expect(reason, command).toContain(UPGRADE_REASON);
     }
+  });
+
+  it('upgrade reason also appears in the hook systemMessage', () => {
+    writeUserYaml(BROKEN_USER_YAML);
+    const { systemMessage } = runHook('ls -la', ATTENDED, cwd);
+    expect(systemMessage).toContain(UPGRADE_REASON);
   });
 
   it('user_config_parse_error_leaves_ask_unchanged', () => {

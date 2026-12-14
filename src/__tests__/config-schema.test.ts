@@ -156,6 +156,7 @@ describe('WARDEN_CONFIG_FIELD_ORIGIN classifies every WardenConfig field', () =>
     expect(WARDEN_CONFIG_FIELD_ORIGIN).toEqual({
       layers: 'layer',
       warnings: 'runtime',
+      userConfigFailed: 'runtime',
       trustedRemotes: 'raw',
       targetPolicies: 'raw',
       trustedContextOverrides: 'raw',

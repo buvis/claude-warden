@@ -348,13 +348,19 @@ async function main() {
     sendNotification('Claude Warden', `Permission needed: ${truncated}`, config);
   }
   const { reason, systemMessage } = formatSystemMessage('ask', command, result.details, result.reason);
+  // The upgrade from allow to ask (src/core.ts) carries no per-detail finding,
+  // so formatSystemMessage's generic "add an allow rule" help would be
+  // misleading here - the real cause is that the user's own rules are gone.
+  const finalSystemMessage = config.userConfigFailed && result.reason.includes('failed to parse')
+    ? `${result.reason}\n\n${systemMessage}`
+    : systemMessage;
   const output: HookOutput = {
     hookSpecificOutput: {
       hookEventName: 'PreToolUse',
       permissionDecision: 'ask',
       permissionDecisionReason: reason,
     },
-    systemMessage,
+    systemMessage: finalSystemMessage,
   };
   process.stdout.write(JSON.stringify(output));
   process.exit(0);
