@@ -138,6 +138,33 @@ describe('mergeNonLayerFields: project-config gating', () => {
   type BoolField = 'askOnSubshell' | 'notifyOnAsk' | 'notifyOnDeny';
   const boolFields: BoolField[] = ['askOnSubshell', 'notifyOnAsk', 'notifyOnDeny'];
 
+  describe('reports_dropped_project_allow_entries', () => {
+    it('alwaysAllow: project config cannot allow; entry ignored, warned at alwaysAllow[0]', () => {
+      writeProject('alwaysAllow:\n  - terraform\n');
+      const config: WardenConfig = loadConfig(projDir);
+      const hits = projectWarnings(config.warnings);
+      expect(hits).toHaveLength(1);
+      expect(hits[0].path).toBe('alwaysAllow[0]');
+      expect(hits[0].message).toContain('project config cannot allow; entry ignored');
+    });
+
+    it('rules[].default: allow is dropped, warned at rules[0].default', () => {
+      writeProject('rules:\n  - command: mytool\n    default: allow\n');
+      const config: WardenConfig = loadConfig(projDir);
+      const hits = projectWarnings(config.warnings);
+      expect(hits).toHaveLength(1);
+      expect(hits[0].path).toBe('rules[0].default');
+    });
+
+    it('trustedRemotes[].allowAll: project entry is dropped, warned at trustedRemotes[0]', () => {
+      writeProject('trustedRemotes:\n  - context: ssh\n    name: prod\n    allowAll: true\n');
+      const config: WardenConfig = loadConfig(projDir);
+      const hits = projectWarnings(config.warnings);
+      expect(hits).toHaveLength(1);
+      expect(hits[0].path).toBe('trustedRemotes[0]');
+    });
+  });
+
   describe.each(boolFields)('narrow-only boolean merge: %s', (field) => {
     it('project true with no user value yields true', () => {
       writeProject(`${field}: true\n`);
