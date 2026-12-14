@@ -13066,6 +13066,7 @@ var LEGACY_TOP_LEVEL_KEYS = /* @__PURE__ */ new Set([
 var WARDEN_CONFIG_FIELD_ORIGIN = {
   layers: "layer",
   warnings: "runtime",
+  userConfigFailed: "runtime",
   trustedRemotes: "raw",
   targetPolicies: "raw",
   trustedContextOverrides: "raw",
@@ -13847,13 +13848,18 @@ function filterProjectTargetPolicies(policies) {
   });
 }
 function findConfigFile(paths, isProject) {
+  let failed = false;
   for (const configPath of paths) {
     currentFile = configPath;
     currentIsProject = isProject;
     const raw = tryLoadFile(configPath);
-    if (raw) return { path: configPath, raw, layer: extractLayer(raw) };
+    if (raw === "failed") {
+      failed = true;
+    } else if (raw) {
+      return { found: { path: configPath, raw, layer: extractLayer(raw) }, failed };
+    }
   }
-  return null;
+  return { found: null, failed };
 }
 function loadConfig(cwd) {
   const warnings = [];
@@ -13861,9 +13867,10 @@ function loadConfig(cwd) {
   try {
     const config = structuredClone(DEFAULT_CONFIG);
     const defaultLayer = config.layers[0];
-    const userResult = findConfigFile(USER_CONFIG_PATHS, false);
+    const { found: userResult, failed: userConfigFailed } = findConfigFile(USER_CONFIG_PATHS, false);
+    if (userConfigFailed) config.userConfigFailed = true;
     const projectPaths = cwd ? PROJECT_CONFIG_NAMES.map((n) => (0, import_path5.join)(cwd, n)) : [];
-    const workspaceResult = findConfigFile(projectPaths, true);
+    const { found: workspaceResult } = findConfigFile(projectPaths, true);
     currentFile = userResult ? userResult.path : currentFile;
     currentIsProject = false;
     const hatch = userResult ? resolveTrustedProjectOverride(userResult.raw.trustedProjects, cwd) : null;
@@ -13901,13 +13908,15 @@ function tryLoadFile(filePath) {
   try {
     const raw = (0, import_fs3.readFileSync)(filePath, "utf-8");
     const parsed = filePath.endsWith(".yaml") || filePath.endsWith(".yml") ? (0, import_yaml.parse)(raw) : JSON.parse(raw);
-    if (parsed && typeof parsed === "object") {
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       return parsed;
     }
+    if (parsed === null || parsed === void 0) return null;
+    report(filePath, `failed to parse config ${filePath}: top level is not a mapping`);
   } catch (err) {
     report(filePath, `failed to parse config ${filePath}: ${err instanceof Error ? err.message : String(err)}`);
   }
-  return null;
+  return "failed";
 }
 function filterArgPatterns(patterns, rulePath, command) {
   const kept = [];
@@ -16236,7 +16245,15 @@ function anyRuleDenies(cmd, config) {
 // src/core.ts
 function wardenEvalWithConfig(command, config, cwd) {
   const parsed = parseCommand(command);
-  return evaluate(parsed, config, 0, cwd);
+  const result = evaluate(parsed, config, 0, cwd);
+  if (config.userConfigFailed && result.decision === "allow") {
+    return {
+      ...result,
+      decision: "ask",
+      reason: "user config ~/.claude/warden.yaml failed to parse; allow upgraded to ask (run warden validate)"
+    };
+  }
+  return result;
 }
 
 // src/stdin.ts
