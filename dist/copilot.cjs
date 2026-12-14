@@ -13787,17 +13787,22 @@ var PROJECT_CONFIG_NAMES = [
   ".claude/warden.json"
 ];
 var PROJECT_ALLOW_DROPPED_MESSAGE = "project config cannot allow; entry ignored (use ~/.claude/warden.yaml or trustedProjects)";
-function filterProjectLayer(layer) {
+function filterProjectLayer(layer, pathPrefix = "") {
   const rules = [];
   layer.alwaysAllow.forEach((_, i) => {
-    report(`alwaysAllow[${i}]`, PROJECT_ALLOW_DROPPED_MESSAGE);
+    report(`${pathPrefix}alwaysAllow[${i}]`, PROJECT_ALLOW_DROPPED_MESSAGE);
   });
   for (let i = 0; i < layer.rules.length; i++) {
     const rule = layer.rules[i];
+    rule.argPatterns?.forEach((p, j) => {
+      if (p.decision === "allow") {
+        report(`${pathPrefix}rules[${i}].argPatterns[${j}]`, PROJECT_ALLOW_DROPPED_MESSAGE);
+      }
+    });
     const argPatterns = rule.argPatterns?.filter((p) => p.decision === "deny" || p.decision === "ask");
     const keepDefault = rule.default === "deny" || rule.default === "ask";
     if (rule.default === "allow") {
-      report(`rules[${i}].default`, PROJECT_ALLOW_DROPPED_MESSAGE);
+      report(`${pathPrefix}rules[${i}].default`, PROJECT_ALLOW_DROPPED_MESSAGE);
     }
     rules.push({
       command: rule.command,
@@ -13809,6 +13814,11 @@ function filterProjectLayer(layer) {
   return { alwaysAllow: [], alwaysDeny: layer.alwaysDeny, rules };
 }
 function filterProjectTargetPolicies(policies) {
+  policies.forEach((p, i) => {
+    if (p.decision === "allow") {
+      report(`targetPolicies[${i}]`, PROJECT_ALLOW_DROPPED_MESSAGE);
+    }
+  });
   return policies.filter((p) => p.decision !== "allow").map((policy, i) => {
     const { allowAll, commands, ...rest } = policy;
     if (commands !== void 0) {
@@ -14216,7 +14226,7 @@ function mergePrivateAndOverrideFields(config, raw, isProject) {
   if (raw.trustedContextOverrides && typeof raw.trustedContextOverrides === "object") {
     const overrides = raw.trustedContextOverrides;
     const extracted = extractLayer(overrides, "trustedContextOverrides");
-    const filtered = isProject ? filterProjectLayer(extracted) : extracted;
+    const filtered = isProject ? filterProjectLayer(extracted, "trustedContextOverrides.") : extracted;
     const layer = isProject ? { ...filtered, rules: tagProjectRules(filtered.rules), fromProject: true } : extracted;
     if (config.trustedContextOverrides) {
       config.trustedContextOverrides = {
