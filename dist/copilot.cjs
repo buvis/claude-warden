@@ -15465,8 +15465,8 @@ var SAFE_SHAPE_PATTERNS = {
   ],
   typescript: [
     /^console\.(log|error|warn|info|debug)\s*\(/,
-    /^(const|let|var)\s+\w+\s*(:\s*[\w.<>\[\]|, ]+)?\s*=\s*[^()]*$/,
-    // no-call assignment, optional type annotation (no parens in RHS)
+    /^(const|let|var)\s+\w+(:\s?[\w.<>[\]|,]+(?:\s[\w.<>[\]|,]+)*)?\s*=\s*[^()]*$/,
+    // no-call assignment, optional type annotation (no parens in RHS); type tokens separated by exactly one space to avoid adjacent space-matching quantifiers
     /^(import|export)\s/,
     /\bJSON\.(parse|stringify)\s*\(/,
     /\.(readFileSync|readFile)\s*\(/
