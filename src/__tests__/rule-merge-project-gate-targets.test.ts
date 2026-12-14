@@ -122,7 +122,7 @@ describe('filterProjectTargetPolicies, exercised through loadConfig', () => {
       'targetPolicies:',
       '  - type: path',
       '    path: "/tmp/a"',
-      '    decision: allow',
+      '    decision: deny',
       '  - type: path',
       '    path: "/tmp/b"',
       '    decision: deny',
@@ -132,7 +132,7 @@ describe('filterProjectTargetPolicies, exercised through loadConfig', () => {
     const config = loadConfig(dir);
     const hit = (config.warnings ?? []).find(w => w.path === 'targetPolicies' && w.message.includes('"commands"'));
     expect(hit).toBeDefined();
-    expect(hit!.message).toContain('targetPolicies[0]');
+    expect(hit!.message).toContain('targetPolicies[1]');
   });
 });
 
