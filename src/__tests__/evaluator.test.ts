@@ -708,6 +708,55 @@ describe('evaluator', () => {
     });
   });
 
+  describe('fromProjectConfig propagation through remote-exec wrappers (R18)', () => {
+    const projectRule = { command: 'my-custom-tool', default: 'ask' as const, defaultFromProject: true };
+    const workspaceLayer: ConfigLayer = { alwaysAllow: [], alwaysDeny: [], rules: [projectRule] };
+
+    it('propagates fromProjectConfig through docker exec', () => {
+      const config: WardenConfig = {
+        ...structuredClone(DEFAULT_CONFIG),
+        layers: [workspaceLayer, ...DEFAULT_CONFIG.layers],
+        trustedRemotes: toRemotes(['my-app'], 'docker'),
+      };
+      const result = evaluate(parseCommand('docker exec my-app my-custom-tool'), config);
+      expect(result.decision).toBe('ask');
+      expect(result.details[0].fromProjectConfig).toBe(true);
+    });
+
+    it('propagates fromProjectConfig through kubectl exec', () => {
+      const config: WardenConfig = {
+        ...structuredClone(DEFAULT_CONFIG),
+        layers: [workspaceLayer, ...DEFAULT_CONFIG.layers],
+        trustedRemotes: toRemotes(['minikube'], 'kubectl'),
+      };
+      const result = evaluate(parseCommand('kubectl exec --context minikube my-pod -- my-custom-tool'), config);
+      expect(result.decision).toBe('ask');
+      expect(result.details[0].fromProjectConfig).toBe(true);
+    });
+
+    it('propagates fromProjectConfig through sprite exec', () => {
+      const config: WardenConfig = {
+        ...structuredClone(DEFAULT_CONFIG),
+        layers: [workspaceLayer, ...DEFAULT_CONFIG.layers],
+        trustedRemotes: toRemotes(['my-sprite'], 'sprite'),
+      };
+      const result = evaluate(parseCommand('sprite --sprite my-sprite exec my-custom-tool'), config);
+      expect(result.decision).toBe('ask');
+      expect(result.details[0].fromProjectConfig).toBe(true);
+    });
+
+    it('propagates fromProjectConfig through fly ssh console', () => {
+      const config: WardenConfig = {
+        ...structuredClone(DEFAULT_CONFIG),
+        layers: [workspaceLayer, ...DEFAULT_CONFIG.layers],
+        trustedRemotes: toRemotes(['my-app'], 'fly'),
+      };
+      const result = evaluate(parseCommand('fly ssh console -a my-app -C "my-custom-tool"'), config);
+      expect(result.decision).toBe('ask');
+      expect(result.details[0].fromProjectConfig).toBe(true);
+    });
+  });
+
   describe('SSH host whitelisting', () => {
     const hosts = ['devserver', 'staging-*', '*.internal.com', '192.168.1.*'];
 

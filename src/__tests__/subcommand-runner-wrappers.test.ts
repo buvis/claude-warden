@@ -560,6 +560,45 @@ describe('transparent command-runner bypass (PRD 00023)', () => {
     });
   });
 
+  describe('fromProjectConfig propagation through other wrapper commands (R18)', () => {
+    const projectLayer = {
+      fromProject: true,
+      alwaysAllow: [],
+      alwaysDeny: [],
+      rules: [{ command: 'my-custom-tool', default: 'ask' as const }],
+    };
+
+    it('propagates fromProjectConfig through xargs', () => {
+      const result = evalWith('xargs my-custom-tool --danger', {
+        layers: [projectLayer, ...DEFAULT_CONFIG.layers],
+      });
+      expect(result.decision).toBe('ask');
+      expect(result.fromProjectConfig).toBe(true);
+    });
+
+    it('propagates fromProjectConfig through find -exec', () => {
+      const result = evalWith('find . -exec my-custom-tool --danger \\;', {
+        layers: [projectLayer, ...DEFAULT_CONFIG.layers],
+      });
+      expect(result.decision).toBe('ask');
+      expect(result.fromProjectConfig).toBe(true);
+    });
+
+    it('propagates fromProjectConfig through npx (recursing into a script-evaluator command)', () => {
+      const nodeProjectLayer = {
+        fromProject: true,
+        alwaysAllow: [],
+        alwaysDeny: [],
+        rules: [{ command: 'node', default: 'ask' as const }],
+      };
+      const result = evalWith('npx node --some-unrecognized-flag', {
+        layers: [nodeProjectLayer, ...DEFAULT_CONFIG.layers],
+      });
+      expect(result.decision).toBe('ask');
+      expect(result.fromProjectConfig).toBe(true);
+    });
+  });
+
   describe('path-qualified inner commands match alwaysDeny the same as bare names', () => {
     it('denies a path-qualified sudo wrapped by timeout', () => {
       expect(eval_('timeout 5 /usr/bin/sudo ls').decision).toBe('deny');
