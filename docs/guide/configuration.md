@@ -34,7 +34,7 @@ Within each layer, `alwaysDeny` is checked before `alwaysAllow`. The first layer
 ## `trustedProjects`: letting one project allow something
 
 `trustedProjects` is a user-scope-only hatch: an entry in `~/.claude/warden.yaml`
-that applies project config's *unfiltered* rules, but only when a session's
+that applies the entry's own rules, unfiltered, but only when a session's
 cwd resolves to the listed `path`.
 
 ```yaml
@@ -56,21 +56,22 @@ file, not in the project's `.claude/warden.yaml`.
 For each command in a pipeline or chain:
 
 1. Global deny patterns (unparseable commands, subshells when `askOnSubshell` is on)
-2. `alwaysDeny` - first layer match wins
-3. `alwaysAllow` - first layer match wins
-4. Target policies (path, database, endpoint)
-5. Chain-local auto-allow (resolved `$VAR` commands with no matching rules)
-6. Local binary auto-allow (relative-path commands like `./build/foo`)
-7. Temp directory rm auto-allow (`rm -rf` after `cd /tmp` in a chain)
-8. Chain-local rm cleanup (`rm -rf $VAR` where VAR is chain-assigned)
-9. Remote command evaluation (SSH, Docker, kubectl, Sprite, Fly)
-10. Package runner evaluation (npx/bunx/pnpx subcommand, uv run)
-11. Script safety scanning (Python, Node, Perl content analysis)
-12. Command-specific rules with argPattern matching
-13. Project-CLI classification (PATH-resolved, repo-contained binaries; see `projectCliDefault` below)
-14. `defaultDecision` (fallback for unknown commands)
+2. `trustedProjects` - a matching entry's rules apply unfiltered, as user config for that one project, ahead of every other layer below
+3. `alwaysDeny` - first layer match wins
+4. `alwaysAllow` - first layer match wins
+5. Target policies (path, database, endpoint)
+6. Chain-local auto-allow (resolved `$VAR` commands with no matching rules)
+7. Local binary auto-allow (relative-path commands like `./build/foo`)
+8. Temp directory rm auto-allow (`rm -rf` after `cd /tmp` in a chain)
+9. Chain-local rm cleanup (`rm -rf $VAR` where VAR is chain-assigned)
+10. Remote command evaluation (SSH, Docker, kubectl, Sprite, Fly)
+11. Package runner evaluation (npx/bunx/pnpx subcommand, uv run)
+12. Script safety scanning (Python, Node, Perl content analysis)
+13. Command-specific rules with argPattern matching
+14. Project-CLI classification (PATH-resolved, repo-contained binaries; see `projectCliDefault` below)
+15. `defaultDecision` (fallback for unknown commands)
 
-Steps 5-8 are automatic safety upgrades - they convert the default "ask" to "allow" for commands that can be verified as safe. All four are disabled when `defaultDecision: deny` and none can override `alwaysDeny` or user-configured restrictions.
+Steps 6-9 are automatic safety upgrades - they convert the default "ask" to "allow" for commands that can be verified as safe. All four are disabled when `defaultDecision: deny` and none can override `alwaysDeny` or user-configured restrictions.
 
 For pipelines and chains, per-command results are combined: any deny makes the whole chain deny, any ask makes it ask, all allow makes it allow.
 
@@ -200,7 +201,9 @@ Target policies (path, database, endpoint — see [Target Policies](target-polic
 A decision whose winning rule, argPattern, or target policy came from the project config shows fixed text (`project rule for <command>`) in the hook's ask/deny message instead of the project-authored `reason`/`description`, so a project config cannot phrase its own restriction to look like something it is not. A user's own `reason` text is never redacted.
 
 ```yaml
-# Project .claude/warden.yaml - override built-in npm rules entirely
+# User ~/.claude/warden.yaml - override built-in npm rules entirely
+# (a project .claude/warden.yaml cannot widen to allow: the entry would be
+# dropped with a warning - see "Config priority" above)
 rules:
   - command: npm
     default: allow
