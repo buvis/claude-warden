@@ -26,6 +26,7 @@
 - **defaults**: `tar --checkpoint-action exec=` (separate-token form) now asks, matching the existing `--checkpoint-action=exec=` glued-form gate
 - **evaluator**: the persistence-write layer now checks the write-redirect target itself against `targetPolicies`, and returns a matching path-deny directly instead of deferring with `null` (which let an intervening `alwaysAllow` command win the decision first)
 - **evaluator**: the persistence-write layer now defers to an existing command-rule deny (e.g. `git -c core.hooksPath=`) instead of preempting it with a weaker `ask`
+- **private-paths**: `rg`/`grep` now recognize `-e`/`--regexp`/`--file` as pattern-supplying, a missing directory supplied as a search root still suppresses the implicit-cwd fallback (previously only an existing one did), bundled grep short flags (`-rf`, `-rn`) are parsed like their separate forms, and `--files` is no longer missed when it appears after a literal `--`
 
 ## [0.14.2] - 2026-12-10
 
