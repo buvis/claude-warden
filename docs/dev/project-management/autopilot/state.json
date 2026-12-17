@@ -1,0 +1,415 @@
+{
+  "phase": "paused",
+  "next_phase": "paused",
+  "schema_version": 1,
+  "batch": {
+    "id": "202612132258",
+    "completed_prds": [
+      {
+        "filename": "00093-surface-dropped-project-allow-entries-v1.md",
+        "cycles": 2,
+        "autonomous_decisions": 25,
+        "escalated_decisions": 0,
+        "tasks_completed": 11,
+        "tasks_total": 11,
+        "lane": "fast-track",
+        "lane_reason": "card_sized",
+        "lane_effective": "fast-track",
+        "lane_escalated": null
+      },
+      {
+        "filename": "00094-linear-time-typescript-annotation-scan-v1.md",
+        "cycles": 2,
+        "autonomous_decisions": 8,
+        "escalated_decisions": 0,
+        "tasks_completed": 4,
+        "tasks_total": 4,
+        "lane": "fast-track",
+        "lane_reason": "uncardable",
+        "lane_effective": "full",
+        "lane_escalated": null
+      },
+      {
+        "filename": "00095-make-codex-export-never-looser-v1.md",
+        "cycles": 1,
+        "autonomous_decisions": 0,
+        "escalated_decisions": 0,
+        "tasks_completed": 1,
+        "tasks_total": 1,
+        "lane": "fast-track",
+        "lane_reason": "card_sized",
+        "lane_effective": "fast-track",
+        "lane_escalated": null
+      },
+      {
+        "filename": "00097-fix-copilot-hook-package-path-v1.md",
+        "cycles": 1,
+        "autonomous_decisions": 1,
+        "escalated_decisions": 0,
+        "tasks_completed": 2,
+        "tasks_total": 2,
+        "lane": "full",
+        "lane_reason": "hook",
+        "lane_effective": "full",
+        "lane_escalated": null
+      },
+      {
+        "filename": "00098-linear-private-path-chain-walk-v1.md",
+        "cycles": 1,
+        "autonomous_decisions": 6,
+        "escalated_decisions": 0,
+        "tasks_completed": 5,
+        "tasks_total": 5,
+        "lane": "fast-track",
+        "lane_reason": "uncardable",
+        "lane_effective": "full",
+        "lane_escalated": null
+      },
+      {
+        "filename": "00099-restore-user-allow-advice-with-override-v1.md",
+        "cycles": 1,
+        "autonomous_decisions": 9,
+        "escalated_decisions": 0,
+        "tasks_completed": 4,
+        "tasks_total": 4,
+        "lane": "fast-track",
+        "lane_reason": "card_sized",
+        "lane_effective": "fast-track",
+        "lane_escalated": null
+      }
+    ],
+    "catchup_completed_at": "2026-12-14T05:41:31Z",
+    "catchup_head_sha": "db53b0ea997865215833d06ef829b75a35cc2971",
+    "parks_consecutive": 0,
+    "minted_stubs": [
+      "00132-triage-cycle-2-cap-out-with-regressions-introdu-v1.md",
+      "00133-triage-r1-src-evaluator-ts-240-persistencewrite-v1.md",
+      "00134-triage-r2-src-defaults-ts-639-the-curl-bundled-v1.md",
+      "00135-triage-r3-src-defaults-ts-353-git-c-keys-are-ca-v1.md",
+      "00136-triage-r4-src-defaults-ts-460-find-exec-rm-f-an-v1.md",
+      "00137-triage-r8-src-defaults-ts-511-the-fzf-bind-gate-v1.md",
+      "00138-triage-r9-src-defaults-ts-418-requirement-6-aud-v1.md",
+      "00139-triage-r10-src-evaluator-ts-242-the-persistence-v1.md",
+      "00140-triage-r11-src-defaults-ts-638-the-curl-rework-v1.md",
+      "00141-triage-r12-src-defaults-ts-351-the-git-rework-h-v1.md",
+      "00142-triage-r13-n-a-the-separate-checkpoint-action-f-v1.md",
+      "00143-triage-r14-docs-dev-project-management-designs-v1.md",
+      "00144-triage-cycle-2-r1-critical-unresolved-at-cap-2-v1.md",
+      "00145-triage-fail-open-regression-in-the-private-path-v1.md",
+      "00146-triage-cycle-2-cap-out-with-a-regression-introd-v1.md",
+      "00147-triage-r2-the-mergeoverriderules-test-s-allow-v-v1.md",
+      "00148-triage-r1-committed-dist-bundles-are-stale-the-v1.md",
+      "00149-triage-r2-d1670ae-v1.md",
+      "00150-triage-r2-r6-expandhometoken-uses-process-env-h-v1.md",
+      "00151-triage-r1-d772553-v1.md",
+      "00152-triage-r1-cycle-2-regression-introduced-by-rewo-v1.md"
+    ],
+    "critical_on_master": [
+      {
+        "prd": "00091-parse-search-operands-for-private-paths-v1.md",
+        "batch": "202612132258",
+        "op_id": "95623e52f9cd",
+        "detail": "cycle-2 R1 CRITICAL unresolved at cap 2: private-path guard fails open for bundled and unrecognized value flags (rg -nA 3, rg --color never, fd -He all allow at HEAD, deny at c6cfa3b)",
+        "commit_range": "c6cfa3b444061d50ae9821e0837c9676fa237ee3..1d94cb2c49c83c676b74654bab589fef74480510",
+        "commits": 8,
+        "branch": "master",
+        "repo_root": "/Users/bob/git/src/github.com/buvis/claude-warden",
+        "git_dir": null
+      }
+    ]
+  },
+  "prd": "00101-correct-deny-advice-per-cause-v1.md",
+  "catchup_mode": "run",
+  "doubt_reviewer": "codex",
+  "consensus_engine": "legacy",
+  "session_model": "sonnet",
+  "rework_cap": 2,
+  "lane": "fast-track",
+  "lane_reason": "uncardable",
+  "lane_effective": "full",
+  "tasks_total": 7,
+  "tasks_completed": 4,
+  "cycle": 1,
+  "applied_review_batches": [
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00090-gate-exec-flags-on-always-allowed-tools-v1-review-1.md::decision-gate",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00091-parse-search-operands-for-private-paths-v1-review-1.md::decision-gate",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00092-tidy-rule-merge-loader-and-tests-v1-review-1.md::decision-gate",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00093-surface-dropped-project-allow-entries-v1-review-1.md::decision-gate",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00093-surface-dropped-project-allow-entries-v1-review-2.md::decision-gate",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00093-surface-dropped-project-allow-entries-v1-review-2.md::tail-sweep",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00094-linear-time-typescript-annotation-scan-v1-review-1.md::decision-gate",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00096-expand-tilde-in-audit-path-v1-review-1.md::decision-gate",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00097-fix-copilot-hook-package-path-v1-review-1.md::decision-gate",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00098-linear-private-path-chain-walk-v1-review-1.md::decision-gate",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00098-linear-private-path-chain-walk-v1-review-1.md::tail-sweep",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00099-restore-user-allow-advice-with-override-v1-review-1.md::decision-gate",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00100-ask-when-user-config-fails-to-parse-v1-review-1.md::decision-gate",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00101-correct-deny-advice-per-cause-v1-review-1.md::decision-gate"
+  ],
+  "phases_completed": [],
+  "replan_count": 0,
+  "catchup_probe": {
+    "batch_id": "202612132258",
+    "gh": "ok",
+    "engram": "ok",
+    "checked_at": "2026-12-14T05:40:23Z"
+  },
+  "contract_card": "step: review cycle 1 done for 00101-correct-deny-advice-per-cause-v1 (14 findings, 3 unresolved HIGH) -> decision gate applied, rework tasks 5, 6, 7 queued at sonnet, handing off before any fix runs\ninvariants: cycle 1 of rework_cap 2, phase/next_phase stay \"review\", state.cycle NOT incremented; rework_task_ids = [\"5\",\"6\",\"7\"]; review file docs/dev/project-management/reviews/00101-correct-deny-advice-per-cause-v1-review-1.md on disk (head_sha f5e14b5); no CRITICAL, so no rework design and no default_model floor; R11 routed to verification via checks-1.json (work step 7 runs it); 9 findings discarded and ledgered; 1 pending cap_critical custody (PRD 00091) still awaits an attended resolve\nnext: fresh session lands in Phase 4's skip (\"Skip Phases 4 and 5 and resume at Phase 6 Dispatch rework\") and invokes /autopilot:work in rework mode on tasks 5, 6, 7 without handing off again; after work returns, run `autopilot phase-done --outcome rework` and hand off to cycle 2",
+  "prd_budget_since": "2026-12-14T06:43:51Z",
+  "design_mode": "skip",
+  "tasks": [
+    {
+      "name": "Add failing tests for cause-based deny advice",
+      "description": "Add argpattern_deny_advice_includes_override, user_always_deny_advice_says_remove_entry, built_in_always_deny_advice_still_allows_sudo and pasted_argpattern_advice_unblocks_the_command in src/__tests__/suggest.test.ts; watch the first two fail.\n\nLocation: src/__tests__/suggest.test.ts\n\nReuse: existing generateAllowSnippet test patterns in src/__tests__/suggest.test.ts (ConfigLayer fixtures, the override-snippet tests added by PRD 00099).\n\nContract (verbatim from PRD):\n- generateAllowSnippet chooses the advice by what caused the deny:\n  1. Built-in alwaysDeny (the matched entry is in the default layer): unchanged, alwaysAllow.\n  2. User-written alwaysDeny (the matched entry is in the user layer): no snippet. Print \"<cmd>\" is blocked by your own alwaysDeny in ~/.claude/warden.yaml. Remove that entry to allow it.\n  3. argPattern deny or ask (matchedRule ends with :argPattern): a rule with default: allow and override: true, plus the comment # override: true also drops the built-in argument checks for this command. (the same comment as PRD 00099).\n  4. Rule default (<cmd>:default) and the generic default: unchanged, apart from the override handling that PRD 00099 adds.\n- To tell case 1 from case 2, CommandEvalDetail needs the layer that supplied the alwaysDeny match. Add an optional field matchedLayer: 'user' | 'project' | 'default' set where alwaysDeny and alwaysAllow are matched in src/evaluator.ts. A project-layer alwaysDeny is treated as case 2 with the text \"<cmd>\" is blocked by .claude/warden.yaml in this project. Remove that entry to allow it.\n\nDetails:\n- Write the four tests against the PLANNED behavior (generateAllowSnippet / formatSystemMessage output), not today's behavior.\n- argpattern_deny_advice_includes_override: a CommandEvalDetail with matchedRule ending in :argPattern for a built-in command produces a rules: snippet with default: allow, override: true and the override comment line.\n- user_always_deny_advice_says_remove_entry: a CommandEvalDetail with matchedRule 'alwaysDeny' and matchedLayer 'user' produces no alwaysAllow snippet and the message \"<cmd>\" is blocked by your own alwaysDeny in ~/.claude/warden.yaml. Remove that entry to allow it. Also cover matchedLayer 'project' with the matching project-specific text.\n- built_in_always_deny_advice_still_allows_sudo: a CommandEvalDetail with matchedRule 'alwaysDeny' and matchedLayer 'default' (and one with matchedLayer left unset, for legacy-caller compatibility) still produces the alwaysAllow: snippet for sudo.\n- pasted_argpattern_advice_unblocks_the_command: regression test - apply the generated argPattern advice snippet to a config, then re-evaluate `git commit --no-verify -m x` through the real evaluator and expect it is no longer denied.\n- Only the first two named tests are expected to fail against unmodified code; still add all four this task lists.\n\nAcceptance criteria:\n- `pnpm run test -- src/__tests__/suggest.test.ts -t argpattern_deny_advice_includes_override` fails on the unmodified code.\n\nVerify: run `pnpm run test -- src/__tests__/suggest.test.ts -t argpattern_deny_advice_includes_override` and confirm it fails before any production code changes; this task writes tests only.",
+      "files": [
+        "src/__tests__/suggest.test.ts"
+      ],
+      "estimated_tokens": 70000,
+      "est_context_peak": 90000,
+      "model": "opus",
+      "tier_reason": "floor",
+      "qwen_eligible": false,
+      "qwen_excluded_reason": "tier",
+      "id": "1",
+      "status": "completed",
+      "usage_at_start": 187892,
+      "calls_at_start": 46,
+      "started_at": 1797230971,
+      "attempts": [
+        {
+          "attempt": 1,
+          "outcome": "completed",
+          "model": "opus",
+          "pipeline": "full",
+          "cause": null,
+          "review_cycle": null,
+          "implementor": "claude",
+          "preflight_outcome": null
+        }
+      ],
+      "usage_at_done": 227723,
+      "calls_at_done": 54,
+      "done_at": 1797231018
+    },
+    {
+      "name": "Add matchedLayer to CommandEvalDetail and set it in scopedAlwaysPolicy",
+      "description": "Set matchedLayer on alwaysDeny and alwaysAllow matches in src/evaluator.ts and add the field in src/types.ts (depends on: previous task).\n\nLocation: src/evaluator.ts (scopedAlwaysPolicy), src/types.ts (CommandEvalDetail)\n\nReuse: the existing fromProject flag pattern on ConfigLayer (src/types.ts) for distinguishing project-sourced layers; config.layers is always assembled with the built-in default layer last (src/rules.ts), and any remote-exec override layers (src/remote-exec.ts) are prepended before it, so the default layer stays last in every evaluation context.\n\nPremise: config.layers is assembled in src/rules.ts as [...hatch?, ...project-layer(fromProject:true)?, ...user-layer?, defaultLayer] - the built-in default layer is always the LAST element of config.layers in every call path, including the remote-exec override-layer prepend in src/remote-exec.ts (`layers: [...overrideLayers, ...config.layers]`). Re-verify this ordering (read src/rules.ts around the config.layers assignment and src/remote-exec.ts's layer prepend) before relying on \"last element = default layer\" to set matchedLayer; if it does not hold, stop and report rather than guessing.\n\nContract (verbatim from PRD):\n- To tell case 1 from case 2, CommandEvalDetail needs the layer that supplied the alwaysDeny match. Add an optional field matchedLayer: 'user' | 'project' | 'default' set where alwaysDeny and alwaysAllow are matched in src/evaluator.ts.\n\nDetails:\n- Add `matchedLayer?: 'user' | 'project' | 'default';` to CommandEvalDetail in src/types.ts, documented inline like the existing fromProjectConfig field.\n- In scopedAlwaysPolicy (src/evaluator.ts), for the layer that matched, determine matchedLayer: 'project' when layer.fromProject is true, 'default' when the layer is the last element of config.layers, else 'user'.\n- Set matchedLayer on both the alwaysDeny-match return and the alwaysAllow-match return.\n- Do not change any other evaluator decision layer, matchedRule value, or existing field.\n\nAcceptance criteria:\n- `pnpm run typecheck` passes.\n\nVerify: run `pnpm run typecheck`.",
+      "files": [
+        "src/evaluator.ts",
+        "src/types.ts"
+      ],
+      "blocked_by": [
+        1
+      ],
+      "estimated_tokens": 70000,
+      "est_context_peak": 90000,
+      "model": "opus",
+      "tier_reason": "contract",
+      "qwen_eligible": false,
+      "qwen_excluded_reason": "tier",
+      "id": "2",
+      "status": "completed",
+      "usage_at_start": 228031,
+      "calls_at_start": 55,
+      "started_at": 1797231021,
+      "attempts": [
+        {
+          "attempt": 1,
+          "outcome": "completed",
+          "model": "opus",
+          "pipeline": "full",
+          "cause": null,
+          "review_cycle": null,
+          "implementor": "claude",
+          "preflight_outcome": null
+        }
+      ],
+      "usage_at_done": 236556,
+      "calls_at_done": 61,
+      "done_at": 1797231072
+    },
+    {
+      "name": "Choose deny advice by cause in generateAllowSnippet",
+      "description": "Choose the advice by cause in generateAllowSnippet and add the CHANGELOG line (depends on: previous task).\n\nLocation: src/suggest.ts (generateAllowSnippet, formatSystemMessage), CHANGELOG.md\n\nReuse: allowRuleLines (existing override/comment logic from PRD 00099) for the argPattern/rule-default branch - keep it unchanged.\n\nContract (verbatim from PRD):\n- generateAllowSnippet chooses the advice by what caused the deny:\n  1. Built-in alwaysDeny (the matched entry is in the default layer): unchanged, alwaysAllow.\n  2. User-written alwaysDeny (the matched entry is in the user layer): no snippet. Print \"<cmd>\" is blocked by your own alwaysDeny in ~/.claude/warden.yaml. Remove that entry to allow it.\n  3. argPattern deny or ask (matchedRule ends with :argPattern): a rule with default: allow and override: true, plus the comment # override: true also drops the built-in argument checks for this command. (the same comment as PRD 00099).\n  4. Rule default (<cmd>:default) and the generic default: unchanged, apart from the override handling that PRD 00099 adds.\n- A project-layer alwaysDeny is treated as case 2 with the text \"<cmd>\" is blocked by .claude/warden.yaml in this project. Remove that entry to allow it.\n- CHANGELOG [Unreleased] ### Fixed: - **suggest**: deny advice now names the real cause, so following it unblocks argPattern denies and tells the user to remove their own alwaysDeny entry\n\nDetails:\n- In generateAllowSnippet, for a detail with matchedRule === 'alwaysDeny': when matchedLayer === 'user' or matchedLayer === 'project', emit the corresponding \"blocked by ... Remove that entry to allow it.\" message instead of adding the command to alwaysAllowCmds - no alwaysAllow: entry for that command. When matchedLayer === 'default' or unset (legacy callers with no matchedLayer), keep the existing alwaysAllow: behavior unchanged.\n- Case 3 (argPattern) and case 4 (rule default / generic default) keep their existing code paths (ruleCmds via allowRuleLines, and alwaysAllowCmds for matchedRule === 'default') unchanged.\n- Update formatSystemMessage's deny branch so a case-2 message is shown to the user without the \"To allow ..., add to ~/.claude/warden.yaml:\" preamble that only makes sense for an actual yaml snippet; when there is also a real snippet for other commands in the same deny, show both (the message(s) first, then the preamble+snippet for the remaining commands).\n- Add the exact CHANGELOG line verbatim under [Unreleased] / ### Fixed in CHANGELOG.md.\n\nAcceptance criteria:\n- `pnpm run test -- src/__tests__/suggest.test.ts src/__tests__/cli.test.ts` passes.\n\nVerify: run `pnpm run test -- src/__tests__/suggest.test.ts src/__tests__/cli.test.ts`.",
+      "files": [
+        "src/suggest.ts",
+        "CHANGELOG.md"
+      ],
+      "blocked_by": [
+        2
+      ],
+      "estimated_tokens": 75000,
+      "est_context_peak": 95000,
+      "model": "opus",
+      "tier_reason": "contract",
+      "qwen_eligible": false,
+      "qwen_excluded_reason": "tier",
+      "id": "3",
+      "status": "completed",
+      "usage_at_start": 236913,
+      "calls_at_start": 62,
+      "started_at": 1797231076,
+      "attempts": [
+        {
+          "attempt": 1,
+          "outcome": "completed",
+          "model": "opus",
+          "pipeline": "full",
+          "cause": null,
+          "review_cycle": null,
+          "implementor": "claude",
+          "preflight_outcome": null
+        }
+      ],
+      "usage_at_done": 249662,
+      "calls_at_done": 69,
+      "done_at": 1797231151
+    },
+    {
+      "name": "Rebuild dist for cause-based deny advice",
+      "description": "Rebuild dist/ in a build: commit (depends on: previous task).\n\nLocation: dist/ (tsup build output)\n\nAcceptance criteria:\n- `pnpm run build` leaves `git status --porcelain` empty.\n\nVerify: run `pnpm run build`, then `git status --porcelain` and confirm it is empty.",
+      "files": [
+        "dist/index.cjs",
+        "dist/copilot.cjs",
+        "dist/cli.cjs",
+        "dist/codex-export.cjs"
+      ],
+      "blocked_by": [
+        3
+      ],
+      "estimated_tokens": 60000,
+      "est_context_peak": 80000,
+      "model": "opus",
+      "tier_reason": "floor",
+      "qwen_eligible": false,
+      "qwen_excluded_reason": "tier",
+      "id": "4",
+      "status": "completed",
+      "usage_at_start": 249959,
+      "calls_at_start": 70,
+      "started_at": 1797231154,
+      "attempts": [
+        {
+          "attempt": 1,
+          "outcome": "completed",
+          "model": "opus",
+          "pipeline": "full",
+          "cause": null,
+          "review_cycle": null,
+          "implementor": "claude",
+          "preflight_outcome": null
+        }
+      ],
+      "usage_at_done": 251682,
+      "calls_at_done": 76,
+      "done_at": 1797231174
+    },
+    {
+      "name": "[D1] src/__tests__/suggest.test.ts",
+      "description": "### Findings (verbatim)\n- \ud83d\udfe0 src/__tests__/suggest.test.ts:197: No test covers the new `matchedLayer` stamping in the real evaluator. src/evaluator.ts:201 derives 'project'/'user'/'default' from `fromProject` and \"last layer\", but every new test hand-builds `CommandEvalDetail` objects with `matchedLayer` already set. Nothing evaluates a real config with a user `alwaysDeny: [git]`, a project-layer deny, or a built-in `sudo` deny and checks the layer. A wrong index rule, such as a remote-exec layer prepend or the hatch layer, would pass the whole suite. The PRD asks for a regression test per cause, and the user-alwaysDeny and project cases have none (found by: ALICE)\n- \ud83d\udfe1 src/__tests__/suggest.test.ts:210: The regression tests cover only one of the three causes end to end. `pasted_argpattern_advice_unblocks_the_command` (src/__tests__/suggest.test.ts:241) re-evaluates after pasting. The user-`alwaysDeny` and built-in `sudo` tests (src/__tests__/suggest.test.ts:210 and src/__tests__/suggest.test.ts:226) feed hand-built details with `matchedLayer` already set. The Test Strategy asks for a re-evaluate test per cause. (found by: BLAKE, CARL)\n",
+      "model": "sonnet",
+      "id": "5",
+      "status": "in_progress",
+      "usage_at_start": 144426,
+      "calls_at_start": 7,
+      "started_at": 1797232091
+    },
+    {
+      "name": "[D1] src/suggest.ts",
+      "description": "### Findings (verbatim)\n- \ud83d\udfe0 src/suggest.ts:172: `hasYamlSnippet` decides by substring-matching the snippet text (`includes('alwaysAllow:') || includes('rules:')`). A return shape that separates messages from yaml would remove the string sniffing and fix the ordering finding in one change (found by: ALICE, BLAKE, BOB, CARL)\n",
+      "model": "sonnet",
+      "id": "6",
+      "status": "pending"
+    },
+    {
+      "name": "[D1] src/suggest.ts:60 and src/suggest.ts",
+      "description": "### Findings (verbatim)\n- \ud83d\udfe0 src/suggest.ts:60 and src/suggest.ts:168: Mixed-deny output deviates from the task contract and misleads. formatSystemMessage pushes the \"To allow ..., add to ~/.claude/warden.yaml:\" preamble before the snippet, and generateAllowSnippet puts the blocked-by-own-policy lines at the top of the snippet. So when one deny holds a user-layer alwaysDeny and a pasteable entry, the order is preamble, then the \"is blocked by your own alwaysDeny...\" prose, then the yaml. The task says message(s) first, then preamble and snippet. The preamble also lists every relevant command, including the blocked one (for example `To allow \"git\", \"sudo\", add to ...`), and pasting the block gives invalid yaml. Fix: have generateAllowSnippet return messages and yaml separately, or build the preamble only from commands that got a yaml entry, and print messages first (found by: ALICE)\n",
+      "model": "sonnet",
+      "id": "7",
+      "status": "pending"
+    }
+  ],
+  "work_start_sha": "e6f2bb3161681045f6abc5fe82ea56c10baf71b9",
+  "review_lenses": {
+    "consensus": "done",
+    "blind": "done",
+    "doubt": "done",
+    "ui": "done",
+    "fable": "lost"
+  },
+  "doubts_rubric_verdicts": [
+    {
+      "rule_id": "D1",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D2",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D3",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D4",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D5",
+      "verdict": "pass"
+    }
+  ],
+  "autonomous_decisions": [
+    {
+      "issue": "R11: argPattern test needs a baseline fail-first replay (src/__tests__/suggest.test.ts:198)",
+      "severity": "medium",
+      "cycle": 1,
+      "action": "routed to verification",
+      "reason": "Bob's VERIFY bucket names the exact command; queued in 00101-correct-deny-advice-per-cause-v1-checks-1.json as 'pnpm run test -- src/__tests__/suggest.test.ts -t argpattern_deny_advice_includes_override', so the work phase step 7 runs it instead of a task re-running the same suite"
+    },
+    {
+      "issue": "Cycle 1 dispositions: R1/R4/R5/R2 to rework; R3 discarded; R6-R10, R12, R13, R14 discarded as single-voice; R11 routed to verification",
+      "severity": "high",
+      "cycle": 1,
+      "action": "fix 4 findings, discard 9, route 1",
+      "reason": "Three unresolved HIGH rows (R1 4/4 mixed-deny output shape, R4 the same ordering defect, R5 missing evaluator-provenance tests) block convergence at cycle 1 of cap 2; every discarded row is single-voice Medium/Low except R3, discarded because task 1 specifies those two tests as PRD-mandated compatibility controls. All discards are in the settled-decisions ledger."
+    },
+    {
+      "cycle": 1,
+      "issue": "`hasYamlSnippet` decides by substring-matching the snippet text (`includes('alwaysAllow:') || includes('rules:')`). A return shape that separates messages from yaml would remove the string sniffing and fix the ordering finding in one change",
+      "severity": "high",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "cycle": 1,
+      "issue": "Mixed-deny output deviates from the task contract and misleads. formatSystemMessage pushes the \"To allow ..., add to ~/.claude/warden.yaml:\" preamble before the snippet, and generateAllowSnippet puts the blocked-by-own-policy lines at the top of the snippet. So when one deny holds a user-layer alwaysDeny and a pasteable entry, the order is preamble, then the \"is blocked by your own alwaysDeny...\" prose, then the yaml. The task says message(s) first, then preamble and snippet. The preamble also lists every relevant command, including the blocked one (for example `To allow \"git\", \"sudo\", add to ...`), and pasting the block gives invalid yaml. Fix: have generateAllowSnippet return messages and yaml separately, or build the preamble only from commands that got a yaml entry, and print messages first",
+      "severity": "high",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "cycle": 1,
+      "issue": "No test covers the new `matchedLayer` stamping in the real evaluator. src/evaluator.ts:201 derives 'project'/'user'/'default' from `fromProject` and \"last layer\", but every new test hand-builds `CommandEvalDetail` objects with `matchedLayer` already set. Nothing evaluates a real config with a user `alwaysDeny: [git]`, a project-layer deny, or a built-in `sudo` deny and checks the layer. A wrong index rule, such as a remote-exec layer prepend or the hatch layer, would pass the whole suite. The PRD asks for a regression test per cause, and the user-alwaysDeny and project cases have none",
+      "severity": "high",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "cycle": 1,
+      "issue": "The regression tests cover only one of the three causes end to end. `pasted_argpattern_advice_unblocks_the_command` (src/__tests__/suggest.test.ts:241) re-evaluates after pasting. The user-`alwaysDeny` and built-in `sudo` tests (src/__tests__/suggest.test.ts:210 and src/__tests__/suggest.test.ts:226) feed hand-built details with `matchedLayer` already set. The Test Strategy asks for a re-evaluate test per cause.",
+      "severity": "medium",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    }
+  ],
+  "rework_task_ids": [
+    "5",
+    "6",
+    "7"
+  ],
+  "pause_reason": {
+    "site": "host_implementation_provenance",
+    "detail": "Session entry found pre-existing uncommitted src/suggest.ts changes introducing AllowAdvice/generateAllowAdvice; contributing author/model/session evidence is unknown. Required 00101 implementation-models.json audit is absent (review-route refused). Preserve diff and queued rework tasks 5,6,7. Operator must identify provenance or authorize discarding this pre-existing diff before Resume; no review or rework ran."
+  }
+}
