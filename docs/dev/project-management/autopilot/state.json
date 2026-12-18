@@ -184,7 +184,9 @@
           "cause": null,
           "review_cycle": null,
           "implementor": "claude",
-          "preflight_outcome": null
+          "preflight_outcome": null,
+          "actual_model": "claude-sonnet-5",
+          "actual_provider": "anthropic"
         }
       ],
       "usage_at_done": 227723,
@@ -221,7 +223,9 @@
           "cause": null,
           "review_cycle": null,
           "implementor": "claude",
-          "preflight_outcome": null
+          "preflight_outcome": null,
+          "actual_model": "claude-sonnet-5",
+          "actual_provider": "anthropic"
         }
       ],
       "usage_at_done": 236556,
@@ -258,7 +262,9 @@
           "cause": null,
           "review_cycle": null,
           "implementor": "claude",
-          "preflight_outcome": null
+          "preflight_outcome": null,
+          "actual_model": "claude-sonnet-5",
+          "actual_provider": "anthropic"
         }
       ],
       "usage_at_done": 249662,
@@ -297,7 +303,9 @@
           "cause": null,
           "review_cycle": null,
           "implementor": "claude",
-          "preflight_outcome": null
+          "preflight_outcome": null,
+          "actual_model": "claude-sonnet-5",
+          "actual_provider": "anthropic"
         }
       ],
       "usage_at_done": 251682,
@@ -410,6 +418,6 @@
   ],
   "pause_reason": {
     "site": "host_implementation_provenance",
-    "detail": "Session entry found pre-existing uncommitted src/suggest.ts changes introducing AllowAdvice/generateAllowAdvice; contributing author/model/session evidence is unknown. Required 00101 implementation-models.json audit is absent (review-route refused). Preserve diff and queued rework tasks 5,6,7. Operator must identify provenance or authorize discarding this pre-existing diff before Resume; no review or rework ran."
+    "detail": "Recovered exact src/suggest.ts edit provenance (claude-sonnet-5, session 4740db06-e3be-4d0d-ac27-ba23975b2e58) and model metadata for committed tasks 1-4. Cycle 1 predates Autocodex provider receipts and review_cycles; the adapter rejects its rework handoff. Preserve the diff and queued tasks 5-7. See reports/00101-correct-deny-advice-per-cause-v1-provenance-recovery.md."
   }
 }
