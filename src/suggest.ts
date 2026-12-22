@@ -174,21 +174,15 @@ export function formatSystemMessage(
   const body = parts.length > 0 ? parts.join('; ') : (fallbackReason || '');
   const reason = `[warden] blocked ${body}`;
 
-  const snippet = generateAllowSnippet(details);
-  let systemMessage: string | undefined;
-  if (snippet) {
-    const helpLines: string[] = [];
-    // A snippet made only of "blocked by your own policy" advice has no yaml
-    // to paste, so the "add to ~/.claude/warden.yaml" preamble would be noise.
-    if (generateAllowAdvice(details).yaml) {
-      const cmds = relevant.map(d => `"${d.command}"`).join(', ');
-      helpLines.push(`To allow ${cmds}, add to ~/.claude/warden.yaml:`);
-    }
-    helpLines.push(snippet);
-    systemMessage = helpLines.join('\n');
+  // Messages go first so that everything after the preamble is pasteable yaml.
+  const { messages, yaml, yamlCommands } = generateAllowAdvice(details);
+  const helpLines = [...messages];
+  if (yaml) {
+    const cmds = yamlCommands.map(c => `"${c}"`).join(', ');
+    helpLines.push(`To allow ${cmds}, add to ~/.claude/warden.yaml:`, yaml);
   }
 
-  return { reason, systemMessage };
+  return { reason, systemMessage: helpLines.length > 0 ? helpLines.join('\n') : undefined };
 }
 
 export interface SuggestionReportOptions {

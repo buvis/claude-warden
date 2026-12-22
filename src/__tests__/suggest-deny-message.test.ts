@@ -59,6 +59,23 @@ describe('formatSystemMessage deny preamble', () => {
     expect(systemMessage).toContain(yaml);
   });
 
+  it('prints own-policy messages first, then a preamble naming only the pasteable commands, then valid yaml', () => {
+    const { systemMessage } = formatSystemMessage('deny', 'sudo a; git b; npm c; make d; sudo e', [
+      denied('sudo', 'alwaysDeny', 'default'),
+      denied('git', 'alwaysDeny', 'user'),
+      denied('npm', 'npm:argPattern'),
+      denied('make', 'alwaysDeny', 'project'),
+      denied('sudo', 'alwaysDeny', 'default'),
+    ]);
+    const [first, second, preamble, ...yaml] = systemMessage!.split('\n');
+    expect([first, second]).toEqual([userLine('git'), projectLine('make')]);
+    expect(preamble).toBe('To allow "sudo", "npm", add to ~/.claude/warden.yaml:');
+    expect(parse(yaml.join('\n'))).toEqual({
+      alwaysAllow: ['sudo'],
+      rules: [{ command: 'npm', default: 'allow', override: true }],
+    });
+  });
+
   it('has no systemMessage for an empty details array', () => {
     expect(formatSystemMessage('deny', 'rules:sync', []).systemMessage).toBeUndefined();
   });

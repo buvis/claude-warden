@@ -9,7 +9,7 @@
 ### Fixed
 
 - **suggest**: deny advice now names the real cause, so following it unblocks argPattern denies and tells the user to remove their own alwaysDeny entry
-- **suggest**: a deny message says "add to ~/.claude/warden.yaml" only when it has yaml to paste, whatever the command is called
+- **suggest**: a deny message says "add to ~/.claude/warden.yaml" only when it has yaml to paste, names only the commands that yaml covers, and prints it last so it can be pasted as is
 - **config**: while the user warden.yaml fails to parse, allow decisions become ask and the hook says why, instead of silently dropping the user's rules; an explicit top-level `null`/`~` document now counts as a parse failure too, instead of being silently treated as no config at all
 - **private-paths**: walk long command chains in linear time so the hook answers inside its timeout
 - **copilot**: the shipped hook file now points at the scoped package path, so it starts after an npm install
