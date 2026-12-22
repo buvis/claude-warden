@@ -8,7 +8,7 @@ vi.mock('os', async (importOriginal) => {
 
 import { mkdtempSync, mkdirSync, symlinkSync, realpathSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { basename, join, relative } from 'path';
 import { makeCommand } from '../args';
 import { parseCommand } from '../parser';
 import {
@@ -723,14 +723,88 @@ describe('privatePaths: matching', () => {
       expect(bash('grep -f pat1.txt -rf patsfile', fx.home)).toBe(true);
     });
 
-    // takeBundledGrepFlag is not exported, so these exercise its two
-    // behaviors indirectly through commandPrivateHit's observable outcome.
     it('grep -rn pattern <existing outside dir>: a bundle with no value-taking flag consumes no extra operand', () => {
       expect(bash(`grep -rn pattern ${fx.pub}`, fx.home)).toBe(false);
     });
 
     it('grep -ref value <existing outside dir>: an invalid bundle (non-last char value-taking) consumes no extra operand', () => {
       expect(bash(`grep -ref value ${fx.pub}`, fx.home)).toBe(false);
+    });
+  });
+
+  describe('a search flag the walker misreads must not hide the implicit cwd scan', () => {
+    it.each([
+      'rg -nA 3 pat', 'rg --color never pat', 'rg -ig x pat', 'fd -He md pat',
+      'rg -M 80 pat', 'rg --sort path pat', 'fd --type f pat', 'fd -c never pat',
+      'grep -rnA 3 pat', 'grep -r --label x pat',
+      // The value is attached, so the next word is still the pattern.
+      'rg -A3 pat', 'rg -g*.ts pat', 'fd -emd pat', 'grep -rA3 pat',
+      // Attached pattern, no path: still scans the cwd.
+      'rg -epat', 'grep -repat',
+      // Bundled exec flag: the exec'd command's own words are not fd roots.
+      'fd pat -Hx echo out',
+    ])('asks when no search root is given: %s', cmd => {
+      expect(bash(cmd, fx.home)).toBe(true);
+      expect(bash(cmd, fx.pub)).toBe(false);
+    });
+
+    it.each([
+      'rg --not-a-flag x pat', 'rg -nK x pat', 'fd --not-a-flag x pat',
+      'grep -r --not-a-flag x pat', 'rg --not-a-flag --files pat',
+    ])('asks when a flag is unknown, because its arity is unknown: %s', cmd => {
+      expect(bash(cmd, fx.home)).toBe(true);
+      expect(bash(cmd, fx.pub)).toBe(false);
+    });
+
+    it.each([
+      'rg -nA 3 pat', 'rg --color never pat', 'rg -epat', 'rg -n --hidden --no-ignore pat',
+      'rg --color=never pat', 'fd -He md pat', 'fd -HI pat', 'grep -rnA 3 pat', 'grep -r3 pat',
+      'grep -rn --color --include=*.ts pat',
+    ])('does not ask when a public root is given: %s <public>', cmd => {
+      expect(bash(`${cmd} ${fx.pub}`, fx.home)).toBe(false);
+    });
+
+    // Written out here on purpose: importing the grammar would let a flag moved
+    // to the wrong table pass its own test.
+    it.each([
+      ['rg', '-A -B -C -E -G -M -m -d -j -g -t -T -r --after-context --before-context --color --colors --context --context-separator --dfa-size-limit --encoding --engine --field-context-separator --field-match-separator --generate --glob --glob-not --hostname-bin --hyperlink-format --iglob --ignore-file --max-bytes --max-columns --max-count --max-depth --maxdepth --max-filesize --path-separator --pre --pre-glob --regex-size-limit --replace --sort --sortr --threads --type --type-add --type-clear --type-not'],
+      ['fd', '-E -S -c -d -e -j -o -t --and --batch-size --change-newer-than --change-older-than --changed-after --changed-before --changed-within --color --exact-depth --exclude --extension --format --ignore-contain --ignore-file --max-depth --max-results --min-depth --newer --older --owner --path-separator --size --threads --type'],
+      ['grep -r', '-m -A -B -C -d -D --max-count --after-context --before-context --context --binary-files --devices --directories --exclude --exclude-dir --exclude-from --group-separator --include --include-dir --label'],
+    ])('%s: the word after every value flag is its value, not the pattern', (cmd, valueFlags) => {
+      for (const flag of valueFlags.split(' ')) {
+        expect(bash(`${cmd} ${flag} val pat`, fx.home), flag).toBe(true);
+      }
+    });
+
+    it('rg --files with a search mode flag expects a pattern again', () => {
+      const modes = [
+        '-l', '-c', '-nl', '-lg *.md', '--count', '--count-matches',
+        '--files-with-matches', '--files-without-match', '--json',
+      ];
+      for (const mode of modes) {
+        expect(bash(`rg --files ${mode} x`, fx.home), mode).toBe(true);
+      }
+      expect(bash('rg --files -n x', fx.home)).toBe(false);
+    });
+
+    it('fd resolves its roots against -C, not against the cwd', () => {
+      const pub = basename(fx.pub);
+      const priv = relative(fx.pub, fx.privA);
+      expect(bash(`fd -C ${pub} x ${priv}`, fx.home)).toBe(true);
+      expect(bash(`fd -C ${pub} --search-path ${priv} x`, fx.home)).toBe(true);
+      expect(bash(`fd --search-path ${priv} -C ${pub} x`, fx.home)).toBe(true);
+      expect(bash(`fd -C ${pub} x sub`, fx.home)).toBe(false);
+    });
+
+    it('grep --color takes no separate value, so the word after the pattern is a root', () => {
+      expect(bash('grep -r --color never pat', fx.home)).toBe(false);
+      expect(bash('grep -r --color pat', fx.home)).toBe(true);
+    });
+
+    it('asks when a root attached to a short flag is private', () => {
+      expect(bash(`fd -C${fx.privA} pat`, fx.pub)).toBe(true);
+      expect(bash(`fd -HC${fx.home} pat`, fx.pub)).toBe(true);
+      expect(bash(`fd -C${fx.pub} pat`, fx.home)).toBe(false);
     });
   });
 
