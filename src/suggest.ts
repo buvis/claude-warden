@@ -28,7 +28,17 @@ function blockedByOwnPolicyMessage(cmd: string, layer: 'user' | 'project'): stri
     : `"${cmd}" is blocked by your own alwaysDeny in ~/.claude/warden.yaml. Remove that entry to allow it.`;
 }
 
-export function generateAllowSnippet(details: CommandEvalDetail[]): string {
+export interface AllowAdvice {
+  // "blocked by your own alwaysDeny/project policy" lines - no yaml to paste.
+  messages: string[];
+  // The pasteable alwaysAllow:/rules: snippet, or '' when nothing is pasteable.
+  yaml: string;
+  // Commands that actually got a yaml entry (alwaysAllow or rules), for a
+  // preamble that never lists a command blocked by its own policy.
+  yamlCommands: string[];
+}
+
+export function generateAllowAdvice(details: CommandEvalDetail[]): AllowAdvice {
   const lines: string[] = [];
   const alwaysAllowCmds: string[] = [];
   const ruleCmds: string[] = [];
@@ -57,10 +67,6 @@ export function generateAllowSnippet(details: CommandEvalDetail[]): string {
     }
   }
 
-  for (const msg of blockedMessages) {
-    lines.push(msg);
-  }
-
   if (alwaysAllowCmds.length > 0) {
     lines.push('alwaysAllow:');
     for (const cmd of alwaysAllowCmds) {
@@ -75,7 +81,12 @@ export function generateAllowSnippet(details: CommandEvalDetail[]): string {
     }
   }
 
-  return lines.join('\n');
+  return { messages: blockedMessages, yaml: lines.join('\n'), yamlCommands: [...alwaysAllowCmds, ...ruleCmds] };
+}
+
+export function generateAllowSnippet(details: CommandEvalDetail[]): string {
+  const { messages, yaml } = generateAllowAdvice(details);
+  return [...messages, ...(yaml ? [yaml] : [])].join('\n');
 }
 
 export function generateFullAllowSnippet(command: string): string {
@@ -169,8 +180,7 @@ export function formatSystemMessage(
     const helpLines: string[] = [];
     // A snippet made only of "blocked by your own policy" advice has no yaml
     // to paste, so the "add to ~/.claude/warden.yaml" preamble would be noise.
-    const hasYamlSnippet = snippet.includes('alwaysAllow:') || snippet.includes('rules:');
-    if (hasYamlSnippet) {
+    if (generateAllowAdvice(details).yaml) {
       const cmds = relevant.map(d => `"${d.command}"`).join(', ');
       helpLines.push(`To allow ${cmds}, add to ~/.claude/warden.yaml:`);
     }
