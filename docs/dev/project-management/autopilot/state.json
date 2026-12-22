@@ -1,6 +1,6 @@
 {
-  "phase": "paused",
-  "next_phase": "paused",
+  "phase": "review",
+  "next_phase": "review",
   "schema_version": 1,
   "batch": {
     "id": "202612132258",
@@ -104,19 +104,7 @@
       "00151-triage-r1-d772553-v1.md",
       "00152-triage-r1-cycle-2-regression-introduced-by-rewo-v1.md"
     ],
-    "critical_on_master": [
-      {
-        "prd": "00091-parse-search-operands-for-private-paths-v1.md",
-        "batch": "202612132258",
-        "op_id": "95623e52f9cd",
-        "detail": "cycle-2 R1 CRITICAL unresolved at cap 2: private-path guard fails open for bundled and unrecognized value flags (rg -nA 3, rg --color never, fd -He all allow at HEAD, deny at c6cfa3b)",
-        "commit_range": "c6cfa3b444061d50ae9821e0837c9676fa237ee3..1d94cb2c49c83c676b74654bab589fef74480510",
-        "commits": 8,
-        "branch": "master",
-        "repo_root": "/Users/bob/git/src/github.com/buvis/claude-warden",
-        "git_dir": null
-      }
-    ]
+    "critical_on_master": []
   },
   "prd": "00101-correct-deny-advice-per-cause-v1.md",
   "catchup_mode": "run",
@@ -128,8 +116,8 @@
   "lane_reason": "uncardable",
   "lane_effective": "full",
   "tasks_total": 7,
-  "tasks_completed": 4,
-  "cycle": 1,
+  "tasks_completed": 7,
+  "cycle": 2,
   "applied_review_batches": [
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00090-gate-exec-flags-on-always-allowed-tools-v1-review-1.md::decision-gate",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00091-parse-search-operands-for-private-paths-v1-review-1.md::decision-gate",
@@ -154,7 +142,7 @@
     "engram": "ok",
     "checked_at": "2026-12-14T05:40:23Z"
   },
-  "contract_card": "step: review cycle 1 done for 00101-correct-deny-advice-per-cause-v1 (14 findings, 3 unresolved HIGH) -> decision gate applied, rework tasks 5, 6, 7 queued at sonnet, handing off before any fix runs\ninvariants: cycle 1 of rework_cap 2, phase/next_phase stay \"review\", state.cycle NOT incremented; rework_task_ids = [\"5\",\"6\",\"7\"]; review file docs/dev/project-management/reviews/00101-correct-deny-advice-per-cause-v1-review-1.md on disk (head_sha f5e14b5); no CRITICAL, so no rework design and no default_model floor; R11 routed to verification via checks-1.json (work step 7 runs it); 9 findings discarded and ledgered; 1 pending cap_critical custody (PRD 00091) still awaits an attended resolve\nnext: fresh session lands in Phase 4's skip (\"Skip Phases 4 and 5 and resume at Phase 6 Dispatch rework\") and invokes /autopilot:work in rework mode on tasks 5, 6, 7 without handing off again; after work returns, run `autopilot phase-done --outcome rework` and hand off to cycle 2",
+  "contract_card": "step: cycle 1 rework done for 00101-correct-deny-advice-per-cause-v1 (tasks 5, 6, 7 committed and reviewed, dist rebuilt at 894eec3), handing off to review cycle 2\ninvariants: cycle 2 of rework_cap 2; every lens runs (Alice, Blake, Bob, Carl); Claude finishes this PRD, not Autocodex (decided 2026-12-22); full suite 2520/2520 green at 894eec3 but no last-verification.json, because the recorder cannot parse the vitest summary; queued check R11 exits 0, but its `--` makes vitest run the whole suite; e6f2bb3 already emitted `override: true` (PRD 00099), so that test is a regression guard and cannot be fail-first; the PRD 00091 cap_critical custody is resolved (accept, fixed in 0b1d836)\nnext: fresh session runs Phase 4 review cycle 2; no unresolved CRITICAL/HIGH -> tail sweep and finalize; otherwise the cap gate applies (2 >= 2)",
   "prd_budget_since": "2026-12-14T06:43:51Z",
   "design_mode": "skip",
   "tasks": [
@@ -317,24 +305,71 @@
       "description": "### Findings (verbatim)\n- \ud83d\udfe0 src/__tests__/suggest.test.ts:197: No test covers the new `matchedLayer` stamping in the real evaluator. src/evaluator.ts:201 derives 'project'/'user'/'default' from `fromProject` and \"last layer\", but every new test hand-builds `CommandEvalDetail` objects with `matchedLayer` already set. Nothing evaluates a real config with a user `alwaysDeny: [git]`, a project-layer deny, or a built-in `sudo` deny and checks the layer. A wrong index rule, such as a remote-exec layer prepend or the hatch layer, would pass the whole suite. The PRD asks for a regression test per cause, and the user-alwaysDeny and project cases have none (found by: ALICE)\n- \ud83d\udfe1 src/__tests__/suggest.test.ts:210: The regression tests cover only one of the three causes end to end. `pasted_argpattern_advice_unblocks_the_command` (src/__tests__/suggest.test.ts:241) re-evaluates after pasting. The user-`alwaysDeny` and built-in `sudo` tests (src/__tests__/suggest.test.ts:210 and src/__tests__/suggest.test.ts:226) feed hand-built details with `matchedLayer` already set. The Test Strategy asks for a re-evaluate test per cause. (found by: BLAKE, CARL)\n",
       "model": "sonnet",
       "id": "5",
-      "status": "in_progress",
+      "status": "completed",
       "usage_at_start": 144426,
       "calls_at_start": 7,
-      "started_at": 1797232091
+      "started_at": 1797232091,
+      "attempts": [
+        {
+          "attempt": 1,
+          "model": "sonnet",
+          "outcome": "completed",
+          "review_cycle": 1,
+          "cause": null,
+          "implementor": "orchestrator",
+          "preflight_outcome": null,
+          "pipeline": "lean",
+          "red_check": "n/a:micro-lane",
+          "self_deslop": "skipped:trivial",
+          "style_gate": "clean",
+          "split_hygiene": "skipped:no-tests"
+        }
+      ]
     },
     {
       "name": "[D1] src/suggest.ts",
       "description": "### Findings (verbatim)\n- \ud83d\udfe0 src/suggest.ts:172: `hasYamlSnippet` decides by substring-matching the snippet text (`includes('alwaysAllow:') || includes('rules:')`). A return shape that separates messages from yaml would remove the string sniffing and fix the ordering finding in one change (found by: ALICE, BLAKE, BOB, CARL)\n",
       "model": "sonnet",
       "id": "6",
-      "status": "pending"
+      "status": "completed",
+      "attempts": [
+        {
+          "attempt": 1,
+          "model": "sonnet",
+          "outcome": "completed",
+          "review_cycle": 1,
+          "cause": null,
+          "implementor": "claude",
+          "preflight_outcome": null,
+          "pipeline": "lean",
+          "self_deslop": "skipped:trivial",
+          "style_gate": "clean",
+          "split_hygiene": "skipped:no-tests"
+        }
+      ]
     },
     {
       "name": "[D1] src/suggest.ts:60 and src/suggest.ts",
       "description": "### Findings (verbatim)\n- \ud83d\udfe0 src/suggest.ts:60 and src/suggest.ts:168: Mixed-deny output deviates from the task contract and misleads. formatSystemMessage pushes the \"To allow ..., add to ~/.claude/warden.yaml:\" preamble before the snippet, and generateAllowSnippet puts the blocked-by-own-policy lines at the top of the snippet. So when one deny holds a user-layer alwaysDeny and a pasteable entry, the order is preamble, then the \"is blocked by your own alwaysDeny...\" prose, then the yaml. The task says message(s) first, then preamble and snippet. The preamble also lists every relevant command, including the blocked one (for example `To allow \"git\", \"sudo\", add to ...`), and pasting the block gives invalid yaml. Fix: have generateAllowSnippet return messages and yaml separately, or build the preamble only from commands that got a yaml entry, and print messages first (found by: ALICE)\n",
       "model": "sonnet",
       "id": "7",
-      "status": "pending"
+      "status": "completed",
+      "attempts": [
+        {
+          "attempt": 1,
+          "model": "sonnet",
+          "outcome": "completed",
+          "review_cycle": 1,
+          "cause": null,
+          "implementor": "orchestrator",
+          "preflight_outcome": null,
+          "pipeline": "lean",
+          "red_check": "n/a:micro-lane",
+          "self_deslop": "skipped:trivial",
+          "style_gate": "clean",
+          "split_hygiene": "skipped:no-tests"
+        }
+      ]
     }
   ],
   "work_start_sha": "e6f2bb3161681045f6abc5fe82ea56c10baf71b9",
@@ -411,13 +446,5 @@
       "reason": "fixed by review-close"
     }
   ],
-  "rework_task_ids": [
-    "5",
-    "6",
-    "7"
-  ],
-  "pause_reason": {
-    "site": "host_implementation_provenance",
-    "detail": "Recovered exact src/suggest.ts edit provenance (claude-sonnet-5, session 4740db06-e3be-4d0d-ac27-ba23975b2e58) and model metadata for committed tasks 1-4. Cycle 1 predates Autocodex provider receipts and review_cycles; the adapter rejects its rework handoff. Preserve the diff and queued tasks 5-7. See reports/00101-correct-deny-advice-per-cause-v1-provenance-recovery.md."
-  }
+  "rework_task_ids": []
 }
