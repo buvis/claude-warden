@@ -13125,6 +13125,154 @@ var import_path4 = require("path");
 init_args();
 init_parser2();
 
+// src/search-operands.ts
+function flags(shorts, longs) {
+  return [
+    ...[...shorts].map((c) => `-${c}`),
+    ...longs.split(/\s+/).filter(Boolean).map((l) => `--${l}`)
+  ];
+}
+var NONE = /* @__PURE__ */ new Set();
+var RG_GREP_PATTERN = new Set(flags("ef", "regexp file"));
+var GRAMMARS = {
+  rg: {
+    // `--in`/`--in0` are left out on purpose: they read search paths from a
+    // file the gate cannot see, so they must stay uncertain.
+    value: new Set(flags("efABCEGMmdjgtTr", `
+      regexp file after-context before-context color colors context
+      context-separator dfa-size-limit encoding engine field-context-separator
+      field-match-separator generate glob glob-not hostname-bin
+      hyperlink-format iglob ignore-file max-bytes max-columns max-count
+      max-depth maxdepth max-filesize path-separator pre pre-glob
+      regex-size-limit replace sort sortr threads type type-add type-clear
+      type-not`)),
+    bare: new Set(flags("abcFhHiIlLnNopPqsSuUvVwxz0.", `
+      auto-hybrid-regex binary block-buffered byte-offset case-sensitive column
+      count count-matches crlf debug files files-with-matches
+      files-without-match fixed-strings follow glob-case-insensitive heading
+      help hidden ignore ignore-case ignore-dot ignore-exclude
+      ignore-file-case-insensitive ignore-files ignore-global ignore-messages
+      ignore-parent ignore-vcs include-zero invert-match json line-buffered
+      line-number line-regexp max-columns-preview messages mmap multiline
+      multiline-dotall null null-data one-file-system only-matching passthrough
+      passthru pcre2 pcre2-unicode pcre2-version pretty quiet require-git
+      search-zip smart-case sort-files stats stop-on-nonmatch text trace trim
+      type-list unicode unrestricted version vimgrep with-filename
+      word-regexp`)),
+    pattern: RG_GREP_PATTERN,
+    root: NONE,
+    base: NONE,
+    searchMode: new Set(flags("cl", `
+      count count-matches files-with-matches files-without-match json`)),
+    exec: NONE
+  },
+  fd: {
+    value: new Set(flags("CEScdejot", `
+      and base-directory batch-size change-newer-than change-older-than
+      changed-after changed-before changed-within color exact-depth exclude
+      extension format ignore-contain ignore-file max-depth max-results
+      min-depth newer older owner path-separator search-path size threads
+      type`)),
+    bare: new Set(flags("01FHILVaghilpqsu", `
+      absolute-path case-sensitive exact fixed-strings follow full-path glob
+      has-results help hidden hyperlink ignore ignore-case ignore-parent
+      ignore-vcs list-details one-file-system print0 prune quiet regex
+      relative-path require-git show-errors strip-cwd-prefix unrestricted
+      version`)),
+    pattern: NONE,
+    root: /* @__PURE__ */ new Set(["--search-path"]),
+    base: new Set(flags("C", "base-directory")),
+    searchMode: NONE,
+    exec: new Set(flags("xX", "exec exec-batch"))
+  },
+  grep: {
+    // `--context` is left out on purpose: BSD grep may treat its value as
+    // optional, so only `--context=N` has a known arity.
+    value: new Set(flags("efmABCdD", `
+      regexp file max-count after-context before-context binary-files devices
+      directories exclude exclude-dir exclude-from group-separator include
+      include-dir label`)),
+    bare: new Set(flags("abcEFGhHiIJlLMnoOpPqrRsSTuUvVwxyzZ0123456789", `
+      basic-regexp binary byte-offset color colour count decompress
+      dereference-recursive extended-regexp files-with-matches
+      files-without-match fixed-strings help ignore-case initial-tab
+      invert-match line-buffered line-number line-regexp mmap null null-data
+      only-matching perl-regexp quiet recursive silent text version
+      with-filename word-regexp`)),
+    pattern: RG_GREP_PATTERN,
+    root: NONE,
+    base: NONE,
+    searchMode: NONE,
+    exec: NONE
+  }
+};
+function takeValue(g, flag, attached, next) {
+  const value = attached ?? next;
+  return {
+    consumed: attached === void 0 ? 2 : 1,
+    patternSupplied: g.pattern.has(flag),
+    root: g.root.has(flag) ? value : void 0,
+    base: g.base.has(flag) ? value : void 0
+  };
+}
+function readFlagToken(g, token, next) {
+  if (token.startsWith("--")) {
+    const eq = token.indexOf("=");
+    const flag = eq === -1 ? token : token.slice(0, eq);
+    if (g.exec.has(flag)) return { consumed: 1, exec: true };
+    if (g.value.has(flag)) return takeValue(g, flag, eq === -1 ? void 0 : token.slice(eq + 1), next);
+    const unknown = eq === -1 && !g.bare.has(flag) && !flag.startsWith("--no-");
+    return { consumed: 1, unknown, searchMode: g.searchMode.has(flag) };
+  }
+  let searchMode = false;
+  for (let i = 1; i < token.length; i++) {
+    const flag = `-${token[i]}`;
+    if (g.exec.has(flag)) return { consumed: 1, exec: true };
+    if (g.value.has(flag)) {
+      const rest = token.slice(i + 1).replace(/^=/, "");
+      return { ...takeValue(g, flag, i + 1 < token.length ? rest : void 0, next), searchMode };
+    }
+    if (!g.bare.has(flag)) return { consumed: 1, unknown: true };
+    if (g.searchMode.has(flag)) searchMode = true;
+  }
+  return { consumed: 1, searchMode };
+}
+function parseSearchOperands(name, args) {
+  const g = GRAMMARS[name];
+  const roots = [];
+  const positionals2 = [];
+  let base;
+  let certain = true;
+  let patternSupplied = false;
+  let listsFiles = false;
+  let searchMode = false;
+  let i = 0;
+  while (i < args.length) {
+    const a = args[i];
+    if (a === "--") {
+      positionals2.push(...args.slice(i + 1));
+      break;
+    }
+    if (!a.startsWith("-")) {
+      positionals2.push(a);
+      i += 1;
+      continue;
+    }
+    const taken = readFlagToken(g, a, args[i + 1]);
+    if (taken.exec) break;
+    if (taken.unknown) certain = false;
+    if (taken.patternSupplied) patternSupplied = true;
+    if (taken.searchMode) searchMode = true;
+    if (name === "rg" && a === "--files") listsFiles = true;
+    if (taken.root !== void 0) roots.push(taken.root);
+    if (taken.base !== void 0) base = taken.base;
+    i += taken.consumed;
+  }
+  if (listsFiles && searchMode) certain = false;
+  roots.push(...patternSupplied || listsFiles ? positionals2 : positionals2.slice(1));
+  return { roots, base, certain };
+}
+
 // src/write-scope.ts
 var import_fs = require("fs");
 var import_os3 = require("os");
@@ -13634,145 +13782,10 @@ function isRecursive(cmd) {
   if (name === "ls") return cmd.args.some((a) => a === "--recursive" || cluster(a, /R/));
   return false;
 }
-var RG_VALUE_FLAGS = /* @__PURE__ */ new Set([
-  "-e",
-  "--regexp",
-  "-f",
-  "--file",
-  "-g",
-  "-t",
-  "-T",
-  "--type-add",
-  "-m",
-  "-A",
-  "-B",
-  "-C",
-  "-j",
-  "--glob",
-  "--iglob",
-  "--type",
-  "--max-count",
-  "--context",
-  "--after-context",
-  "--before-context",
-  "--replace",
-  "--threads",
-  "--max-depth"
-]);
-var GREP_VALUE_FLAGS = /* @__PURE__ */ new Set([
-  "-e",
-  "--regexp",
-  "-f",
-  "--file",
-  "-m",
-  "-A",
-  "-B",
-  "-C",
-  "--include",
-  "--exclude",
-  "--exclude-dir",
-  "--max-count",
-  "--context",
-  "--after-context",
-  "--before-context"
-]);
-var FD_VALUE_FLAGS = /* @__PURE__ */ new Set(["-e", "-E", "-t", "-d", "--max-depth"]);
-var FD_EXEC_FLAGS = /* @__PURE__ */ new Set(["-x", "-X", "--exec", "--exec-batch"]);
-var FD_ROOT_FLAGS = /* @__PURE__ */ new Set(["-C", "--base-directory", "--search-path"]);
-var PATTERN_SUPPLYING_FLAGS = /* @__PURE__ */ new Set(["-e", "--regexp", "-f", "--file"]);
-function rgHasFilesFlag(args) {
-  const dashDashAt = args.indexOf("--");
-  const scan = dashDashAt === -1 ? args : args.slice(0, dashDashAt);
-  let i = 0;
-  while (i < scan.length) {
-    const a = scan[i];
-    if (a === "--files") return true;
-    const flagKey = a.split("=")[0];
-    if (RG_VALUE_FLAGS.has(flagKey) && !a.includes("=")) {
-      i += 2;
-      continue;
-    }
-    i += 1;
-  }
-  return false;
-}
-function takeFdRootFlag(a, next) {
-  const flagKey = a.split("=")[0];
-  if (!FD_ROOT_FLAGS.has(flagKey)) return null;
-  if (a.includes("=")) return { consumed: 1, root: a.slice(a.indexOf("=") + 1) };
-  if (next !== void 0) return { consumed: 2, root: next };
-  return { consumed: 1 };
-}
-function takeBundledGrepFlag(a, valueFlags, patternFlags) {
-  if (a.includes("=") || !/^-[A-Za-z]{2,}$/.test(a)) return null;
-  const chars = a.slice(1).split("");
-  const lastFlag = `-${chars[chars.length - 1]}`;
-  if (chars.slice(0, -1).some((c) => valueFlags.has(`-${c}`))) return null;
-  if (!valueFlags.has(lastFlag)) return { consumed: 1, patternSupplied: false };
-  return { consumed: 2, patternSupplied: patternFlags.has(lastFlag) };
-}
-function tryConsumeFlagToken(name, a, next, valueFlags) {
-  if (name === "fd" && FD_EXEC_FLAGS.has(a)) return { consumed: 0, stopWalk: true };
-  if (name === "fd") {
-    const taken = takeFdRootFlag(a, next);
-    if (taken) return { consumed: taken.consumed, root: taken.root };
-  }
-  if (name === "grep") {
-    const bundle = takeBundledGrepFlag(a, valueFlags, PATTERN_SUPPLYING_FLAGS);
-    if (bundle) return { consumed: bundle.consumed, patternSupplied: bundle.patternSupplied };
-  }
-  const flagKey = a.split("=")[0];
-  const patternSupplied = name !== "fd" && PATTERN_SUPPLYING_FLAGS.has(flagKey);
-  if (valueFlags.has(flagKey) && !a.includes("=")) return { consumed: 2, patternSupplied };
-  if (a.startsWith("-")) return { consumed: 1, patternSupplied };
-  return null;
-}
-function walkSearchOperands(name, args) {
-  const valueFlags = name === "grep" ? GREP_VALUE_FLAGS : name === "fd" ? FD_VALUE_FLAGS : RG_VALUE_FLAGS;
-  const roots = [];
-  let patternAlreadyConsumed = name === "rg" && rgHasFilesFlag(args);
-  let flagParsingDisabled = false;
-  let i = 0;
-  while (i < args.length) {
-    const a = args[i];
-    if (!flagParsingDisabled && a === "--") {
-      flagParsingDisabled = true;
-      i += 1;
-      continue;
-    }
-    if (!flagParsingDisabled) {
-      const taken = tryConsumeFlagToken(name, a, args[i + 1], valueFlags);
-      if (taken) {
-        if (taken.stopWalk) break;
-        if (taken.patternSupplied) patternAlreadyConsumed = true;
-        if (taken.root !== void 0) roots.push(taken.root);
-        i += taken.consumed;
-        continue;
-      }
-    }
-    if (!patternAlreadyConsumed) {
-      patternAlreadyConsumed = true;
-    } else {
-      roots.push(a);
-    }
-    i += 1;
-  }
-  return roots;
-}
-function recursiveSearchOperands(cmd) {
-  const name = (0, import_path4.basename)(cmd.command);
-  if (name === "find") {
-    const paths = [];
-    for (const a of cmd.args) {
-      if (a.startsWith("-")) break;
-      paths.push(a);
-    }
-    return paths;
-  }
-  if (name === "tree" || name === "ls") {
-    return cmd.args.filter((a) => !a.startsWith("-"));
-  }
-  return walkSearchOperands(name, cmd.args);
+function listingOperands(name, args) {
+  if (name !== "find") return args.filter((a) => !a.startsWith("-"));
+  const end = args.findIndex((a) => a.startsWith("-"));
+  return end === -1 ? args : args.slice(0, end);
 }
 function exists(p) {
   try {
@@ -13800,8 +13813,16 @@ function singleCommandHit(cmd, base, config, env) {
   if (isRecursive(cmd)) {
     if ([...cmd.args, ...flagValues].some((a) => cls(a) === "above")) return true;
     const name = (0, import_path4.basename)(cmd.command);
-    const ops = recursiveSearchOperands(cmd);
-    const hasPathArg = name === "rg" || name === "fd" || name === "grep" ? ops.length > 0 : ops.some((a) => exists((0, import_path4.resolve)(cwd, expandHome2(a, env.HOME))));
+    let hasPathArg;
+    if (name === "rg" || name === "fd" || name === "grep") {
+      const { roots, base: searchBase, certain } = parseSearchOperands(name, cmd.args);
+      if (searchBase !== void 0 && cls(searchBase) !== "outside") return true;
+      const rootCwd = searchBase === void 0 ? cwd : joinLiteral(cwd, expandHome2(searchBase, env.HOME));
+      if (roots.some((r) => classifyPath(r, rootCwd, config, env) !== "outside")) return true;
+      hasPathArg = certain && (roots.length > 0 || searchBase !== void 0);
+    } else {
+      hasPathArg = listingOperands(name, cmd.args).some((a) => exists((0, import_path4.resolve)(cwd, expandHome2(a, env.HOME))));
+    }
     if (!hasPathArg && cls(cwd) !== "outside") return true;
   }
   const rule = config.commands.find((r) => r.command === (0, import_path4.basename)(cmd.command));
@@ -15154,7 +15175,7 @@ function evaluateXargsCommand(cmd, config, depth = 0, cwd, pathTampered = false)
 }
 var EXEC_TERMINATORS = /* @__PURE__ */ new Set([";", "\\;", "+", "\\+"]);
 var FIND_EXEC_FLAGS = /* @__PURE__ */ new Set(["-exec", "-execdir"]);
-var FD_EXEC_FLAGS2 = /* @__PURE__ */ new Set(["-x", "--exec", "-X", "--exec-batch"]);
+var FD_EXEC_FLAGS = /* @__PURE__ */ new Set(["-x", "--exec", "-X", "--exec-batch"]);
 var EXEC_PLACEHOLDER = /^\{[/.]*\}$/;
 function parseExecCommands(args, execFlags) {
   const commands = [];
@@ -15196,7 +15217,7 @@ function evaluateFdCommand(cmd, config, depth = 0, cwd, pathTampered = false) {
   if (args.some((a) => /^--exec(-batch)?=/.test(a) || /^-[A-Za-z]{2,}$/.test(a) && /[xX]/.test(a))) {
     return unresolvedAskDetail(command, args, "fd --exec");
   }
-  const execCommands = parseExecCommands(args, FD_EXEC_FLAGS2);
+  const execCommands = parseExecCommands(args, FD_EXEC_FLAGS);
   const judged = judgeExecCommands(cmd, execCommands, "fd --exec", config, depth, cwd, pathTampered);
   if (judged) return judged;
   return execCommands.length === 0 ? { command, args, decision: "allow", reason: "fd without --exec", matchedRule: "fd:safe" } : { command, args, decision: "allow", reason: "fd --exec commands are safe", matchedRule: "fd:exec" };
@@ -15658,8 +15679,8 @@ function scanScriptFile(cmd, filePath, language, matchedRule, config, cwd) {
   }
   return mapScanResult(cmd, scanScriptCode(fileResult.content, language), matchedRule, config);
 }
-function allowIfVersionFlag(cmd, flags, rule) {
-  if (cmd.args.some((a) => flags.includes(a))) {
+function allowIfVersionFlag(cmd, flags2, rule) {
+  if (cmd.args.some((a) => flags2.includes(a))) {
     return { command: cmd.command, args: cmd.args, decision: "allow", reason: "version/help flag", matchedRule: rule };
   }
   return null;

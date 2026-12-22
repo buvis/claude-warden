@@ -13114,6 +13114,88 @@ var import_path4 = require("path");
 init_args();
 init_parser2();
 
+// src/search-operands.ts
+function flags(shorts, longs) {
+  return [
+    ...[...shorts].map((c) => `-${c}`),
+    ...longs.split(/\s+/).filter(Boolean).map((l) => `--${l}`)
+  ];
+}
+var NONE = /* @__PURE__ */ new Set();
+var RG_GREP_PATTERN = new Set(flags("ef", "regexp file"));
+var GRAMMARS = {
+  rg: {
+    // `--in`/`--in0` are left out on purpose: they read search paths from a
+    // file the gate cannot see, so they must stay uncertain.
+    value: new Set(flags("efABCEGMmdjgtTr", `
+      regexp file after-context before-context color colors context
+      context-separator dfa-size-limit encoding engine field-context-separator
+      field-match-separator generate glob glob-not hostname-bin
+      hyperlink-format iglob ignore-file max-bytes max-columns max-count
+      max-depth maxdepth max-filesize path-separator pre pre-glob
+      regex-size-limit replace sort sortr threads type type-add type-clear
+      type-not`)),
+    bare: new Set(flags("abcFhHiIlLnNopPqsSuUvVwxz0.", `
+      auto-hybrid-regex binary block-buffered byte-offset case-sensitive column
+      count count-matches crlf debug files files-with-matches
+      files-without-match fixed-strings follow glob-case-insensitive heading
+      help hidden ignore ignore-case ignore-dot ignore-exclude
+      ignore-file-case-insensitive ignore-files ignore-global ignore-messages
+      ignore-parent ignore-vcs include-zero invert-match json line-buffered
+      line-number line-regexp max-columns-preview messages mmap multiline
+      multiline-dotall null null-data one-file-system only-matching passthrough
+      passthru pcre2 pcre2-unicode pcre2-version pretty quiet require-git
+      search-zip smart-case sort-files stats stop-on-nonmatch text trace trim
+      type-list unicode unrestricted version vimgrep with-filename
+      word-regexp`)),
+    pattern: RG_GREP_PATTERN,
+    root: NONE,
+    base: NONE,
+    searchMode: new Set(flags("cl", `
+      count count-matches files-with-matches files-without-match json`)),
+    exec: NONE
+  },
+  fd: {
+    value: new Set(flags("CEScdejot", `
+      and base-directory batch-size change-newer-than change-older-than
+      changed-after changed-before changed-within color exact-depth exclude
+      extension format ignore-contain ignore-file max-depth max-results
+      min-depth newer older owner path-separator search-path size threads
+      type`)),
+    bare: new Set(flags("01FHILVaghilpqsu", `
+      absolute-path case-sensitive exact fixed-strings follow full-path glob
+      has-results help hidden hyperlink ignore ignore-case ignore-parent
+      ignore-vcs list-details one-file-system print0 prune quiet regex
+      relative-path require-git show-errors strip-cwd-prefix unrestricted
+      version`)),
+    pattern: NONE,
+    root: /* @__PURE__ */ new Set(["--search-path"]),
+    base: new Set(flags("C", "base-directory")),
+    searchMode: NONE,
+    exec: new Set(flags("xX", "exec exec-batch"))
+  },
+  grep: {
+    // `--context` is left out on purpose: BSD grep may treat its value as
+    // optional, so only `--context=N` has a known arity.
+    value: new Set(flags("efmABCdD", `
+      regexp file max-count after-context before-context binary-files devices
+      directories exclude exclude-dir exclude-from group-separator include
+      include-dir label`)),
+    bare: new Set(flags("abcEFGhHiIJlLMnoOpPqrRsSTuUvVwxyzZ0123456789", `
+      basic-regexp binary byte-offset color colour count decompress
+      dereference-recursive extended-regexp files-with-matches
+      files-without-match fixed-strings help ignore-case initial-tab
+      invert-match line-buffered line-number line-regexp mmap null null-data
+      only-matching perl-regexp quiet recursive silent text version
+      with-filename word-regexp`)),
+    pattern: RG_GREP_PATTERN,
+    root: NONE,
+    base: NONE,
+    searchMode: NONE,
+    exec: NONE
+  }
+};
+
 // src/write-scope.ts
 var import_fs = require("fs");
 var import_os3 = require("os");
@@ -15321,8 +15403,8 @@ function scanScriptFile(cmd, filePath, language, matchedRule, config, cwd) {
   }
   return mapScanResult(cmd, scanScriptCode(fileResult.content, language), matchedRule, config);
 }
-function allowIfVersionFlag(cmd, flags, rule) {
-  if (cmd.args.some((a) => flags.includes(a))) {
+function allowIfVersionFlag(cmd, flags2, rule) {
+  if (cmd.args.some((a) => flags2.includes(a))) {
     return { command: cmd.command, args: cmd.args, decision: "allow", reason: "version/help flag", matchedRule: rule };
   }
   return null;
