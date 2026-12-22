@@ -251,6 +251,28 @@ describe('deny advice chosen by cause (matchedLayer)', () => {
     const config: WardenConfig = { ...structuredClone(DEFAULT_CONFIG), layers: [userLayer, ...structuredClone(DEFAULT_CONFIG.layers)] };
     expect(evaluate(parseCommand(raw), config).decision).toBe('allow');
   });
+
+  // The layer comes from the real evaluator here, never from a hand-built detail.
+  const layer = (over: Partial<ConfigLayer>): ConfigLayer => ({ alwaysAllow: [], alwaysDeny: [], rules: [], ...over });
+  const withLayers = (...top: ConfigLayer[]): WardenConfig => ({ ...DEFAULT_CONFIG, layers: [...top, ...DEFAULT_CONFIG.layers] });
+
+  it.each([
+    ['user', withLayers(layer({ alwaysDeny: ['git'] })), 'by your own alwaysDeny'],
+    ['project', withLayers(layer({ alwaysDeny: ['git'], fromProject: true }), layer({})), 'in this project'],
+  ])('following the %s alwaysDeny advice (remove the entry) unblocks the command', (matchedLayer, config, text) => {
+    const { decision, details } = evaluate(parseCommand('git status'), config);
+    expect([decision, details[0].matchedLayer]).toEqual(['deny', matchedLayer]);
+    expect(generateAllowSnippet(details)).toContain(text);
+    expect(evaluate(parseCommand('git status'), withLayers(layer({}))).decision).toBe('allow');
+  });
+
+  it.each([0, 1, 3])('pasting the built-in alwaysDeny advice unblocks the command with %i layers above the defaults', n => {
+    const above = Array.from({ length: n }, () => layer({}));
+    const { decision, details } = evaluate(parseCommand('sudo ls'), withLayers(...above));
+    expect([decision, details[0].matchedLayer]).toEqual(['deny', 'default']);
+    const { alwaysAllow } = parse(generateAllowSnippet(details)) as { alwaysAllow: string[] };
+    expect(evaluate(parseCommand('sudo ls'), withLayers(layer({ alwaysAllow }), ...above)).decision).toBe('allow');
+  });
 });
 
 describe('generateSubcommandSnippet', () => {
