@@ -223,6 +223,18 @@
         "lane_reason": "uncardable",
         "lane_effective": "full",
         "lane_escalated": null
+      },
+      {
+        "filename": "00119-filter-review-decisions-on-top-level-decision-v1.md",
+        "cycles": 1,
+        "autonomous_decisions": 0,
+        "escalated_decisions": 0,
+        "tasks_completed": 3,
+        "tasks_total": 3,
+        "lane": "solo",
+        "lane_reason": "no_production_code",
+        "lane_effective": "solo",
+        "lane_escalated": null
       }
     ],
     "catchup_completed_at": "2026-12-23T16:03:24Z",
@@ -300,15 +312,15 @@
       }
     ]
   },
-  "prd": "00118-reject-bad-yolo-durations-v1.md",
+  "prd": "00119-filter-review-decisions-on-top-level-decision-v1.md",
   "catchup_mode": "run",
   "doubt_reviewer": "codex",
   "consensus_engine": "legacy",
   "session_model": "sonnet",
   "rework_cap": 2,
-  "lane": "fast-track",
-  "lane_reason": "uncardable",
-  "lane_effective": "full",
+  "lane": "solo",
+  "lane_reason": "no_production_code",
+  "lane_effective": "solo",
   "tasks_total": 0,
   "tasks_completed": 0,
   "cycle": 1,
