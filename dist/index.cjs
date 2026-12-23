@@ -16452,16 +16452,24 @@ function displayReason(d) {
 function formatSystemMessage(decision, rawCommand, details, fallbackReason) {
   const relevant = details.filter((d) => d.decision !== "allow");
   if (decision === "ask") {
-    const parts2 = relevant.map((d) => {
+    const seenReasons = /* @__PURE__ */ new Set();
+    const parts2 = [];
+    for (const d of relevant) {
+      const key = JSON.stringify([d.command, displayReason(d)]);
+      if (seenReasons.has(key)) continue;
+      seenReasons.add(key);
       const displayName = d.resolvedFrom ? `${d.command} (via ${d.resolvedFrom})` : d.command;
-      return `${displayName}: ${displayReason(d)}`;
-    });
+      parts2.push(`${displayName}: ${displayReason(d)}`);
+    }
     const cmds = [...new Set(relevant.map((d) => d.command))];
     const allowHint = cmds.length === 1 ? `/warden:allow ${cmds[0]}` : "/warden:allow";
     const body2 = parts2.length > 0 ? parts2.join("; ") : fallbackReason || "";
     const reason2 = `[warden] ${body2} (${allowHint})`;
     const helpLines2 = ["To auto-allow, add to ~/.claude/warden.yaml:"];
+    const advisedCmds = /* @__PURE__ */ new Set();
     for (const d of relevant) {
+      if (advisedCmds.has(d.command)) continue;
+      advisedCmds.add(d.command);
       helpLines2.push(`- Allow all \`${d.command}\` \u2192 \`/warden:allow ${d.command}\``);
       if (d.args.length > 0) {
         const sub = d.args[0];
