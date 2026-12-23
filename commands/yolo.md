@@ -15,7 +15,7 @@ Parse the argument to determine the action:
 - `/warden:yolo 5m` - YOLO for 5 minutes
 - `/warden:yolo 15m` - YOLO for 15 minutes
 - `/warden:yolo 30m` - YOLO for 30 minutes
-- `/warden:yolo <N>m` - YOLO for N minutes (any number)
+- `/warden:yolo <N>m` - YOLO for N minutes (whole number from 1 to 1440)
 
 ### Deactivate YOLO mode
 

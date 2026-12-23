@@ -18,6 +18,7 @@
 - **suggest**: the `/warden:allow` and `warden suggest` "allow one subcommand" snippets no longer write `default: ask` for a built-in-ruled command, since that now capped every built-in allow pattern of that command; delete any `default: ask` line from a rule pasted from an earlier version of these snippets
 - **copilot**: hide reason text from a project config in the Copilot hook and in warden eval, as the Claude hook already does
 - **hooks**: long or repeated commands no longer produce truncated JSON or repeated reason lines, and a deny still blocks if writing the answer fails
+- **yolo**: reject a zero, negative, fractional, unknown-unit or over-one-day duration instead of enabling a full session or failing silently
 - **config**: find the project warden.yaml from a subdirectory of the project, up to the repository root
 - **private-paths**: treat a name longer than the file system limit as a missing path instead of denying the command
 - **rules**: a user or project rule for a built-in always-allowed command (cat, ls) now takes effect
