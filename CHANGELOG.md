@@ -9,6 +9,7 @@
 
 ### Fixed
 
+- **suggest**: the `/warden:allow` and `warden suggest` "allow one subcommand" snippets no longer write `default: ask` for a built-in-ruled command, since that now capped every built-in allow pattern of that command; delete any `default: ask` line from a rule pasted from an earlier version of these snippets
 - **copilot**: hide reason text from a project config in the Copilot hook and in warden eval, as the Claude hook already does
 - **hooks**: long or repeated commands no longer produce truncated JSON or repeated reason lines, and a deny still blocks if writing the answer fails
 - **config**: find the project warden.yaml from a subdirectory of the project, up to the repository root

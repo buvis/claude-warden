@@ -180,11 +180,11 @@
   "session_model": "sonnet",
   "rework_cap": 2,
   "lane": "fast-track",
-  "lane_reason": "uncardable",
-  "lane_effective": "full",
-  "tasks_total": 9,
-  "tasks_completed": 5,
-  "cycle": 1,
+  "lane_reason": "card_sized",
+  "lane_effective": "fast-track",
+  "tasks_total": 13,
+  "tasks_completed": 9,
+  "cycle": 2,
   "applied_review_batches": [
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00090-gate-exec-flags-on-always-allowed-tools-v1-review-1.md::decision-gate",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00091-parse-search-operands-for-private-paths-v1-review-1.md::decision-gate",
@@ -205,7 +205,9 @@
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00104-find-project-config-from-subdirectory-v1-review-2.md::tail-sweep",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00106-write-hook-output-synchronously-v1-review-1.md::decision-gate",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00107-redact-project-reason-in-every-entry-point-v1-review-1.md::decision-gate",
-    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00108-user-default-caps-built-in-allow-patterns-v1-review-1.md::decision-gate"
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00108-user-default-caps-built-in-allow-patterns-v1-review-1.md::decision-gate",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00108-user-default-caps-built-in-allow-patterns-v1-review-2.md::decision-gate",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00108-user-default-caps-built-in-allow-patterns-v1-review-2.md::tail-sweep"
   ],
   "phases_completed": [],
   "replan_count": 0,
@@ -215,7 +217,7 @@
     "engram": "ok",
     "checked_at": "2026-12-14T05:40:23Z"
   },
-  "contract_card": "step: review cycle 1 of PRD 00108 complete (Phases 4-5 ran); decision gate applied, rework queued, handing off before any fix runs | invariants: review file docs/dev/project-management/reviews/00108-user-default-caps-built-in-allow-patterns-v1-review-1.md on disk and gate-clean (Verdict: 20 findings); 4 fixes (R1-R4, three \ud83d\udfe0 high) became tasks 6,7,8,9 at sonnet; 16 single-voice medium/low rows discarded to the ledger; no \ud83d\udd34, so no rework design and no opus floor; state.cycle stays 1, phase/next_phase stay review; carl unavailable (copilot model gemini-3.8-flash not available, exit 1 twice, not latched) | next: Phase 4 skip -> Phase 6 \"Dispatch rework\": invoke /autopilot:work in rework mode on tasks 6,7,8,9 and do NOT hand off again; then phase-done --outcome rework for cycle 2",
+  "contract_card": "step: PRD 00108 cycle 2 CONVERGED (no CRITICAL/HIGH; `autopilot gate --assert-constraint-met` exit 0). Tail sweep queued; resume at Tail sweep step 3 | invariants: review file `00108-...-review-2.md` on disk and gate-clean (Verdict: 15 findings, Tests: 2620 passed); decision-gate batch applied (7 single-voice rows discarded + ledgered, 23 ledger entries total); tail-sweep batch applied, tasks 10/11/12/13 pending at sonnet in `rework_task_ids`; Carl unavailable both dispatches (copilot `gemini-3.8-flash` not available, exit 1, no batch latch); `state.phase`/`next_phase` stay \"review\" and `state.cycle` stays 2 - NO phase-done was run | next: fresh session enters Phase 4's skip (\"resume at Tail sweep step 3\"), invokes /autopilot:work in rework mode on tasks 10-13, then goes straight to the finalize hand-off (`phase-done --outcome converged`). Do NOT increment the cycle and do NOT run another review cycle.",
   "prd_budget_since": "2026-12-23T13:17:46Z",
   "design_mode": "skip",
   "tasks": [
@@ -435,27 +437,133 @@
       "description": "### Findings (verbatim)\n- \ud83d\udfe0 commands/allow.md:36: `/warden:allow <cmd> <sub>` (Option B) and `generateSubcommandSnippet`/`generateMultiSubcommandSnippet` still emit `default: ask` next to the allow pattern (also src/suggest.ts:100 and :118), so allowing one more subcommand now caps every built-in allow of that command. Probed on dist/cli.cjs with the Option B snippet for `npm publish`: `npm install`, `npm test` and `npm run build` go from allow to ask. Fix: leave out the `default:` line when the command has a built-in rule (reuse `BUILT_IN_RULE_COMMANDS`, src/suggest.ts:7), make the same change in commands/allow.md Option B, and add a test. (found by: ALICE)\n",
       "model": "sonnet",
       "id": "6",
-      "status": "pending"
+      "status": "completed",
+      "usage_at_start": 176467,
+      "calls_at_start": 23,
+      "started_at": 1798034701,
+      "attempts": [
+        {
+          "implementor": "orchestrator",
+          "outcome": "completed",
+          "model": "sonnet",
+          "pipeline": "lean",
+          "cause": null,
+          "review_cycle": 1,
+          "red_check": "n/a:micro-lane",
+          "micro_lane": "ok",
+          "self_deslop": "skipped:trivial",
+          "style_gate": "clean",
+          "review": "skipped:test-only"
+        }
+      ],
+      "usage_at_done": 181471,
+      "calls_at_done": 29,
+      "done_at": 1798034743
     },
     {
       "name": "[D1] src/evaluator.ts",
       "description": "### Findings (verbatim)\n- \ud83d\udfe0 src/evaluator.ts:585: A user `ask` pattern tied with a built-in `ask` wins by layer order, so `default: deny` returns `ask` without `override: true`. This contradicts the documented exemption rule. Handle tied built-in `ask` patterns under a deny default and test both override settings. Preserve user `allow` exceptions. (found by: BOB)\n",
       "model": "sonnet",
       "id": "7",
-      "status": "pending"
+      "status": "completed",
+      "attempts": [
+        {
+          "implementor": "orchestrator",
+          "outcome": "completed",
+          "model": "sonnet",
+          "pipeline": "lean",
+          "cause": null,
+          "review_cycle": 1,
+          "red_check": "n/a:micro-lane",
+          "micro_lane": "ok",
+          "self_deslop": "skipped:trivial",
+          "style_gate": "clean"
+        }
+      ],
+      "usage_at_done": 228888,
+      "calls_at_done": 62
     },
     {
       "name": "[D1] src/suggest.ts",
       "description": "### Findings (verbatim)\n- \ud83d\udfe0 src/suggest.ts:100: Shipped \"allow one subcommand\" snippets emit `default: ask`, which the new cap now applies to every built-in allow pattern of that command, so allowing one thing adds prompts for others. Reproduced on dist/cli.cjs eval with user docker and npm rules in that shape: `docker ps`, `npm install` and `npm test` all return ask (`<cmd>:default`), and only `docker cp` and `npm dedupe` are allowed. `warden validate` prints ok. Affects `/warden:allow <cmd> <sub>` Option B (commands/allow.md:36, whose text says it \"only allows the specific sub-command\") and `warden suggest` (src/suggest.ts:100, src/suggest.ts:118). Fix: omit `default` in these snippets for built-in-ruled commands. (found by: BLAKE)\n",
       "model": "sonnet",
       "id": "8",
-      "status": "pending"
+      "status": "completed",
+      "usage_at_start": 229455,
+      "calls_at_start": 64,
+      "started_at": 1798035104,
+      "attempts": [
+        {
+          "implementor": "orchestrator",
+          "outcome": "completed",
+          "model": "sonnet",
+          "pipeline": "lean",
+          "cause": null,
+          "review_cycle": 1,
+          "red_check": "n/a:micro-lane",
+          "micro_lane": "ok",
+          "self_deslop": "skipped:trivial",
+          "style_gate": "clean"
+        }
+      ],
+      "usage_at_done": 259396,
+      "calls_at_done": 85,
+      "done_at": 1798035315
     },
     {
       "name": "[D1] config/warden.default.yaml",
       "description": "### Findings (verbatim)\n- \ud83d\udfe1 config/warden.default.yaml:162: The PRD lists `config/warden.default.yaml` (merge comments only) in the module location, but the file is unchanged. Its merge comments (lines 9-12 and 162-166) do not say that a user or project `default: deny`/`ask` also caps the built-in allow patterns. (found by: ALICE, BLAKE)\n",
       "model": "sonnet",
       "id": "9",
+      "status": "completed",
+      "usage_at_start": 260011,
+      "calls_at_start": 87,
+      "started_at": 1798035321,
+      "attempts": [
+        {
+          "implementor": "orchestrator",
+          "outcome": "completed",
+          "model": "sonnet",
+          "pipeline": "lean",
+          "cause": null,
+          "review_cycle": 1,
+          "red_check": "n/a:micro-lane",
+          "micro_lane": "ok",
+          "self_deslop": "skipped:trivial",
+          "style_gate": "clean",
+          "review": "skipped:test-only"
+        }
+      ],
+      "usage_at_done": 263153,
+      "calls_at_done": 93,
+      "done_at": 1798035348
+    },
+    {
+      "name": "[D2] Tail sweep: prose",
+      "description": "### Findings (verbatim)\n- \ud83d\udfe1 CHANGELOG.md:8: The CHANGELOG has no upgrade note for configs built from the old \"allow only <cmd> <sub>\" snippet. That snippet (`/warden:allow` Option B and `warden suggest`) wrote `default: ask`, so on built-in-ruled commands such as npm or docker, saved rules now turn built-in allows into asks. The `fix(suggest)` commit 94fecca also added no `### Fixed` entry for the changed snippet output, which the repo's changelog rule requires. Add one entry saying the snippets now omit `default` for built-in-ruled commands, and that users should delete `default: ask` from rules pasted earlier. (found by: ALICE, BLAKE)\n- \ud83d\udfe1 commands/allow.md:46: Option B promises to allow the requested subcommand, but a matching built-in `ask` still outranks the generated `allow`. The new `npm publish` test checks YAML text only. Explain this limitation in the built-in branch and test the effective decision for a matching built-in `ask`. (Alice, R14, raised the same documentation gap at commands/allow.md:32: Option B says it allows the specific subcommand, but it has no effect where a built-in `ask` pattern covers that subcommand, for example `npm publish`, `docker run`, `git push --force`; most-restrictive-wins keeps those at ask and only `override: true` exempts them. Say so in the Option B text.) (found by: BOB, ALICE)\n",
+      "model": "sonnet",
+      "id": "10",
+      "status": "pending"
+    },
+    {
+      "name": "[D2] Tail sweep: src/__tests__/suggest.test.ts",
+      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/__tests__/suggest.test.ts:302: Both new \"keeps default: ask\" tests repeat existing ones. The test at line 302 uses the same input (mytool, clawhub) and assertion as the test at line 279. The test at line 345 uses the same input (poetry, install, build) and assertion as the test at line 309. Both also pass against the pre-change code. Delete the two new tests. (Bob, R11, raised the same duplication: remove the duplicate and pair the built-in and non-built-in default assertions in one regression test.) (found by: ALICE, BOB)\n",
+      "model": "sonnet",
+      "id": "11",
+      "status": "pending"
+    },
+    {
+      "name": "[D2] Tail sweep: src/evaluator.ts",
+      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/evaluator.ts:596: Two guards in the new tied-ask predicate do nothing. `!winner.fromBuiltin` is irrelevant because the outer condition already accepts `winner.fromBuiltin`, and `p !== winner` adds nothing once `p.fromBuiltin` is required. Use one predicate, `const cappable = winner && (winner.fromBuiltin || (winner.decision === 'ask' && patterns.some(p => p.fromBuiltin && p.decision === 'ask' && matchesPattern(p, args, argsJoined))))`, and test `cappable` in the `if`. This also trims `evaluateRule`, which this rework grew to 71 lines. (Bob, R7, raised the same defect: the tied-ask check evaluates matching patterns twice even when no stricter default exists; record `matchedBuiltinAsk` during the existing winner loop and use it in the cap condition, which also removes the redundant `p !== winner` check.) (found by: ALICE, BOB)\n",
+      "model": "sonnet",
+      "id": "12",
+      "status": "pending"
+    },
+    {
+      "name": "[D2] Tail sweep: config/warden.default.yaml",
+      "description": "### Findings (verbatim)\n- \u26aa config/warden.default.yaml:168: The new merge comment says any `default:` you write caps the built-in allow patterns. `default: allow` caps nothing. The comment also leaves out that `default: deny` raises built-in `ask` patterns. Name `deny` or `ask` explicitly and mention the built-in `ask` case. (found by: ALICE, BOB)\n",
+      "model": "sonnet",
+      "id": "13",
       "status": "pending"
     }
   ],
@@ -490,10 +598,10 @@
     }
   ],
   "rework_task_ids": [
-    "6",
-    "7",
-    "8",
-    "9"
+    "10",
+    "11",
+    "12",
+    "13"
   ],
   "autonomous_decisions": [
     {
@@ -551,6 +659,125 @@
       "cycle": 1,
       "action": "discarded, recorded in the settled-decisions ledger",
       "reason": "single-voice medium or low per the Classification rule; ledger entries auto-dismiss a re-raise next cycle"
+    },
+    {
+      "issue": "R1: CHANGELOG has no Unreleased entry for the changed suggest/allow snippet output (CHANGELOG.md:8)",
+      "severity": "medium",
+      "cycle": 2,
+      "action": "swept (tail sweep)",
+      "reason": "cycle 2: two-voice (Alice, Blake) medium; auto-fix, additive changelog entry"
+    },
+    {
+      "issue": "R2: merge comment in config/warden.default.yaml:168 states the cap imprecisely (default: allow caps nothing; built-in ask case missing)",
+      "severity": "low",
+      "cycle": 2,
+      "action": "swept (tail sweep)",
+      "reason": "cycle 2: two-voice (Alice, Bob) low; auto-fix, comment wording only"
+    },
+    {
+      "issue": "R3+R7: dead guards and duplicated pattern evaluation in the tied-ask predicate at src/evaluator.ts:596; evaluateRule grew to 71 lines (R12 rubric fail)",
+      "severity": "medium",
+      "cycle": 2,
+      "action": "swept (tail sweep)",
+      "reason": "cycle 2: Alice and Bob raised the same defect at the same file:line, consolidated as two [1/3] rows; treated as two-voice per the gate's judgment call on issue text plus file, so swept rather than discarded"
+    },
+    {
+      "issue": "R4+R11: the two new 'keeps default: ask' tests in src/__tests__/suggest.test.ts:302 duplicate existing tests and pass against the pre-change code",
+      "severity": "medium",
+      "cycle": 2,
+      "action": "swept (tail sweep)",
+      "reason": "cycle 2: Alice and Bob raised the same duplication at the same file:line, consolidated as two [1/3] rows; treated as two-voice and swept"
+    },
+    {
+      "issue": "R13+R14: Option B in commands/allow.md promises to allow the subcommand, but a matching built-in ask still outranks the generated allow; the limitation is undocumented and untested",
+      "severity": "medium",
+      "cycle": 2,
+      "action": "swept (tail sweep)",
+      "reason": "cycle 2: Bob (allow.md:46) and Alice (allow.md:32) raised the same documentation defect in the same file; treated as two-voice and swept"
+    },
+    {
+      "issue": "R5: script-runner paths ignore the runner's user default: deny (src/subcommand-runner.ts:328)",
+      "severity": "medium",
+      "cycle": 2,
+      "action": "discarded",
+      "reason": "cycle 2: single-voice (Blake only) and pre-existing behaviour outside this PRD's argPattern cap; ledgered"
+    },
+    {
+      "issue": "R6: the script evaluator weakens a user python/node default: deny (src/script-eval.ts:39)",
+      "severity": "medium",
+      "cycle": 2,
+      "action": "discarded",
+      "reason": "cycle 2: single-voice (Blake only) and pre-existing behaviour outside this PRD's argPattern cap; ledgered"
+    },
+    {
+      "issue": "R8: the new tie tests omit a user ask matching where a built-in ask exists but does not match (src/__tests__/evaluator.test.ts:609)",
+      "severity": "medium",
+      "cycle": 2,
+      "action": "discarded",
+      "reason": "cycle 2: single-voice (Bob only); ledgered"
+    },
+    {
+      "issue": "R9: the two Git tie tests repeat one configuration and should be parameterized (src/__tests__/evaluator.test.ts:609)",
+      "severity": "medium",
+      "cycle": 2,
+      "action": "discarded",
+      "reason": "cycle 2: single-voice (Bob only); ledgered"
+    },
+    {
+      "issue": "R10: both snippet generators repeat the rule header; extract buildSubcommandRuleHeader (src/suggest.ts:97)",
+      "severity": "medium",
+      "cycle": 2,
+      "action": "discarded",
+      "reason": "cycle 2: single-voice (Bob only); ledgered"
+    },
+    {
+      "issue": "R12: the multi-subcommand regression asserts only the command name and absence of default (src/__tests__/suggest.test.ts:339)",
+      "severity": "medium",
+      "cycle": 2,
+      "action": "discarded",
+      "reason": "cycle 2: single-voice (Bob only); ledgered"
+    },
+    {
+      "issue": "R15: comments in commands/allow.md:46 and src/suggest.ts:100 state the cap backwards",
+      "severity": "low",
+      "cycle": 2,
+      "action": "discarded",
+      "reason": "cycle 2: single-voice (Alice only); the same wording defect at config/warden.default.yaml:168 is swept as R2; ledgered"
+    },
+    {
+      "cycle": 2,
+      "issue": "The CHANGELOG has no upgrade note for configs built from the old \"allow only <cmd> <sub>\" snippet. That snippet (`/warden:allow` Option B and `warden suggest`) wrote `default: ask`, so on built-in-ruled commands such as npm or docker, saved rules now turn built-in allows into asks. The `fix(suggest)` commit 94fecca also added no `### Fixed` entry for the changed snippet output, which the repo's changelog rule requires. Add one entry saying the snippets now omit `default` for built-in-ruled commands, and that users should delete `default: ask` from rules pasted earlier.",
+      "severity": "medium",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "cycle": 2,
+      "issue": "The new merge comment says any `default:` you write caps the built-in allow patterns. `default: allow` caps nothing. The comment also leaves out that `default: deny` raises built-in `ask` patterns. Name `deny` or `ask` explicitly and mention the built-in `ask` case.",
+      "severity": "low",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "cycle": 2,
+      "issue": "Two guards in the new tied-ask predicate do nothing. `!winner.fromBuiltin` is irrelevant because the outer condition already accepts `winner.fromBuiltin`, and `p !== winner` adds nothing once `p.fromBuiltin` is required. Use one predicate, `const cappable = winner && (winner.fromBuiltin || (winner.decision === 'ask' && patterns.some(p => p.fromBuiltin && p.decision === 'ask' && matchesPattern(p, args, argsJoined))))`, and test `cappable` in the `if`. This also trims `evaluateRule`, which this rework grew to 71 lines. (Bob, R7, raised the same defect: the tied-ask check evaluates matching patterns twice even when no stricter default exists; record `matchedBuiltinAsk` during the existing winner loop and use it in the cap condition, which also removes the redundant `p !== winner` check.)",
+      "severity": "medium",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "cycle": 2,
+      "issue": "Both new \"keeps default: ask\" tests repeat existing ones. The test at line 302 uses the same input (mytool, clawhub) and assertion as the test at line 279. The test at line 345 uses the same input (poetry, install, build) and assertion as the test at line 309. Both also pass against the pre-change code. Delete the two new tests. (Bob, R11, raised the same duplication: remove the duplicate and pair the built-in and non-built-in default assertions in one regression test.)",
+      "severity": "medium",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "cycle": 2,
+      "issue": "Option B promises to allow the requested subcommand, but a matching built-in `ask` still outranks the generated `allow`. The new `npm publish` test checks YAML text only. Explain this limitation in the built-in branch and test the effective decision for a matching built-in `ask`. (Alice, R14, raised the same documentation gap at commands/allow.md:32: Option B says it allows the specific subcommand, but it has no effect where a built-in `ask` pattern covers that subcommand, for example `npm publish`, `docker run`, `git push --force`; most-restrictive-wins keeps those at ask and only `override: true` exempts them. Say so in the Option B text.)",
+      "severity": "medium",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
     }
   ]
 }

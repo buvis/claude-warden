@@ -54,6 +54,8 @@ Parse the argument to extract the command and optional sub-command:
           description: Allow <command> <subcommand>
   ```
 
+  This has no effect when a built-in `ask` pattern already covers `<subcommand>` (for example `npm publish`, `docker run`, `git push --force`): the built-in `ask` still outranks the generated `allow`. Only `override: true` (Option A) exempts the command from that cap.
+
 After the user picks an option, proceed to apply the YAML snippet (see "Applying the config" below).
 
 ## Mode 2: No arguments (e.g., `/warden:allow`)
