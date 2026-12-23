@@ -15692,6 +15692,168 @@ function tryScriptEval(cmd, config, cwd) {
   return null;
 }
 
+// src/suggest.ts
+var BUILT_IN_RULE_COMMANDS = new Set(DEFAULT_CONFIG.layers.flatMap((l) => l.rules.map((r) => r.command)));
+function allowRuleLines(command) {
+  if (BUILT_IN_RULE_COMMANDS.has(command)) {
+    return [
+      "  # override: true also drops the built-in argument checks for this command.",
+      `  - command: "${command}"`,
+      "    default: allow",
+      "    override: true"
+    ];
+  }
+  return [`  - command: "${command}"`, "    default: allow"];
+}
+function generateFullAllowSnippet(command) {
+  return ["rules:", ...allowRuleLines(command)].join("\n");
+}
+function generateSubcommandSnippet(command, subcommand) {
+  const lines = [
+    "rules:",
+    `  - command: "${command}"`,
+    "    default: ask",
+    "    argPatterns:",
+    "      - match:",
+    `          argsMatch: ['^${escapeRegex(subcommand)}( |$)']`,
+    "        decision: allow",
+    `        description: Allow ${command} ${subcommand}`
+  ];
+  return lines.join("\n");
+}
+function escapeRegex(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function generateMultiSubcommandSnippet(command, subs) {
+  const lines = [
+    "rules:",
+    `  - command: "${command}"`,
+    "    default: ask",
+    "    argPatterns:"
+  ];
+  for (const sub of subs) {
+    lines.push("      - match:");
+    lines.push(`          argsMatch: ['^${escapeRegex(sub)}( |$)']`);
+    lines.push("        decision: allow");
+    lines.push(`        description: Allow ${command} ${sub}`);
+  }
+  return lines.join("\n");
+}
+function displayReason(d) {
+  return d.fromProjectConfig ? `project rule for ${d.command}` : d.reason;
+}
+function isSuggestable(g) {
+  if (g.decisionSample !== "ask") return false;
+  return g.matchedRuleSample === void 0 || g.matchedRuleSample === "default" || g.matchedRuleSample === `${g.command}:default`;
+}
+function commandFragments(command, cGroups) {
+  const ruleBearing = cGroups.some((g) => g.matchedRuleSample === `${command}:default`);
+  const hasBare = cGroups.some((g) => g.argShape === "");
+  const subs = [];
+  for (const g of cGroups) {
+    if (g.argShape !== "" && !subs.includes(g.argShape)) subs.push(g.argShape);
+  }
+  const bareComment = `# review manually: ${command} asked bare but is rule-gated`;
+  const subFragment = () => subs.length === 1 ? [generateSubcommandSnippet(command, subs[0])] : [generateMultiSubcommandSnippet(command, subs)];
+  if (ruleBearing) {
+    if (subs.length === 0) {
+      return { fragments: [], comment: bareComment };
+    }
+    return { fragments: subFragment(), comment: hasBare ? bareComment : null };
+  }
+  if (hasBare && subs.length === 0) {
+    return { fragments: [generateFullAllowSnippet(command)], comment: null };
+  }
+  if (hasBare && subs.length > 0) {
+    return {
+      fragments: subFragment(),
+      comment: `# review manually: ${command} asked bare AND with subcommands (${subs.join(", ")}) - no blanket allow emitted`
+    };
+  }
+  return { fragments: subFragment(), comment: null };
+}
+function projectCliHint(groups) {
+  const pcGroups = groups.filter((g) => g.matchedRuleSample === "project-cli");
+  if (pcGroups.length === 0) return null;
+  const commands = [];
+  for (const g of pcGroups) {
+    if (!commands.includes(g.command)) commands.push(g.command);
+  }
+  return [
+    `# ${pcGroups.length} command(s) classified project-cli (${commands.join(", ")}):`,
+    "# set projectCliDefault: allow in ~/.claude/warden.yaml",
+    "# to stop asking for repo-built tools instead of adding per-name rules."
+  ].join("\n");
+}
+function buildAllowlistSnippet(groups, hint) {
+  const commentLines = [];
+  const allowFragments = [];
+  if (hint !== null) commentLines.push(hint);
+  const nonProjectCliGroups = groups.filter((g) => g.matchedRuleSample !== "project-cli");
+  const suggestableByCommand = /* @__PURE__ */ new Map();
+  for (const g of nonProjectCliGroups) {
+    if (!isSuggestable(g)) {
+      const argPart = g.argShape ? ` ${g.argShape}` : "";
+      commentLines.push(`# review manually: ${g.command}${argPart} (${g.sampleReason})`);
+    } else {
+      const list = suggestableByCommand.get(g.command);
+      if (list) list.push(g);
+      else suggestableByCommand.set(g.command, [g]);
+    }
+  }
+  for (const [command, cGroups] of suggestableByCommand) {
+    const { fragments, comment } = commandFragments(command, cGroups);
+    allowFragments.push(...fragments);
+    if (comment) commentLines.push(comment);
+  }
+  if (commentLines.length === 0 && allowFragments.length === 0) return "";
+  const lines = [...commentLines];
+  if (allowFragments.length > 0) {
+    lines.push("rules:");
+    for (const frag of allowFragments) {
+      for (const line of frag.split("\n").slice(1)) lines.push(line);
+    }
+  }
+  return lines.join("\n");
+}
+function formatSuggestionReport(groups, opts) {
+  const topN = opts?.top ?? 10;
+  const topGroups = groups.slice(0, topN);
+  if (groups.length === 0) {
+    if (opts?.json) {
+      return JSON.stringify({ period: { from: null, to: null }, totalAskDeny: 0, distinctGroups: 0, top: [], snippet: "" });
+    }
+    return "No recurring ask/deny entries found.";
+  }
+  let totalAskDeny = 0;
+  let from = null;
+  let to = null;
+  for (const g of groups) {
+    totalAskDeny += g.count;
+    if (from === null || Date.parse(g.firstSeen) < Date.parse(from)) from = g.firstSeen;
+    if (to === null || Date.parse(g.lastSeen) > Date.parse(to)) to = g.lastSeen;
+  }
+  const distinctGroups = groups.length;
+  const hint = projectCliHint(groups);
+  const snippet = buildAllowlistSnippet(topGroups, hint);
+  if (opts?.json) {
+    return JSON.stringify({ period: { from, to }, totalAskDeny, distinctGroups, top: topGroups, snippet });
+  }
+  const lines = [];
+  lines.push(`Warden suggest \u2014 ${from} .. ${to}`);
+  lines.push(`${totalAskDeny} recurring ask/deny occurrences across ${distinctGroups} commands`);
+  lines.push("");
+  lines.push("Top repeated ask/deny entries:");
+  for (const g of topGroups) {
+    const argPart = g.argShape ? ` ${g.argShape}` : "";
+    lines.push(`  ${g.count}x  ${g.command}${argPart}   [${g.decisionSample}] (${g.sampleReason})`);
+  }
+  lines.push("");
+  lines.push("Suggested warden.yaml additions:");
+  lines.push(snippet);
+  return lines.join("\n");
+}
+
 // src/evaluator.ts
 function safeRegexTest(pattern, input) {
   try {
@@ -15771,10 +15933,10 @@ function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false)
     const denied = details.filter((d) => d.decision === "deny");
     return {
       decision: "deny",
-      reason: denied.map((d) => `${d.command}: ${d.reason}`).join("; "),
+      reason: denied.map((d) => `${d.command}: ${displayReason(d)}`).join("; "),
       details,
-      // `some`: the joined reason carries every segment's text, so one
-      // project-sourced segment is enough to require redaction downstream.
+      // The join already redacts each project-sourced segment via displayReason;
+      // `some` just marks the result when any segment was project-sourced.
       ...denied.some((d) => d.fromProjectConfig) && { fromProjectConfig: true }
     };
   }
@@ -15782,7 +15944,7 @@ function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false)
     const asked = details.filter((d) => d.decision === "ask");
     return {
       decision: "ask",
-      reason: asked.map((d) => `${d.command}: ${d.reason}`).join("; "),
+      reason: asked.map((d) => `${d.command}: ${displayReason(d)}`).join("; "),
       details,
       ...asked.some((d) => d.fromProjectConfig) && { fromProjectConfig: true }
     };
@@ -15977,7 +16139,14 @@ function evaluateRmChainLocal(cmd, chainAssignments, config, cwd) {
     const resolvedCmd = { ...cmd, args: resolvedArgs };
     const targetResult = evaluateTargetPolicies(resolvedCmd, cwd, config);
     if (targetResult && targetResult.decision === "deny") {
-      return { command, args, decision: "deny", reason: targetResult.reason, matchedRule: targetResult.matchedRule };
+      return {
+        command,
+        args,
+        decision: "deny",
+        reason: targetResult.reason,
+        matchedRule: targetResult.matchedRule,
+        ...targetResult.fromProjectConfig && { fromProjectConfig: true }
+      };
     }
   }
   return { command, args, decision: "allow", reason: "chain-local cleanup", matchedRule: "chainLocalRm" };
@@ -16277,165 +16446,6 @@ function parseDurationMs(spec) {
   if (!m) return null;
   const mult = { s: 1e3, m: 6e4, h: 36e5, d: 864e5, w: 6048e5 };
   return Number(m[1]) * mult[m[2]];
-}
-
-// src/suggest.ts
-var BUILT_IN_RULE_COMMANDS = new Set(DEFAULT_CONFIG.layers.flatMap((l) => l.rules.map((r) => r.command)));
-function allowRuleLines(command) {
-  if (BUILT_IN_RULE_COMMANDS.has(command)) {
-    return [
-      "  # override: true also drops the built-in argument checks for this command.",
-      `  - command: "${command}"`,
-      "    default: allow",
-      "    override: true"
-    ];
-  }
-  return [`  - command: "${command}"`, "    default: allow"];
-}
-function generateFullAllowSnippet(command) {
-  return ["rules:", ...allowRuleLines(command)].join("\n");
-}
-function generateSubcommandSnippet(command, subcommand) {
-  const lines = [
-    "rules:",
-    `  - command: "${command}"`,
-    "    default: ask",
-    "    argPatterns:",
-    "      - match:",
-    `          argsMatch: ['^${escapeRegex(subcommand)}( |$)']`,
-    "        decision: allow",
-    `        description: Allow ${command} ${subcommand}`
-  ];
-  return lines.join("\n");
-}
-function escapeRegex(s) {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-function generateMultiSubcommandSnippet(command, subs) {
-  const lines = [
-    "rules:",
-    `  - command: "${command}"`,
-    "    default: ask",
-    "    argPatterns:"
-  ];
-  for (const sub of subs) {
-    lines.push("      - match:");
-    lines.push(`          argsMatch: ['^${escapeRegex(sub)}( |$)']`);
-    lines.push("        decision: allow");
-    lines.push(`        description: Allow ${command} ${sub}`);
-  }
-  return lines.join("\n");
-}
-function isSuggestable(g) {
-  if (g.decisionSample !== "ask") return false;
-  return g.matchedRuleSample === void 0 || g.matchedRuleSample === "default" || g.matchedRuleSample === `${g.command}:default`;
-}
-function commandFragments(command, cGroups) {
-  const ruleBearing = cGroups.some((g) => g.matchedRuleSample === `${command}:default`);
-  const hasBare = cGroups.some((g) => g.argShape === "");
-  const subs = [];
-  for (const g of cGroups) {
-    if (g.argShape !== "" && !subs.includes(g.argShape)) subs.push(g.argShape);
-  }
-  const bareComment = `# review manually: ${command} asked bare but is rule-gated`;
-  const subFragment = () => subs.length === 1 ? [generateSubcommandSnippet(command, subs[0])] : [generateMultiSubcommandSnippet(command, subs)];
-  if (ruleBearing) {
-    if (subs.length === 0) {
-      return { fragments: [], comment: bareComment };
-    }
-    return { fragments: subFragment(), comment: hasBare ? bareComment : null };
-  }
-  if (hasBare && subs.length === 0) {
-    return { fragments: [generateFullAllowSnippet(command)], comment: null };
-  }
-  if (hasBare && subs.length > 0) {
-    return {
-      fragments: subFragment(),
-      comment: `# review manually: ${command} asked bare AND with subcommands (${subs.join(", ")}) - no blanket allow emitted`
-    };
-  }
-  return { fragments: subFragment(), comment: null };
-}
-function projectCliHint(groups) {
-  const pcGroups = groups.filter((g) => g.matchedRuleSample === "project-cli");
-  if (pcGroups.length === 0) return null;
-  const commands = [];
-  for (const g of pcGroups) {
-    if (!commands.includes(g.command)) commands.push(g.command);
-  }
-  return [
-    `# ${pcGroups.length} command(s) classified project-cli (${commands.join(", ")}):`,
-    "# set projectCliDefault: allow in ~/.claude/warden.yaml",
-    "# to stop asking for repo-built tools instead of adding per-name rules."
-  ].join("\n");
-}
-function buildAllowlistSnippet(groups, hint) {
-  const commentLines = [];
-  const allowFragments = [];
-  if (hint !== null) commentLines.push(hint);
-  const nonProjectCliGroups = groups.filter((g) => g.matchedRuleSample !== "project-cli");
-  const suggestableByCommand = /* @__PURE__ */ new Map();
-  for (const g of nonProjectCliGroups) {
-    if (!isSuggestable(g)) {
-      const argPart = g.argShape ? ` ${g.argShape}` : "";
-      commentLines.push(`# review manually: ${g.command}${argPart} (${g.sampleReason})`);
-    } else {
-      const list = suggestableByCommand.get(g.command);
-      if (list) list.push(g);
-      else suggestableByCommand.set(g.command, [g]);
-    }
-  }
-  for (const [command, cGroups] of suggestableByCommand) {
-    const { fragments, comment } = commandFragments(command, cGroups);
-    allowFragments.push(...fragments);
-    if (comment) commentLines.push(comment);
-  }
-  if (commentLines.length === 0 && allowFragments.length === 0) return "";
-  const lines = [...commentLines];
-  if (allowFragments.length > 0) {
-    lines.push("rules:");
-    for (const frag of allowFragments) {
-      for (const line of frag.split("\n").slice(1)) lines.push(line);
-    }
-  }
-  return lines.join("\n");
-}
-function formatSuggestionReport(groups, opts) {
-  const topN = opts?.top ?? 10;
-  const topGroups = groups.slice(0, topN);
-  if (groups.length === 0) {
-    if (opts?.json) {
-      return JSON.stringify({ period: { from: null, to: null }, totalAskDeny: 0, distinctGroups: 0, top: [], snippet: "" });
-    }
-    return "No recurring ask/deny entries found.";
-  }
-  let totalAskDeny = 0;
-  let from = null;
-  let to = null;
-  for (const g of groups) {
-    totalAskDeny += g.count;
-    if (from === null || Date.parse(g.firstSeen) < Date.parse(from)) from = g.firstSeen;
-    if (to === null || Date.parse(g.lastSeen) > Date.parse(to)) to = g.lastSeen;
-  }
-  const distinctGroups = groups.length;
-  const hint = projectCliHint(groups);
-  const snippet = buildAllowlistSnippet(topGroups, hint);
-  if (opts?.json) {
-    return JSON.stringify({ period: { from, to }, totalAskDeny, distinctGroups, top: topGroups, snippet });
-  }
-  const lines = [];
-  lines.push(`Warden suggest \u2014 ${from} .. ${to}`);
-  lines.push(`${totalAskDeny} recurring ask/deny occurrences across ${distinctGroups} commands`);
-  lines.push("");
-  lines.push("Top repeated ask/deny entries:");
-  for (const g of topGroups) {
-    const argPart = g.argShape ? ` ${g.argShape}` : "";
-    lines.push(`  ${g.count}x  ${g.command}${argPart}   [${g.decisionSample}] (${g.sampleReason})`);
-  }
-  lines.push("");
-  lines.push("Suggested warden.yaml additions:");
-  lines.push(snippet);
-  return lines.join("\n");
 }
 
 // src/diagnose.ts

@@ -15894,6 +15894,12 @@ function tryScriptEval(cmd, config, cwd) {
   return null;
 }
 
+// src/suggest.ts
+var BUILT_IN_RULE_COMMANDS = new Set(DEFAULT_CONFIG.layers.flatMap((l) => l.rules.map((r) => r.command)));
+function displayReason(d) {
+  return d.fromProjectConfig ? `project rule for ${d.command}` : d.reason;
+}
+
 // src/evaluator.ts
 function safeRegexTest(pattern, input) {
   try {
@@ -15973,10 +15979,10 @@ function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false)
     const denied = details.filter((d) => d.decision === "deny");
     return {
       decision: "deny",
-      reason: denied.map((d) => `${d.command}: ${d.reason}`).join("; "),
+      reason: denied.map((d) => `${d.command}: ${displayReason(d)}`).join("; "),
       details,
-      // `some`: the joined reason carries every segment's text, so one
-      // project-sourced segment is enough to require redaction downstream.
+      // The join already redacts each project-sourced segment via displayReason;
+      // `some` just marks the result when any segment was project-sourced.
       ...denied.some((d) => d.fromProjectConfig) && { fromProjectConfig: true }
     };
   }
@@ -15984,7 +15990,7 @@ function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false)
     const asked = details.filter((d) => d.decision === "ask");
     return {
       decision: "ask",
-      reason: asked.map((d) => `${d.command}: ${d.reason}`).join("; "),
+      reason: asked.map((d) => `${d.command}: ${displayReason(d)}`).join("; "),
       details,
       ...asked.some((d) => d.fromProjectConfig) && { fromProjectConfig: true }
     };
@@ -16179,7 +16185,14 @@ function evaluateRmChainLocal(cmd, chainAssignments, config, cwd) {
     const resolvedCmd = { ...cmd, args: resolvedArgs };
     const targetResult = evaluateTargetPolicies(resolvedCmd, cwd, config);
     if (targetResult && targetResult.decision === "deny") {
-      return { command, args, decision: "deny", reason: targetResult.reason, matchedRule: targetResult.matchedRule };
+      return {
+        command,
+        args,
+        decision: "deny",
+        reason: targetResult.reason,
+        matchedRule: targetResult.matchedRule,
+        ...targetResult.fromProjectConfig && { fromProjectConfig: true }
+      };
     }
   }
   return { command, args, decision: "allow", reason: "chain-local cleanup", matchedRule: "chainLocalRm" };

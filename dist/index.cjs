@@ -15972,6 +15972,114 @@ function tryScriptEval(cmd, config, cwd) {
   return null;
 }
 
+// src/suggest.ts
+var BUILT_IN_RULE_COMMANDS = new Set(DEFAULT_CONFIG.layers.flatMap((l) => l.rules.map((r) => r.command)));
+function allowRuleLines(command) {
+  if (BUILT_IN_RULE_COMMANDS.has(command)) {
+    return [
+      "  # override: true also drops the built-in argument checks for this command.",
+      `  - command: "${command}"`,
+      "    default: allow",
+      "    override: true"
+    ];
+  }
+  return [`  - command: "${command}"`, "    default: allow"];
+}
+function blockedByOwnPolicyMessage(cmd, layer) {
+  return layer === "project" ? `"${cmd}" is blocked by .claude/warden.yaml in this project. Remove that entry to allow it.` : `"${cmd}" is blocked by your own alwaysDeny in ~/.claude/warden.yaml. Remove that entry to allow it.`;
+}
+function generateAllowAdvice(details) {
+  const lines = [];
+  const alwaysAllowCmds = [];
+  const ruleCmds = [];
+  const blockedMessages = [];
+  for (const d of details) {
+    if (d.decision === "allow") continue;
+    if (d.matchedRule === "alwaysDeny") {
+      if (d.matchedLayer === "user" || d.matchedLayer === "project") {
+        const msg = blockedByOwnPolicyMessage(d.command, d.matchedLayer);
+        if (!blockedMessages.includes(msg)) blockedMessages.push(msg);
+        continue;
+      }
+      if (!alwaysAllowCmds.includes(d.command)) {
+        alwaysAllowCmds.push(d.command);
+      }
+    } else if (d.matchedRule === "default") {
+      if (!alwaysAllowCmds.includes(d.command)) {
+        alwaysAllowCmds.push(d.command);
+      }
+    } else if (d.matchedRule?.endsWith(":default") || d.matchedRule?.endsWith(":argPattern")) {
+      if (!ruleCmds.includes(d.command)) {
+        ruleCmds.push(d.command);
+      }
+    }
+  }
+  if (alwaysAllowCmds.length > 0) {
+    lines.push("alwaysAllow:");
+    for (const cmd of alwaysAllowCmds) {
+      lines.push(`  - "${cmd}"`);
+    }
+  }
+  if (ruleCmds.length > 0) {
+    lines.push("rules:");
+    for (const cmd of ruleCmds) {
+      lines.push(...allowRuleLines(cmd));
+    }
+  }
+  return { messages: blockedMessages, yaml: lines.join("\n"), yamlCommands: [...alwaysAllowCmds, ...ruleCmds] };
+}
+function displayReason(d) {
+  return d.fromProjectConfig ? `project rule for ${d.command}` : d.reason;
+}
+function formatSystemMessage(decision, rawCommand, details, fallbackReason) {
+  const relevant = details.filter((d) => d.decision !== "allow");
+  if (decision === "ask") {
+    const seenReasons = /* @__PURE__ */ new Set();
+    const parts2 = [];
+    for (const d of relevant) {
+      const key = JSON.stringify([d.command, displayReason(d)]);
+      if (seenReasons.has(key)) continue;
+      seenReasons.add(key);
+      const displayName = d.resolvedFrom ? `${d.command} (via ${d.resolvedFrom})` : d.command;
+      parts2.push(`${displayName}: ${displayReason(d)}`);
+    }
+    const cmds = [...new Set(relevant.map((d) => d.command))];
+    const allowHint = cmds.length === 1 ? `/warden:allow ${cmds[0]}` : "/warden:allow";
+    const body2 = parts2.length > 0 ? parts2.join("; ") : fallbackReason || "";
+    const reason2 = `[warden] ${body2} (${allowHint})`;
+    const helpLines2 = ["To auto-allow, add to ~/.claude/warden.yaml:"];
+    const advisedCmds = /* @__PURE__ */ new Set();
+    for (const d of relevant) {
+      if (advisedCmds.has(d.command)) continue;
+      advisedCmds.add(d.command);
+      helpLines2.push(`- Allow all \`${d.command}\` \u2192 \`/warden:allow ${d.command}\``);
+      if (d.args.length > 0) {
+        const sub = d.args[0];
+        helpLines2.push(`- Allow only \`${d.command} ${sub}\` \u2192 \`/warden:allow ${d.command} ${sub}\``);
+      }
+    }
+    helpLines2.push("- Temporarily allow all \u2192 `/warden:yolo`");
+    return { reason: reason2, systemMessage: helpLines2.join("\n") };
+  }
+  const seenDenyReasons = /* @__PURE__ */ new Set();
+  const parts = [];
+  for (const d of relevant) {
+    const key = JSON.stringify([d.command, displayReason(d)]);
+    if (seenDenyReasons.has(key)) continue;
+    seenDenyReasons.add(key);
+    parts.push(`${d.command}: ${displayReason(d)}`);
+  }
+  const body = parts.length > 0 ? parts.join("; ") : fallbackReason || "";
+  const reason = `[warden] blocked ${body}`;
+  const { messages, yaml, yamlCommands } = generateAllowAdvice(details);
+  const helpLines = [...messages];
+  if (yaml) {
+    const cmds = yamlCommands.map((c) => `"${c}"`).join(", ");
+    helpLines.push(`To allow ${cmds}, add to ~/.claude/warden.yaml:`, yaml);
+  }
+  return { reason, systemMessage: helpLines.length > 0 ? helpLines.join("\n") : void 0 };
+}
+
 // src/evaluator.ts
 function safeRegexTest(pattern, input) {
   try {
@@ -16051,10 +16159,10 @@ function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false)
     const denied = details.filter((d) => d.decision === "deny");
     return {
       decision: "deny",
-      reason: denied.map((d) => `${d.command}: ${d.reason}`).join("; "),
+      reason: denied.map((d) => `${d.command}: ${displayReason(d)}`).join("; "),
       details,
-      // `some`: the joined reason carries every segment's text, so one
-      // project-sourced segment is enough to require redaction downstream.
+      // The join already redacts each project-sourced segment via displayReason;
+      // `some` just marks the result when any segment was project-sourced.
       ...denied.some((d) => d.fromProjectConfig) && { fromProjectConfig: true }
     };
   }
@@ -16062,7 +16170,7 @@ function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false)
     const asked = details.filter((d) => d.decision === "ask");
     return {
       decision: "ask",
-      reason: asked.map((d) => `${d.command}: ${d.reason}`).join("; "),
+      reason: asked.map((d) => `${d.command}: ${displayReason(d)}`).join("; "),
       details,
       ...asked.some((d) => d.fromProjectConfig) && { fromProjectConfig: true }
     };
@@ -16257,7 +16365,14 @@ function evaluateRmChainLocal(cmd, chainAssignments, config, cwd) {
     const resolvedCmd = { ...cmd, args: resolvedArgs };
     const targetResult = evaluateTargetPolicies(resolvedCmd, cwd, config);
     if (targetResult && targetResult.decision === "deny") {
-      return { command, args, decision: "deny", reason: targetResult.reason, matchedRule: targetResult.matchedRule };
+      return {
+        command,
+        args,
+        decision: "deny",
+        reason: targetResult.reason,
+        matchedRule: targetResult.matchedRule,
+        ...targetResult.fromProjectConfig && { fromProjectConfig: true }
+      };
     }
   }
   return { command, args, decision: "allow", reason: "chain-local cleanup", matchedRule: "chainLocalRm" };
@@ -16388,114 +16503,6 @@ function wardenEvalWithConfig(command, config, cwd) {
     };
   }
   return result;
-}
-
-// src/suggest.ts
-var BUILT_IN_RULE_COMMANDS = new Set(DEFAULT_CONFIG.layers.flatMap((l) => l.rules.map((r) => r.command)));
-function allowRuleLines(command) {
-  if (BUILT_IN_RULE_COMMANDS.has(command)) {
-    return [
-      "  # override: true also drops the built-in argument checks for this command.",
-      `  - command: "${command}"`,
-      "    default: allow",
-      "    override: true"
-    ];
-  }
-  return [`  - command: "${command}"`, "    default: allow"];
-}
-function blockedByOwnPolicyMessage(cmd, layer) {
-  return layer === "project" ? `"${cmd}" is blocked by .claude/warden.yaml in this project. Remove that entry to allow it.` : `"${cmd}" is blocked by your own alwaysDeny in ~/.claude/warden.yaml. Remove that entry to allow it.`;
-}
-function generateAllowAdvice(details) {
-  const lines = [];
-  const alwaysAllowCmds = [];
-  const ruleCmds = [];
-  const blockedMessages = [];
-  for (const d of details) {
-    if (d.decision === "allow") continue;
-    if (d.matchedRule === "alwaysDeny") {
-      if (d.matchedLayer === "user" || d.matchedLayer === "project") {
-        const msg = blockedByOwnPolicyMessage(d.command, d.matchedLayer);
-        if (!blockedMessages.includes(msg)) blockedMessages.push(msg);
-        continue;
-      }
-      if (!alwaysAllowCmds.includes(d.command)) {
-        alwaysAllowCmds.push(d.command);
-      }
-    } else if (d.matchedRule === "default") {
-      if (!alwaysAllowCmds.includes(d.command)) {
-        alwaysAllowCmds.push(d.command);
-      }
-    } else if (d.matchedRule?.endsWith(":default") || d.matchedRule?.endsWith(":argPattern")) {
-      if (!ruleCmds.includes(d.command)) {
-        ruleCmds.push(d.command);
-      }
-    }
-  }
-  if (alwaysAllowCmds.length > 0) {
-    lines.push("alwaysAllow:");
-    for (const cmd of alwaysAllowCmds) {
-      lines.push(`  - "${cmd}"`);
-    }
-  }
-  if (ruleCmds.length > 0) {
-    lines.push("rules:");
-    for (const cmd of ruleCmds) {
-      lines.push(...allowRuleLines(cmd));
-    }
-  }
-  return { messages: blockedMessages, yaml: lines.join("\n"), yamlCommands: [...alwaysAllowCmds, ...ruleCmds] };
-}
-function displayReason(d) {
-  return d.fromProjectConfig ? `project rule for ${d.command}` : d.reason;
-}
-function formatSystemMessage(decision, rawCommand, details, fallbackReason) {
-  const relevant = details.filter((d) => d.decision !== "allow");
-  if (decision === "ask") {
-    const seenReasons = /* @__PURE__ */ new Set();
-    const parts2 = [];
-    for (const d of relevant) {
-      const key = JSON.stringify([d.command, displayReason(d)]);
-      if (seenReasons.has(key)) continue;
-      seenReasons.add(key);
-      const displayName = d.resolvedFrom ? `${d.command} (via ${d.resolvedFrom})` : d.command;
-      parts2.push(`${displayName}: ${displayReason(d)}`);
-    }
-    const cmds = [...new Set(relevant.map((d) => d.command))];
-    const allowHint = cmds.length === 1 ? `/warden:allow ${cmds[0]}` : "/warden:allow";
-    const body2 = parts2.length > 0 ? parts2.join("; ") : fallbackReason || "";
-    const reason2 = `[warden] ${body2} (${allowHint})`;
-    const helpLines2 = ["To auto-allow, add to ~/.claude/warden.yaml:"];
-    const advisedCmds = /* @__PURE__ */ new Set();
-    for (const d of relevant) {
-      if (advisedCmds.has(d.command)) continue;
-      advisedCmds.add(d.command);
-      helpLines2.push(`- Allow all \`${d.command}\` \u2192 \`/warden:allow ${d.command}\``);
-      if (d.args.length > 0) {
-        const sub = d.args[0];
-        helpLines2.push(`- Allow only \`${d.command} ${sub}\` \u2192 \`/warden:allow ${d.command} ${sub}\``);
-      }
-    }
-    helpLines2.push("- Temporarily allow all \u2192 `/warden:yolo`");
-    return { reason: reason2, systemMessage: helpLines2.join("\n") };
-  }
-  const seenDenyReasons = /* @__PURE__ */ new Set();
-  const parts = [];
-  for (const d of relevant) {
-    const key = JSON.stringify([d.command, displayReason(d)]);
-    if (seenDenyReasons.has(key)) continue;
-    seenDenyReasons.add(key);
-    parts.push(`${d.command}: ${displayReason(d)}`);
-  }
-  const body = parts.length > 0 ? parts.join("; ") : fallbackReason || "";
-  const reason = `[warden] blocked ${body}`;
-  const { messages, yaml, yamlCommands } = generateAllowAdvice(details);
-  const helpLines = [...messages];
-  if (yaml) {
-    const cmds = yamlCommands.map((c) => `"${c}"`).join(", ");
-    helpLines.push(`To allow ${cmds}, add to ~/.claude/warden.yaml:`, yaml);
-  }
-  return { reason, systemMessage: helpLines.length > 0 ? helpLines.join("\n") : void 0 };
 }
 
 // src/notify.ts
