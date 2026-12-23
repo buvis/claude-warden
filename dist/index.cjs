@@ -4325,6 +4325,7 @@ function walkNode(node, result) {
       if (cmdStringIndex !== -1 && cmdStringIndex < parsed.args.length) {
         const innerResult = parseCommand(parsed.args[cmdStringIndex]);
         if (innerResult.parseError) {
+          if (innerResult.tooDeep) result.tooDeep = true;
           result.commands.push(parsed);
         } else if (innerResult.commands.length === 0 && parsed.envPrefixes.length > 0) {
           result.commands.push(parsed);
@@ -4513,6 +4514,10 @@ function maxNestingDepth(input) {
   let max = 0;
   for (let i = 0; i < input.length; i++) {
     const ch = input[i];
+    if (ch === "#" && (i === 0 || input[i - 1] === " " || input[i - 1] === "	" || input[i - 1] === "\n")) {
+      while (i < input.length && input[i] !== "\n") i++;
+      continue;
+    }
     if (ch === "(" || ch === "{" || ch === "[") {
       depth++;
       if (depth > max) max = depth;
@@ -4592,7 +4597,8 @@ function parseCommand(input) {
     parseError: false,
     chainAssignments: result.chainAssignments,
     incomplete: result.incomplete === true,
-    incompleteNodeTypes: result.incompleteNodeTypes
+    incompleteNodeTypes: result.incompleteNodeTypes,
+    ...result.tooDeep ? { tooDeep: true } : {}
   };
 }
 var import_path, import_os, NO_COMMAND_NODE_TYPES, VAR_REF_REGEX, KNOWN_VALUELESS_LONG_FLAGS, KNOWN_VALUE_TAKING_LONG_FLAGS, KNOWN_VALUE_TAKING_SHORT_FLAGS, MAX_NESTING_DEPTH, TOO_DEEP_RESULT;
@@ -16987,6 +16993,10 @@ function emitDeny(reason, output) {
     }
   }
 }
+function tooDeepDenyReason(command) {
+  const truncated = command.length > 80 ? command.slice(0, 77) + "..." : command;
+  return `BLOCKED: '${truncated}' nests deeper than the parser's depth cap; it cannot be evaluated, so yolo and skip-permissions cannot allow it.`;
+}
 function emitPrivateDecision(config, input, host, forcedReason) {
   const toolName = input.tool_name ?? "";
   let decision;
@@ -17101,6 +17111,16 @@ async function main() {
       emitDeny(breach, output2);
     }
     const parsed = parseCommand(command);
+    if (parsed.tooDeep === true && (input.permission_mode === "bypassPermissions" || process.env.WARDEN_YOLO === "true" || process.env.WARDEN_YOLO === "1" || getYoloState(input.session_id) !== null)) {
+      const reason2 = tooDeepDenyReason(command);
+      emitDeny(reason2, {
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason: reason2
+        }
+      });
+    }
     try {
       privateHit = commandPrivateHit(parsed, input.cwd, config.privatePaths ?? EMPTY_PRIVATE_PATHS, process.env);
     } catch (err) {
