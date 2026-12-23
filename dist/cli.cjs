@@ -13576,48 +13576,6 @@ function parsePrivatePaths(raw, env) {
 function isInside2(path, root) {
   return path === root || path.startsWith(root.endsWith("/") ? root : root + "/");
 }
-var FILE_READING_COMMANDS = [
-  "cat",
-  "tac",
-  "head",
-  "tail",
-  "less",
-  "more",
-  "bat",
-  "nl",
-  "wc",
-  "sort",
-  "uniq",
-  "cut",
-  "grep",
-  "egrep",
-  "fgrep",
-  "awk",
-  "sed",
-  "jq",
-  "yq",
-  "diff",
-  "cmp",
-  "file",
-  "stat",
-  "strings",
-  "xxd",
-  "od",
-  "hexdump",
-  "base64",
-  "cp",
-  "mv",
-  "scp",
-  "source",
-  ".",
-  "tar",
-  "unzip",
-  "zip",
-  "ls",
-  "open",
-  "tee"
-];
-var FILE_READING_COMMANDS_SET = new Set(FILE_READING_COMMANDS);
 
 // src/project-cli.ts
 var import_fs2 = require("fs");

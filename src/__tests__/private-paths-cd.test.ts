@@ -291,6 +291,14 @@ describe('privatePaths: a cd inside the chain moves the base', () => {
       expect(hit('cd - && cat /etc/hosts')).toBe(false);
     });
 
+    it('bare_name_in_inline_flag_value_after_unfollowable_cd_is_a_hit', () => {
+      expect(hit('cd - && base64 --input=secret.txt')).toBe(true);
+      expect(hit('cd - && grep --file=secret.txt pattern')).toBe(true);
+      expect(hit('cd - && sort --files0-from=secret')).toBe(true);
+      // A flag's own name, with no bare operand anywhere, is not a hit.
+      expect(hit('cd - && ls --color=auto')).toBe(true);
+    });
+
     it('non_file_command_after_unfollowable_cd_stays_allowed', () => {
       expect(hit('cd $UNSET_VAR && git status')).toBe(false);
       expect(hit('cd $UNSET_VAR && echo hello')).toBe(false);

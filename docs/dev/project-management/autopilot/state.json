@@ -223,7 +223,7 @@
   "lane": "fast-track",
   "lane_reason": "uncardable",
   "lane_effective": "full",
-  "tasks_total": 4,
+  "tasks_total": 7,
   "tasks_completed": 4,
   "cycle": 1,
   "applied_review_batches": [
@@ -252,7 +252,9 @@
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00109-treat-long-names-as-missing-in-private-paths-v1-review-1.md::decision-gate",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00109-treat-long-names-as-missing-in-private-paths-v1-review-2.md::decision-gate",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00109-treat-long-names-as-missing-in-private-paths-v1-review-2.md::tail-sweep",
-    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00110-bound-private-path-cd-chain-cost-v1-review-1.md::decision-gate"
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00110-bound-private-path-cd-chain-cost-v1-review-1.md::decision-gate",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00111-fail-closed-bare-names-after-unfollowable-cd-v1-review-1.md::decision-gate",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00111-fail-closed-bare-names-after-unfollowable-cd-v1-review-1.md::tail-sweep"
   ],
   "phases_completed": [],
   "replan_count": 0,
@@ -262,7 +264,7 @@
     "engram": "ok",
     "checked_at": "2026-12-14T05:40:23Z"
   },
-  "contract_card": "step: PRD 00111 build complete (4/4 tasks done, lane_effective full) -> `autopilot phase-done --outcome tasks_done` moved phase/next_phase to \"review\", cycle 1. Full suite green (2633/2633), typecheck clean, `autopilot verify` returned exit 3 (green, but pnpm's vitest summary line does not match the verb's PASS/FAIL/SKIP/EXIT parser, so no last-verification.json record was written) - not a phase failure.\ninvariants: the batch keeps draining; the pending `cap_critical` custody entry from PRD 00110 (commit range 20a1de4..77d4b2d) still awaits an attended `autopilot custody resolve` - loop mode cannot resolve it; this PRD's own work is commits c72cfef..b87ff4f on master.\nnext: fresh session lands in Phase 0 of phase-review.md, cycle 1, and runs the review lenses (consensus + blind + doubt) against work_start_sha..HEAD.",
+  "contract_card": "step: PRD 00111 cycle 1 CONVERGED (13 findings, none critical/high; constraint gate exit 0). Tail sweep queued 3 sonnet tasks: 5 `[D1] Tail sweep: src/private-paths.ts`, 6 `[D1] Tail sweep: src/__tests__/private-paths-cd.test.ts`, 7 `[D1] Tail sweep: prose`. All pending. Resume at Tail sweep step 3 (phase-review.md): invoke `/autopilot:work` in rework mode on ids 5,6,7 and do NOT hand off again.\ninvariants: `state.phase`/`next_phase` stay \"review\" and `state.cycle` stays 1 \u2014 the sweep must never reopen the cycle or run another review. After `/autopilot:work` returns go to Tail sweep step 4, then the finalize hand-off (`autopilot phase-done --outcome converged`), NOT `--outcome rework`. The queued check in `reviews/00111-...-checks-1.json` (`pnpm run build && git status --porcelain -- src dist`) runs in that work pass's step 7; any non-zero exit must be recorded with `autopilot defer` as a `verify-escape` before finalize. Carl failed with exit 1 (copilot model gemini-3.8-flash unavailable), NOT exit 4, so he is not latched for batch 202612132258. The pending `cap_critical` custody from PRD 00110 (20a1de4..77d4b2d) still awaits an attended `autopilot custody resolve`.\nnext: a fresh session lands in Phase 4's rotation-resume skip (this cycle's review file is on disk and `rework_task_ids` names unfinished tasks whose names start with `[D1] Tail sweep`) and runs the dispatch itself.",
   "prd_budget_since": "2026-12-23T16:01:44Z",
   "design_mode": "skipped",
   "tasks": [
@@ -397,6 +399,106 @@
       "usage_at_done": 251635,
       "calls_at_done": 63,
       "done_at": 1798042130
+    },
+    {
+      "name": "[D1] Tail sweep: src/private-paths.ts",
+      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/private-paths.ts:357: A bare file name in an inline flag value still gets through after an unfollowable cd. `cd - && base64 --input=secret.txt`, `cd - && grep --file=secret.txt` and `cd - && sort --files0-from=secret` all return no hit (probed). The new check reads only `cmd.args`, while the rest of the function counts `flagValues` as operands. The code follows the PRD wording (\"operands that start with `-` are flags\"), but the read stays open. Fix: run the same predicate over `[...cmd.args, ...flagValues]` and add a test; `ls --color=auto` would then ask too. (found by: ALICE, BLAKE)\n- \ud83d\udfe1 src/private-paths.ts:207: `FILE_READING_COMMANDS` and `FILE_READING_COMMANDS_SET` are two constants for one list. Fix: keep the plain array the PRD asks for, drop the Set and call `FILE_READING_COMMANDS.includes(basename(cmd.command))`. This should also drop the unused list from `dist/cli.cjs`, where the `new Set(...)` keeps it alive with no consumer. (found by: ALICE, BOB)\n",
+      "model": "sonnet",
+      "id": "5",
+      "status": "pending"
+    },
+    {
+      "name": "[D1] Tail sweep: src/__tests__/private-paths-cd.test.ts",
+      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/__tests__/private-paths-cd.test.ts:278: Only `cat` and `head` of the 39 listed commands are pinned by a test that needs them in the list. Deleting any other entry, including `grep` (named in the CHANGELOG), `source` or `.`, leaves the tests green. Fix: add a table-driven test that runs `cd - && <name> secret.txt` for each PRD name and expects a hit, with the names written out in the test. (found by: ALICE, BOB)\n",
+      "model": "sonnet",
+      "id": "6",
+      "status": "pending"
+    },
+    {
+      "name": "[D1] Tail sweep: prose",
+      "description": "### Findings (verbatim)\n- \u26aa docs/guide/private-paths.md:68: The guide says a \"bare file name operand\" counts, but every non-flag word of a listed command counts, including patterns and numbers. `cd - && npm test | grep FAIL` and `cd - && git log | head -n 20` both hit (probed), which is a deny when unattended. The PRD accepts this behavior; the guide should say it. (found by: ALICE, BOB)\n",
+      "model": "sonnet",
+      "id": "7",
+      "status": "pending"
     }
+  ],
+  "work_start_sha": "77d4b2d9edb25726c462e9967fdb0101e37f2450",
+  "review_lenses": {
+    "consensus": "done",
+    "blind": "done",
+    "doubt": "done",
+    "ui": "failed",
+    "fable": "lost"
+  },
+  "doubts_rubric_verdicts": [
+    {
+      "rule_id": "D1",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D2",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D3",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D4",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D5",
+      "verdict": "pass"
+    }
+  ],
+  "autonomous_decisions": [
+    {
+      "issue": "R12: confirm the dedicated build commit and that pnpm run build leaves git status --porcelain -- src dist empty",
+      "severity": "low",
+      "cycle": 1,
+      "action": "routed to verification",
+      "reason": "queued in 00111-...-checks-1.json as the command 'pnpm run build && git status --porcelain -- src dist'; it runs in the tail sweep's work-phase step 7 rather than as its own task"
+    },
+    {
+      "issue": "Cycle 1 converged: 13 findings, none critical or high; 4 two-voice medium/low rows swept, 8 single-voice rows discarded to the ledger, 1 routed to verification",
+      "severity": "medium",
+      "cycle": 1,
+      "action": "auto-fixed via tail sweep",
+      "reason": "the severity bar converges a cycle whose only survivors are medium/low; the two-voice rows go to the tail sweep as normal work tasks"
+    },
+    {
+      "cycle": 1,
+      "issue": "A bare file name in an inline flag value still gets through after an unfollowable cd. `cd - && base64 --input=secret.txt`, `cd - && grep --file=secret.txt` and `cd - && sort --files0-from=secret` all return no hit (probed). The new check reads only `cmd.args`, while the rest of the function counts `flagValues` as operands. The code follows the PRD wording (\"operands that start with `-` are flags\"), but the read stays open. Fix: run the same predicate over `[...cmd.args, ...flagValues]` and add a test; `ls --color=auto` would then ask too.",
+      "severity": "medium",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "cycle": 1,
+      "issue": "Only `cat` and `head` of the 39 listed commands are pinned by a test that needs them in the list. Deleting any other entry, including `grep` (named in the CHANGELOG), `source` or `.`, leaves the tests green. Fix: add a table-driven test that runs `cd - && <name> secret.txt` for each PRD name and expects a hit, with the names written out in the test.",
+      "severity": "medium",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "cycle": 1,
+      "issue": "`FILE_READING_COMMANDS` and `FILE_READING_COMMANDS_SET` are two constants for one list. Fix: keep the plain array the PRD asks for, drop the Set and call `FILE_READING_COMMANDS.includes(basename(cmd.command))`. This should also drop the unused list from `dist/cli.cjs`, where the `new Set(...)` keeps it alive with no consumer.",
+      "severity": "medium",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "cycle": 1,
+      "issue": "The guide says a \"bare file name operand\" counts, but every non-flag word of a listed command counts, including patterns and numbers. `cd - && npm test | grep FAIL` and `cd - && git log | head -n 20` both hit (probed), which is a deny when unattended. The PRD accepts this behavior; the guide should say it.",
+      "severity": "low",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    }
+  ],
+  "rework_task_ids": [
+    "5",
+    "6",
+    "7"
   ]
 }
