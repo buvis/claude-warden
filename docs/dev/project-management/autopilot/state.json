@@ -1,6 +1,6 @@
 {
-  "phase": "build",
-  "next_phase": "build",
+  "phase": "review",
+  "next_phase": "review",
   "schema_version": 1,
   "batch": {
     "id": "202612132258",
@@ -150,10 +150,10 @@
   "session_model": "sonnet",
   "rework_cap": 2,
   "lane": "fast-track",
-  "lane_reason": "uncardable",
-  "lane_effective": "full",
-  "tasks_total": 4,
-  "tasks_completed": 1,
+  "lane_reason": "card_sized",
+  "lane_effective": "fast-track",
+  "tasks_total": 8,
+  "tasks_completed": 4,
   "cycle": 1,
   "applied_review_batches": [
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00090-gate-exec-flags-on-always-allowed-tools-v1-review-1.md::decision-gate",
@@ -169,7 +169,8 @@
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00098-linear-private-path-chain-walk-v1-review-1.md::tail-sweep",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00099-restore-user-allow-advice-with-override-v1-review-1.md::decision-gate",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00100-ask-when-user-config-fails-to-parse-v1-review-1.md::decision-gate",
-    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00101-correct-deny-advice-per-cause-v1-review-1.md::decision-gate"
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00101-correct-deny-advice-per-cause-v1-review-1.md::decision-gate",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00104-find-project-config-from-subdirectory-v1-review-1.md::decision-gate"
   ],
   "phases_completed": [],
   "replan_count": 0,
@@ -189,16 +190,35 @@
         "src/__tests__/rules-project-gate.test.ts"
       ],
       "id": "1",
-      "status": "in_progress",
+      "status": "completed",
       "model": "opus",
       "tier_reason": "floor",
       "qwen_eligible": false,
       "qwen_excluded_reason": "tier",
       "estimated_tokens": 60000,
       "est_context_peak": 80000,
-      "usage_at_start": 247065,
-      "calls_at_start": 49,
-      "started_at": 1798016913
+      "usage_at_start": 92383,
+      "calls_at_start": 2,
+      "started_at": 1798016913,
+      "attempts": [
+        {
+          "outcome": "completed",
+          "model": "opus",
+          "pipeline": "full",
+          "cause": null,
+          "review_cycle": null,
+          "implementor": "claude",
+          "preflight_outcome": null,
+          "qwen_excluded_reason": "tier",
+          "self_deslop": "skipped:test-only",
+          "style_gate": "skipped:tier",
+          "split_hygiene": "skipped:no-tests",
+          "review": "skipped:test-only"
+        }
+      ],
+      "usage_at_done": 129188,
+      "calls_at_done": 8,
+      "done_at": 1798018071
     },
     {
       "name": "Walk up from cwd to find the nearest project config, stopping at the repo root and never above home",
@@ -247,13 +267,35 @@
         2
       ],
       "id": "3",
-      "status": "pending",
+      "status": "completed",
       "model": "opus",
       "tier_reason": "floor",
       "qwen_eligible": false,
       "qwen_excluded_reason": "tier",
       "estimated_tokens": 59000,
-      "est_context_peak": 79000
+      "est_context_peak": 79000,
+      "usage_at_start": 129593,
+      "calls_at_start": 9,
+      "started_at": 1798018086,
+      "attempts": [
+        {
+          "outcome": "completed",
+          "model": "opus",
+          "pipeline": "full",
+          "cause": null,
+          "review_cycle": null,
+          "implementor": "claude",
+          "preflight_outcome": null,
+          "qwen_excluded_reason": "tier",
+          "self_deslop": "skipped:test-only",
+          "style_gate": "skipped:tier",
+          "split_hygiene": "skipped:no-tests",
+          "review": "skipped:test-only"
+        }
+      ],
+      "usage_at_done": 141841,
+      "calls_at_done": 15,
+      "done_at": 1798018124
     },
     {
       "name": "Rebuild dist and commit it separately",
@@ -268,16 +310,166 @@
         3
       ],
       "id": "4",
-      "status": "pending",
+      "status": "completed",
       "model": "opus",
       "tier_reason": "floor",
       "qwen_eligible": false,
       "qwen_excluded_reason": "tier",
       "estimated_tokens": 58000,
-      "est_context_peak": 78000
+      "est_context_peak": 78000,
+      "usage_at_start": 142264,
+      "calls_at_start": 16,
+      "started_at": 1798018130,
+      "attempts": [
+        {
+          "outcome": "completed",
+          "model": "opus",
+          "pipeline": "full",
+          "cause": null,
+          "review_cycle": null,
+          "implementor": "claude",
+          "preflight_outcome": null,
+          "qwen_excluded_reason": "tier",
+          "self_deslop": "skipped:test-only",
+          "style_gate": "skipped:tier",
+          "split_hygiene": "skipped:no-tests",
+          "review": "skipped:test-only"
+        }
+      ],
+      "usage_at_done": 144034,
+      "calls_at_done": 22,
+      "done_at": 1798018163
+    },
+    {
+      "name": "[D1] src/rules.ts",
+      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/rules.ts:205: A malformed or non-mapping nearest project config no longer means \"no project config\". findConfigFile (src/rules.ts:178-194) records the failure for project files too and continues to the next candidate. The next candidate is now a farther ancestor's config, where before it was only the sibling warden.json. So a broken `p2/src/.claude/warden.yaml` silently hands control to `p2/.claude/warden.yaml`, which breaks \"nearest wins, other not merged\". The effect only tightens, since project config cannot allow. Either stop the walk at the first existing candidate that fails, or add a test and doc line for the fall-through. (found by: ALICE, BLAKE)\n- \ud83d\udfe0 src/rules.ts:115: The walk resolves `cwd` and home, but the final config paths can still resolve to the user config through a symlink. Check each resolved candidate against the home exclusion before loading it. Add a regression test for a linked `.claude` directory. (found by: BOB)\n",
+      "model": "sonnet",
+      "id": "5",
+      "status": "pending"
+    },
+    {
+      "name": "[D1] src/__tests__/cli.test.ts",
+      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/__tests__/cli.test.ts: The PRD requires that `warden validate --cwd p2/src` and `warden diagnose --cwd p2/src` use the same lookup. Both call loadConfig (src/cli.ts:146, src/cli.ts:262, src/diagnose.ts:411), so they do share the walk. The PRD names src/__tests__/cli.test.ts as a test location, but no CLI-level test from a subdirectory was added. Add one `--cwd <root>/src` case for validate or eval. (found by: ALICE, BLAKE)\n",
+      "model": "sonnet",
+      "id": "6",
+      "status": "pending"
+    },
+    {
+      "name": "[D1] src/__tests__/rules-project-gate.test.ts",
+      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/__tests__/rules-project-gate.test.ts:2717: `does_not_read_config_above_the_repository_root` passes against the pre-change code, because the old lookup never walked up. The test guards the stop rule and fails if the `break` at src/rules.ts:123 is removed. `never_reads_a_project_config_above_the_home_directory` is the same kind of guard and also passes pre-change. Both are legitimate over-reach guards that the PRD asked for, so I do not count them as tautological. Mutation reasoning only; I did not run the mutation. (found by: ALICE, BOB)\n",
+      "model": "sonnet",
+      "id": "7",
+      "status": "pending"
+    },
+    {
+      "name": "[D1] prose",
+      "description": "### Findings (verbatim)\n- \u26aa docs/guide/configuration.md:2565: The new docs section uses em dashes (\"stops at \u2014 and includes \u2014 the repository root\", \"hatch \u2014 it still matches\"). The user's global writing rule says to use regular dashes, commas or periods. (found by: ALICE, BLAKE)\n",
+      "model": "sonnet",
+      "id": "8",
+      "status": "pending"
     }
   ],
   "work_start_sha": "10a8ba8fcac2eb61bd59c53095255550aae11735",
   "repo_root": "/Users/bob/git/src/github.com/buvis/claude-warden",
-  "contract_card": "step: build phase / Phase 3 work, task-boundary handoff after task 2 | invariants: tasks 1-2 completed+committed (walk-up lookup implemented, tests green, Pat's one re-run surfaced a residual low-severity fixed-point-guard MEDIUM on non-POSIX roots \u2014 recorded, not re-opened); tasks 3 (docs/CHANGELOG) and 4 (dist rebuild, blocked_by 3) still pending, in that order | next: resume build gate Phase 3 (/autopilot:work) at task 3, then task 4, then hand off build\u2192review"
+  "contract_card": "step: review phase / Phase 6 Dispatch rework, cycle 1, queued and handed off (tasks 5, 6, 7, 8 in state.rework_task_ids, tier sonnet) | invariants: cycle 1 did NOT converge - R5 is an unresolved \ud83d\udfe0 HIGH (project config candidate paths are not realpath-checked against the home exclusion, src/rules.ts:115); no \ud83d\udd34 row, so no rework design doc exists and none is needed; eight single-voice medium/low rows were discarded into reviews/00104-find-project-config-from-subdirectory-v1-ledger.json and must not be re-raised; Carl failed both dispatches (copilot: model gemini-3.8-flash not available) and is NOT latched for the batch | next: resume at Phase 4's skip (this cycle's review file exists and rework_task_ids names unfinished tasks) -> Phase 6 \"Dispatch rework\", invoke /autopilot:work in rework mode, do NOT re-review, then `autopilot phase-done --outcome rework` and hand off to cycle 2 (rework_cap 2, so cycle 2 is the last)",
+  "review_lenses": {
+    "consensus": "done",
+    "blind": "done",
+    "doubt": "done",
+    "ui": "failed",
+    "fable": "lost"
+  },
+  "doubts_rubric_verdicts": [
+    {
+      "rule_id": "D1",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D2",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D3",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D4",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D5",
+      "verdict": "pass"
+    }
+  ],
+  "rework_task_ids": [
+    "5",
+    "6",
+    "7",
+    "8"
+  ],
+  "autonomous_decisions": [
+    {
+      "cycle": 1,
+      "issue": "The PRD requires that `warden validate --cwd p2/src` and `warden diagnose --cwd p2/src` use the same lookup. Both call loadConfig (src/cli.ts:146, src/cli.ts:262, src/diagnose.ts:411), so they do share the walk. The PRD names src/__tests__/cli.test.ts as a test location, but no CLI-level test from a subdirectory was added. Add one `--cwd <root>/src` case for validate or eval.",
+      "severity": "medium",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "cycle": 1,
+      "issue": "A malformed or non-mapping nearest project config no longer means \"no project config\". findConfigFile (src/rules.ts:178-194) records the failure for project files too and continues to the next candidate. The next candidate is now a farther ancestor's config, where before it was only the sibling warden.json. So a broken `p2/src/.claude/warden.yaml` silently hands control to `p2/.claude/warden.yaml`, which breaks \"nearest wins, other not merged\". The effect only tightens, since project config cannot allow. Either stop the walk at the first existing candidate that fails, or add a test and doc line for the fall-through.",
+      "severity": "medium",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "cycle": 1,
+      "issue": "`does_not_read_config_above_the_repository_root` passes against the pre-change code, because the old lookup never walked up. The test guards the stop rule and fails if the `break` at src/rules.ts:123 is removed. `never_reads_a_project_config_above_the_home_directory` is the same kind of guard and also passes pre-change. Both are legitimate over-reach guards that the PRD asked for, so I do not count them as tautological. Mutation reasoning only; I did not run the mutation.",
+      "severity": "medium",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "cycle": 1,
+      "issue": "The new docs section uses em dashes (\"stops at \u2014 and includes \u2014 the repository root\", \"hatch \u2014 it still matches\"). The user's global writing rule says to use regular dashes, commas or periods.",
+      "severity": "low",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "cycle": 1,
+      "issue": "The walk resolves `cwd` and home, but the final config paths can still resolve to the user config through a symlink. Check each resolved candidate against the home exclusion before loading it. Add a regression test for a linked `.claude` directory.",
+      "severity": "high",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "issue": "R5 (cycle 1): project config candidate paths are not realpath-checked, so a symlinked .claude could load the user config as a project layer",
+      "severity": "high",
+      "cycle": 1,
+      "action": "auto-fix: rework task created to check each resolved candidate against the home exclusion, with a linked-.claude regression test",
+      "reason": "PRD rules 4 and 5 state the requirement explicitly; bounded in-scope fix, cycle 1 of cap 2, so rework rather than deferral"
+    },
+    {
+      "issue": "R1, R2, R3, R4 (cycle 1): missing CLI-level subdirectory test; malformed nearest config falls through to a farther ancestor; no positive control for the repo-root stop test; em dashes in the new docs section",
+      "severity": "medium",
+      "cycle": 1,
+      "action": "auto-fix: routed into the cycle-1 rework batch (tasks 5-8)",
+      "reason": "two-voice medium and low findings with clear, mostly additive mechanical fixes"
+    },
+    {
+      "issue": "R6, R7, R8, R9, R10, R11, R12, R13 (cycle 1): eight single-voice medium and low findings",
+      "severity": "medium",
+      "cycle": 1,
+      "action": "discard (single-voice), each recorded verbatim in docs/dev/project-management/reviews/00104-find-project-config-from-subdirectory-v1-ledger.json",
+      "reason": "Phase 5 single-voice rule: a medium or low raised by one reviewer is discarded, never a task; R6 and R10 are covered anyway by the R5 and R1 fix tasks"
+    },
+    {
+      "issue": "Carl (gemini) failed both dispatches this cycle: copilot backend reported model gemini-3.8-flash is not available (exit 1)",
+      "severity": "low",
+      "cycle": 1,
+      "action": "logged and continued with Alice, Blake and Bob (graceful degradation); no batch-level latch, since exit 1 is a runtime failure and not the exit-4 permanent-unavailability contract",
+      "reason": "Safety Checks: a single transient reviewer error must not break an unattended run"
+    }
+  ]
 }

@@ -314,6 +314,23 @@ describe('loadConfig(cwd): project config lookup from a subdirectory', () => {
     expect(evaluate(parseCommand('toolA x'), middleConfig).decision).not.toBe('deny');
   });
 
+  it('a_malformed_nearest_project_config_stops_the_walk_rather_than_falling_through', () => {
+    fs.mkdirSync(`${rootDir}/.git`, { recursive: true });
+    fs.mkdirSync(`${rootDir}/a/b`, { recursive: true });
+    // Farther ancestor: a valid project config.
+    writeConfig(rootDir, 'rules:\n  - command: toolRoot\n    default: deny\n');
+    // Nearest ancestor: a non-mapping document (a list, not an object) -
+    // this is a malformed project config, not "no project config".
+    writeConfig(`${rootDir}/a`, '- just\n- a\n- list\n');
+
+    const config = loadConfig(`${rootDir}/a/b`);
+
+    // The walk must stop at the nearest, malformed candidate - it must not
+    // silently hand control to the farther ancestor's config.
+    expect(evaluate(parseCommand('toolRoot x'), config).decision).not.toBe('deny');
+    expect(projectLayers(config)).toHaveLength(0);
+  });
+
   it('does_not_read_config_above_the_repository_root', () => {
     const noGitRoot = `${rootDir}-nogit`;
     const noGitSub = `${noGitRoot}/src`;
@@ -358,6 +375,28 @@ describe('loadConfig(cwd): project config lookup from a subdirectory', () => {
 
     expect(evaluate(parseCommand('toolRepo x'), repoConfig).decision).toBe('deny');
     expect(projectLayers(repoConfig)).toHaveLength(1);
+  });
+
+  it('never_resolves_a_symlinked_project_claude_dir_to_the_user_config', () => {
+    writeConfig('/tmp/warden-gate-home', 'rules:\n  - command: git\n    default: deny\n');
+
+    const linkedRepoDir = '/tmp/warden-gate-walk-linked-repo';
+    fs.mkdirSync(`${linkedRepoDir}/.git`, { recursive: true });
+    fs.mkdirSync(`${linkedRepoDir}/src`, { recursive: true });
+    fs.symlinkSync('/tmp/warden-gate-home/.claude', `${linkedRepoDir}/.claude`);
+
+    try {
+      const config = loadConfig(`${linkedRepoDir}/src`);
+
+      // The symlinked `.claude` resolves to the user's own config, so it must
+      // not be loaded as a second, project-sourced layer - only the real
+      // user config (loaded independently via the unresolved home path)
+      // supplies the `deny`.
+      expect(evaluate(parseCommand('git status'), config).decision).toBe('deny');
+      expect(projectLayers(config)).toHaveLength(0);
+    } finally {
+      fs.rmSync(linkedRepoDir, { recursive: true, force: true });
+    }
   });
 
   it('never_reads_a_project_config_above_the_home_directory', async () => {
