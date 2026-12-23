@@ -184,6 +184,15 @@ rules:
         reason: Destructive docker operations blocked
 ```
 
+Declaring a `default` here, even `ask` (the same value Warden's built-in `docker`
+rule already uses), means this rule now owns the command's default for the
+merge (see "Rule merging across layers" above). Any built-in read-only
+subcommand this rule's own `argPatterns` does not also list — for example
+`docker inspect`, `stats`, `top`, `version`, or `info` — is no longer covered
+by an allow pattern of its own, so it is capped at this rule's `ask` default
+instead of staying `allow`. List every subcommand you want to keep allowing,
+or drop the `default` key to inherit the built-in one uncapped.
+
 ### Rule fields
 
 | Field | Type | Description |
@@ -219,6 +228,7 @@ Rules for the same command are **merged** across layers by default, and the merg
 
 - The `default` decision is the most restrictive value declared by any matching layer (project, user, or built-in). A layer whose rule declares no `default` takes no part in that choice.
 - `argPatterns` from every matching layer are pooled together, then evaluated as one set: when several patterns match the same invocation, the most restrictive matching decision wins, regardless of which layer or which position in the list it came from.
+- A user or project `default` of `deny` or `ask` also applies to the built-in allow patterns of that command: if the winning matched pattern came from the built-in layer and the merged `default` is stricter, the `default` wins instead. To allow one subcommand, add your own allow pattern for it (a user- or project-authored allow pattern is never capped this way). To drop the built-in patterns entirely, use `override: true` instead. A command whose built-in rule carries an `ask` pattern (for example `npm publish`) is raised the same way by a stricter default — only `override: true` exempts it.
 - This replaces an older first-match-wins behavior: a narrow `allow` listed before a broader `ask`/`deny` for the same invocation no longer wins just by coming first. Within a single, non-merged rule the same most-restrictive rule applies — it can only ever tighten an existing config's decision, never loosen it.
 - A project-authored `default`/`argPattern` decision of `allow`, or a project rule with no `default` at all, is filtered out of (or stripped down for) the project layer before the merge ever runs, so a project's own config can narrow but never widen what a user or built-in rule already decided.
 

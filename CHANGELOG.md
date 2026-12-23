@@ -5,6 +5,7 @@
 ### Changed
 
 - **rule-merge**: a user `default: allow` no longer loosens a built-in rule; use `override: true` (the /warden:allow and suggest snippets now include it)
+- **rule-merge**: a user or project `default: deny` or `ask` now also applies to the built-in allow patterns of that command; add your own allow pattern for an exception
 
 ### Fixed
 
