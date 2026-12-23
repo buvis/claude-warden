@@ -404,6 +404,12 @@ describe('formatSystemMessage', () => {
     expect(allowLines.filter(l => l.includes('/warden:allow terraform apply'))).toHaveLength(1);
   });
 
+  it('repeated_identical_command_gets_deny_reason_once', () => {
+    const detail: CommandEvalDetail = { command: 'sudo', args: ['ls'], decision: 'deny', reason: 'blocked by policy', matchedRule: 'alwaysDeny' };
+    const { reason } = formatSystemMessage('deny', 'sudo ls && sudo ls && sudo ls', [detail, { ...detail }, { ...detail }]);
+    expect(reason).toBe('[warden] blocked sudo: blocked by policy');
+  });
+
   it('joins multiple flagged commands with semicolon', () => {
     const { reason } = formatSystemMessage('ask', 'node script.js | unknown-tool', [
       { command: 'node', args: ['script.js'], decision: 'ask', reason: 'needs review', matchedRule: 'node:default' },
