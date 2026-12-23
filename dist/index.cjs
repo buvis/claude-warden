@@ -16479,7 +16479,14 @@ function formatSystemMessage(decision, rawCommand, details, fallbackReason) {
     helpLines2.push("- Temporarily allow all \u2192 `/warden:yolo`");
     return { reason: reason2, systemMessage: helpLines2.join("\n") };
   }
-  const parts = relevant.map((d) => `${d.command}: ${displayReason(d)}`);
+  const seenDenyReasons = /* @__PURE__ */ new Set();
+  const parts = [];
+  for (const d of relevant) {
+    const key = JSON.stringify([d.command, displayReason(d)]);
+    if (seenDenyReasons.has(key)) continue;
+    seenDenyReasons.add(key);
+    parts.push(`${d.command}: ${displayReason(d)}`);
+  }
   const body = parts.length > 0 ? parts.join("; ") : fallbackReason || "";
   const reason = `[warden] blocked ${body}`;
   const { messages, yaml, yamlCommands } = generateAllowAdvice(details);
@@ -16680,10 +16687,10 @@ async function readStdin(maxSize) {
 var import_fs8 = require("fs");
 var import_net = require("net");
 var MAX_WAIT_MS = 5e3;
-var stdoutNonBlocking = false;
+var nonBlockingAttempted = false;
 function ensureStdoutNonBlocking() {
-  if (stdoutNonBlocking) return;
-  stdoutNonBlocking = true;
+  if (nonBlockingAttempted) return;
+  nonBlockingAttempted = true;
   try {
     new import_net.Socket({ fd: 1 })._handle?.setBlocking(false);
   } catch {

@@ -16326,10 +16326,10 @@ async function readStdin(maxSize) {
 var import_fs6 = require("fs");
 var import_net = require("net");
 var MAX_WAIT_MS = 5e3;
-var stdoutNonBlocking = false;
+var nonBlockingAttempted = false;
 function ensureStdoutNonBlocking() {
-  if (stdoutNonBlocking) return;
-  stdoutNonBlocking = true;
+  if (nonBlockingAttempted) return;
+  nonBlockingAttempted = true;
   try {
     new import_net.Socket({ fd: 1 })._handle?.setBlocking(false);
   } catch {
