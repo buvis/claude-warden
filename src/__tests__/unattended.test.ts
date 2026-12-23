@@ -366,7 +366,7 @@ describe('Claude hook output bytes', () => {
   const BROKEN_USER_YAML = 'alwaysDeny:\n  - git\n rules:\n  - command: ls\n    default: allow\n';
   const UPGRADE_REASON = 'user config ~/.claude/warden.yaml failed to parse; allow upgraded to ask (run warden validate)';
   const FATAL = "[warden] fatal: Cannot read properties of null (reading 'hook_event_name')";
-  const SUFFIX = ' [unattended: ask not answerable, denied \u2014 allowlist to permit]';
+  const SUFFIX = ' [unattended: ask not answerable, denied - allowlist to permit]';
   const ASK_HELP = 'To auto-allow, add to ~/.claude/warden.yaml:\n';
   const YOLO_HELP = '- Temporarily allow all → `/warden:yolo`';
   const allowRuleHelp = (name: string) =>

@@ -16,7 +16,7 @@ export function finalizeDecision(result: EvalResult, env: NodeJS.ProcessEnv): Ev
     return {
       ...result,
       decision: 'deny',
-      reason: `${result.reason} [unattended: ask not answerable, denied — allowlist to permit]`,
+      reason: `${result.reason} [unattended: ask not answerable, denied - allowlist to permit]`,
     };
   }
   return result;

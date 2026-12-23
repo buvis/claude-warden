@@ -471,7 +471,7 @@ It loads both config files (`~/.claude/warden.yaml` and `.claude/warden.yaml`) a
 
 The suggestion is advisory only (within a small edit distance); warden never auto-corrects. Deprecated-but-supported keys like the legacy `trusted*` lists keep their own deprecation warning and are not flagged as typos.
 
-A clean config prints `ok — no config problems`. Exit codes make it scriptable in CI: **0** when there are no warnings, **1** when any are found.
+A clean config prints `ok - no config problems`. Exit codes make it scriptable in CI: **0** when there are no warnings, **1** when any are found.
 
 | Option | Description |
 |--------|-------------|

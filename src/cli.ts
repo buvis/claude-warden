@@ -133,7 +133,7 @@ function printWarningReport(warnings: NonNullable<ReturnType<typeof loadConfig>[
     }
   }
   if (warnings.length === 0) {
-    process.stdout.write('ok — no config problems\n');
+    process.stdout.write('ok - no config problems\n');
   } else {
     process.stdout.write(`${warnings.length} warning(s) found\n`);
   }

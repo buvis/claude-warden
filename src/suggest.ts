@@ -342,7 +342,7 @@ export function formatSuggestionReport(groups: AskGroup[], opts?: SuggestionRepo
   }
 
   const lines: string[] = [];
-  lines.push(`Warden suggest — ${from} .. ${to}`);
+  lines.push(`Warden suggest - ${from} .. ${to}`);
   lines.push(`${totalAskDeny} recurring ask/deny occurrences across ${distinctGroups} groups`);
   lines.push('');
   lines.push('Top repeated ask/deny entries:');

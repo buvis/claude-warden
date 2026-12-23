@@ -498,7 +498,7 @@ export function checkAuditWritable(env: DiagnoseEnv): CheckResult {
     return {
       id: 'audit-writable',
       status: 'fail',
-      detail: `Audit directory ${auditDir} does not exist — Warden will silently drop audit entries.`,
+      detail: `Audit directory ${auditDir} does not exist - Warden will silently drop audit entries.`,
       fix: `Create the directory (mkdir -p ${auditDir}) or fix auditPath in your config.`,
     };
   }
@@ -507,7 +507,7 @@ export function checkAuditWritable(env: DiagnoseEnv): CheckResult {
     return {
       id: 'audit-writable',
       status: 'fail',
-      detail: `Audit path's parent ${auditDir} is not a directory — Warden will drop audit entries.`,
+      detail: `Audit path's parent ${auditDir} is not a directory - Warden will drop audit entries.`,
       fix: `Remove ${auditDir} and create it as a directory, or fix auditPath in your config.`,
     };
   }
@@ -518,7 +518,7 @@ export function checkAuditWritable(env: DiagnoseEnv): CheckResult {
   const dirResult = checkPathWritable(
     auditDir,
     constants.W_OK | constants.X_OK,
-    `Audit directory ${auditDir} is not writable or not searchable — Warden silently drops audit entries it cannot write.`,
+    `Audit directory ${auditDir} is not writable or not searchable - Warden silently drops audit entries it cannot write.`,
     `Make ${auditDir} writable and searchable (e.g. chmod u+wx ${auditDir}).`,
     'Check permissions or filesystem state for the audit directory.'
   );
@@ -530,14 +530,14 @@ export function checkAuditWritable(env: DiagnoseEnv): CheckResult {
       return {
         id: 'audit-writable',
         status: 'fail',
-        detail: `Audit path ${auditPath} is not a regular file — Warden requires a file for audit entries.`,
+        detail: `Audit path ${auditPath} is not a regular file - Warden requires a file for audit entries.`,
         fix: `Remove ${auditPath} and ensure it is a regular file, or fix auditPath in your config.`,
       };
     }
     const fileResult = checkPathWritable(
       auditPath,
       constants.W_OK,
-      `Audit file ${auditPath} is not writable — Warden silently drops audit entries it cannot write.`,
+      `Audit file ${auditPath} is not writable - Warden silently drops audit entries it cannot write.`,
       `Make ${auditPath} writable (e.g. chmod u+w ${auditPath}).`,
       'Check permissions or filesystem state for the audit file.'
     );
@@ -565,14 +565,14 @@ export function checkPipelineProbe(env: DiagnoseEnv): CheckResult {
       id: 'pipeline-probe',
       status: 'fail',
       detail: `Pipeline probe returned decision "${r.decision}" (reason: ${r.reason ?? 'none'}). Expected allow.`,
-      fix: 'The parser+evaluator pipeline is misconfigured — check Warden evaluation rules.',
+      fix: 'The parser+evaluator pipeline is misconfigured - check Warden evaluation rules.',
     };
   } catch (e: unknown) {
     return {
       id: 'pipeline-probe',
       status: 'fail',
       detail: `Pipeline probe threw: ${e instanceof Error ? e.message : String(e)}`,
-      fix: 'The parser+evaluator pipeline is broken — check Warden evaluation rules.',
+      fix: 'The parser+evaluator pipeline is broken - check Warden evaluation rules.',
     };
   }
 }

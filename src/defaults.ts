@@ -118,7 +118,7 @@ export function buildDefaultSessionGuidance(tempScriptDir: string): string {
     '',
     '- For JSON in shell pipelines, prefer `jq` (auto-allowed) over `python3 -c` / `node -e`.',
     `- For multi-line logic, save a temp script under \`${tempScriptDir}/\` (e.g. \`${tempScriptDir}/warden-task.sh\`) or add a \`package.json\` script rather than inline \`bash -c\` / \`node -e\`. Avoid polluting the repo with throwaway scripts.`,
-    '- When Warden denies or asks, read the reason — it often names the preferred alternative.',
+    '- When Warden denies or asks, read the reason - it often names the preferred alternative.',
     '- To permanently allow a specific command, run `/warden:allow <cmd>`. To temporarily bypass filtering, `/warden:yolo`.',
   ].join('\n');
 }
