@@ -203,7 +203,7 @@ export function scanScriptCode(code: string, language: Language): { verdict: Ver
     return { verdict: 'unknown', reason: 'script too large to scan' };
   }
 
-  const patterns =PATTERNS_BY_LANGUAGE[language];
+  const patterns = PATTERNS_BY_LANGUAGE[language];
 
   // Check dangerous patterns first (higher severity wins)
   for (const pattern of patterns) {
