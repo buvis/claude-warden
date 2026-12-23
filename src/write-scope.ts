@@ -2,6 +2,7 @@ import { lstatSync, readlinkSync, statSync } from 'fs';
 import { homedir } from 'os';
 import { basename, dirname, isAbsolute, join, resolve } from 'path';
 import type { ChainAssignment, ParsedCommand } from './types';
+import { parseCommand } from './parser';
 
 /**
  * Autopilot write-scope fence, Bash half.
@@ -492,8 +493,6 @@ export function writeScopeDeny(
   const sessionCwd = typeof cwd === 'string' && cwd ? cwd : process.cwd();
   const state = writeScopeState(sessionCwd, env);
   if (!state.armed) return null;
-  // Imported lazily to avoid a parser<->write-scope import cycle at module load.
-  const { parseCommand } = require('./parser') as typeof import('./parser');
   const parsed = parseCommand(command);
   if (parsed.tooDeep) return tooDeepReason(command);
   if (parsed.parseError) return null; // an unparseable command is judged (ask) by the evaluator
