@@ -5,8 +5,9 @@ import { writeStdout } from './stdout';
 import { parseCommand } from './parser';
 import { commandPrivateHit, privateDecision } from './private-paths';
 import type { PrivatePathsConfig } from './private-paths';
-import { logPrivateDecision } from './audit';
-import type { Decision } from './types';
+import { logDecision, logPrivateDecision } from './audit';
+import { finalizeDecision } from './post-decision';
+import type { Decision, HookInput } from './types';
 
 const EMPTY_PRIVATE_PATHS: PrivatePathsConfig = { roots: [], rootsReal: [], commands: [] };
 
@@ -27,8 +28,11 @@ function output(decision: Decision, reason: string): void {
   writeStdout(JSON.stringify(result));
 }
 
+// No caller has the config in scope, so there is no audit line.
+// Copilot has no exit-code deny: an unattended deny also exits 0.
 function askAndExit(reason: string): never {
-  output('ask', reason);
+  const result = finalizeDecision({ decision: 'ask', reason, rawReason: reason, details: [] }, process.env);
+  output(result.decision, result.reason);
   process.exit(0);
 }
 
@@ -57,6 +61,7 @@ function readCommand(toolArgs: unknown): string {
 }
 
 async function main() {
+  const startTime = Date.now();
   const stdin = await readStdin(MAX_STDIN_SIZE);
   if ('tooLarge' in stdin) {
     askAndExit('[warden] Input exceeds size limit');
@@ -95,7 +100,18 @@ async function main() {
     process.exit(0);
   }
 
-  const result = wardenEvalWithConfig(command, config, input.cwd);
+  let result = wardenEvalWithConfig(command, config, input.cwd);
+  const elapsed = Date.now() - startTime;
+
+  result = finalizeDecision(result, process.env);
+
+  const hookInput: HookInput = {
+    session_id: 'copilot',
+    hook_event_name: 'PreToolUse',
+    cwd: input.cwd,
+    tool_input: { command },
+  };
+  logDecision(config, hookInput, result, elapsed, false);
 
   output(result.decision, `[warden] ${result.reason}`);
   process.exit(0);
@@ -103,6 +119,5 @@ async function main() {
 
 main().catch((err: unknown) => {
   const message = err instanceof Error ? err.message : String(err);
-  output('ask', `[warden] fatal: ${message}`);
-  process.exit(0);
+  askAndExit(`[warden] fatal: ${message}`);
 });
