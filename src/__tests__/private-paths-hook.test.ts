@@ -505,6 +505,29 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
     expect(output.hookSpecificOutput.permissionDecisionReason).not.toContain('private-path');
   });
 
+  it('gives no opinion on Read of a 300-character file name outside any private root', () => {
+    const longName = 'a'.repeat(300);
+    const { stdout, exitCode } = runHook({
+      tool_name: 'Read',
+      tool_input: { file_path: join(projectDir, longName) },
+    });
+
+    expect(exitCode).toBe(0);
+    expect(stdout).not.toContain('private-path');
+  });
+
+  it('asks on Bash cat of a 300-character file name below a private root', () => {
+    const longName = 'a'.repeat(300);
+    const { stdout, exitCode } = runHook({
+      tool_name: 'Bash',
+      tool_input: { command: `cat ${join(vaultDir, longName)}` },
+    });
+
+    expect(exitCode).toBe(0);
+    const output = parseOutput(stdout);
+    expect(output.hookSpecificOutput.permissionDecision).toBe('ask');
+  });
+
   it('gives no opinion on a home-relative cd when HOME holds no private root', () => {
     // The shared fixture's root (vaultDir) sits outside HOME, so following
     // the cd must not invent a hit. Paired with the two rows below, this is
