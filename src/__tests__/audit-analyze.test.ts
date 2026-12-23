@@ -304,12 +304,48 @@ describe('aggregateAsks', () => {
     expect(groups[1].command).toBe('git');
   });
 
-  it('decisionSample is deny when any contribution in the group denied', () => {
+  it('denied_and_asked_runs_form_separate_groups', () => {
     const entries: AuditEntry[] = [
-      makeEntry({
-        decision: 'ask',
-        details: [{ command: 'rm', args: ['-rf'], decision: 'ask', reason: 'risky' }],
-      }),
+      makeEntry({ decision: 'deny', cmd: 'git commit --no-verify' }),
+      makeEntry({ decision: 'deny', cmd: 'git commit --no-verify' }),
+      makeEntry({ decision: 'ask', cmd: 'git commit -m ok' }),
+    ];
+    const groups = aggregateAsks(entries);
+    expect(groups).toHaveLength(2);
+    const deny = groups.find((g) => g.decisionSample === 'deny');
+    const ask = groups.find((g) => g.decisionSample === 'ask');
+    expect(deny).toBeDefined();
+    expect(ask).toBeDefined();
+    expect(deny!.count).toBe(2);
+    expect(ask!.count).toBe(1);
+    expect(deny!.command).toBe('git');
+    expect(ask!.command).toBe('git');
+  });
+
+  it('a log with only asks gives the same groups as before', () => {
+    const entries: AuditEntry[] = [
+      makeEntry({ decision: 'ask', cmd: 'git commit -m ok' }),
+      makeEntry({ decision: 'ask', cmd: 'git commit -m ok' }),
+    ];
+    const groups = aggregateAsks(entries);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].decisionSample).toBe('ask');
+    expect(groups[0].count).toBe(2);
+  });
+
+  it('a log with only denies gives the same groups as before', () => {
+    const entries: AuditEntry[] = [
+      makeEntry({ decision: 'deny', cmd: 'git commit --no-verify' }),
+      makeEntry({ decision: 'deny', cmd: 'git commit --no-verify' }),
+    ];
+    const groups = aggregateAsks(entries);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].decisionSample).toBe('deny');
+    expect(groups[0].count).toBe(2);
+  });
+
+  it('decisionSample is deny for a group whose contributions are all denies', () => {
+    const entries: AuditEntry[] = [
       makeEntry({
         decision: 'deny',
         details: [{ command: 'rm', args: ['-rf'], decision: 'deny', reason: 'blocked' }],
