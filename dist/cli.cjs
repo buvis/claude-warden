@@ -17239,7 +17239,20 @@ function runSuggest(argv) {
     sinceMs = parsed;
   }
   const config = loadConfig(cwd);
-  const entries = readAuditLog(config.auditPath, { sinceMs });
+  let entries;
+  try {
+    entries = readAuditLog(config.auditPath, { sinceMs });
+  } catch (err) {
+    const code = err?.code;
+    if (code) {
+      process.stderr.write(
+        `warden suggest: cannot read the audit log at ${config.auditPath} (${code}). Run "warden diagnose" to check the audit settings.
+`
+      );
+      process.exit(1);
+    }
+    throw err;
+  }
   const groups = aggregateAsks(entries);
   const out = formatSuggestionReport(groups, { top, json });
   process.stdout.write(out + (out.endsWith("\n") ? "" : "\n"));
