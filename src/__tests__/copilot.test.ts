@@ -378,6 +378,14 @@ describe('Copilot CLI adapter: ask on bad input', () => {
     expect(output.permissionDecisionReason).toContain('bash call without a command');
   });
 
+  it('copilot_asks_on_non_string_command', () => {
+    const { stdout, exitCode } = copilotWithRawToolArgs('bash', JSON.stringify({ command: 123 }));
+    expect(exitCode).toBe(0);
+    const output = parseCopilotOutput(stdout);
+    expect(output.permissionDecision).toBe('ask');
+    expect(output.permissionDecisionReason).toContain('bash call without a command');
+  });
+
   it('copilot_asks_on_uncaught_error', () => {
     const { stdout, exitCode } = copilotRaw('null');
     expect(exitCode).toBe(0);
