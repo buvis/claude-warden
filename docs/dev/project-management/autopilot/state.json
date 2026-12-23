@@ -288,16 +288,16 @@
       }
     ]
   },
-  "prd": "00117-fix-readme-npx-eval-command-v1.md",
+  "prd": "00118-reject-bad-yolo-durations-v1.md",
   "catchup_mode": "run",
   "doubt_reviewer": "codex",
   "consensus_engine": "legacy",
   "session_model": "sonnet",
   "rework_cap": 2,
-  "lane": "solo",
-  "lane_reason": "no_production_code",
-  "lane_effective": "solo",
-  "tasks_total": 0,
+  "lane": "fast-track",
+  "lane_reason": "uncardable",
+  "lane_effective": "full",
+  "tasks_total": 4,
   "tasks_completed": 0,
   "cycle": 1,
   "applied_review_batches": [
@@ -344,5 +344,81 @@
     "engram": "ok",
     "checked_at": "2026-12-14T05:40:23Z"
   },
-  "contract_card": "step: PRD 00117 finalized and moved to done/. Batch 202612132258 continues (17 PRDs done so far).\ninvariants: phase/next_phase are \"build\" for the next PRD - start fresh at build-gate Phase 0 (selection). Two cap_critical custody entries (PRD 00110, PRD 00113) remain pending an attended `autopilot custody resolve` - loop mode cannot resolve them.\nnext: run Phase 0 selection (autopilot enter) - backlog holds 00118-00131 untriaged."
+  "contract_card": "step: PRD 00117 finalized and moved to done/. Batch 202612132258 continues (17 PRDs done so far).\ninvariants: phase/next_phase are \"build\" for the next PRD - start fresh at build-gate Phase 0 (selection). Two cap_critical custody entries (PRD 00110, PRD 00113) remain pending an attended `autopilot custody resolve` - loop mode cannot resolve them.\nnext: run Phase 0 selection (autopilot enter) - backlog holds 00118-00131 untriaged.",
+  "prd_budget_since": "2026-12-23T19:45:17Z",
+  "design_mode": "skip",
+  "tasks": [
+    {
+      "name": "Add failing tests for yolo duration validation",
+      "description": "Add the three tests named in the PRD to src/__tests__/yolo.test.ts; watch the first two fail.\n\nLocation: src/__tests__/yolo.test.ts\n\nReuse: existing yolo.test.ts structure and parseYoloCommand test helpers already in the file.\n\nContract (verbatim from the PRD):\n- `:0m`, `:0`, `:abc`, `:5h`, `:-5m`, `:1.5m`, `:1441m` and `:999999999999m` each return a `deny` that names the rule, and the session's yolo state is unchanged (off stays off).\n- `:1m`, `:30`, `:30m`, `:1440m` and `:session` still activate as before.\n- No `fatal` text for any input.\n- A parameter that holds `;`, `&`, `|`, `$`, a backtick, `<` or `>` is not a yolo command (test it with `:;reboot` and `:$(reboot)`).\n- The existing `yolo.test.ts` case that expects `null` for `:abc` changes to expect `action: 'invalid'`.\n- New test names: `rejects_zero_duration`, `rejects_unparseable_durations_with_a_reason`, `accepts_bounded_durations_and_session`.\n\nDetails:\n- Write in-process tests of `parseYoloCommand` over the full table from the PRD's Requirements and Test Strategy sections (zero, negative, fractional, unknown-unit, over-one-day, shell-metacharacter cases).\n- Update the existing `:abc` case to expect `action: 'invalid'` instead of `null`.\n- These tests must fail against the current unmodified code (no validator exists yet).\n\nAcceptance criteria:\n- `pnpm run test src/__tests__/yolo.test.ts -t rejects_zero_duration` fails on the unmodified code.\n\nVerify: run `pnpm run test src/__tests__/yolo.test.ts` and confirm the new/changed cases fail (parseYoloCommand not yet changed).",
+      "files": [
+        "src/__tests__/yolo.test.ts"
+      ],
+      "estimated_tokens": 57606,
+      "est_context_peak": 77606,
+      "model": "sonnet",
+      "tier_reason": "test_port",
+      "qwen_eligible": true,
+      "id": "1",
+      "status": "in_progress",
+      "usage_at_start": 190024,
+      "calls_at_start": 31,
+      "started_at": 1798055329
+    },
+    {
+      "name": "Add duration validator, invalid action and call-site deny branch",
+      "description": "Add the validator, the `invalid` action and the call-site branch to parseYoloCommand and its index.ts caller (depends on: task 1).\n\nLocation: src/yolo.ts (parseYoloCommand, line ~54 and ~64), src/index.ts (call site, line ~233)\n\nReuse: existing YOLO_PATTERN regex and activateYolo in src/yolo.ts.\n\nContract (verbatim from the PRD):\n- Accept `session`, or an integer of 1 to `MAX_YOLO_MINUTES` (1440, one day), with an optional `m` suffix.\n- For anything else return `{ action: 'invalid', durationMinutes: null, error: '<reason>' }`, where the reason names the rule: `duration must be a whole number of minutes from 1 to 1440, or \"session\"`.\n- In src/index.ts at the call site (line 233), for `action === 'invalid'`, do not change yolo state, and answer with the reason: a `deny` with that reason (exit code 2) so the model and the user see it and yolo stays as it was.\n- The pattern `\\w+` for the parameter already captures `-` free values only; `-5m` has a `-`, so it does not match `YOLO_PATTERN` at all. Widen the parameter group to `[\\w.\\-]+` so `-5m` and `1.5m` reach the validator. Never use `[^\\s]+`: a yolo command is answered `allow` without evaluation, so shell metacharacters in the parameter would run unchecked.\n- New symbols: `MAX_YOLO_MINUTES`, `rejects_zero_duration`, `rejects_unparseable_durations_with_a_reason`, `accepts_bounded_durations_and_session`.\n- `YoloCommand.action` gains `'invalid'`, plus an optional `error` field.\n\nDetails:\n- `0` and `0m` must no longer activate a full session; they must return `invalid`.\n- A huge value (e.g. `999999999999m`) must not reach `toISOString()` and must not throw `Invalid time value`; it must be rejected by the 1-1440 bound before any date arithmetic.\n- Anyone who used `:0m` for a full session must now use `:session` (documented spelling, not a code change in this task beyond the validator itself).\n\nAcceptance criteria:\n- `pnpm run build && pnpm run test src/__tests__/yolo.test.ts` passes.\n\nVerify: run `pnpm run build` then `pnpm run test src/__tests__/yolo.test.ts` and confirm all tests from task 1 pass, including the shell-metacharacter and session-state-unchanged cases.",
+      "files": [
+        "src/yolo.ts",
+        "src/index.ts"
+      ],
+      "blocked_by": [
+        1
+      ],
+      "estimated_tokens": 60875,
+      "est_context_peak": 80875,
+      "model": "opus",
+      "tier_reason": "contract",
+      "qwen_eligible": false,
+      "qwen_excluded_reason": "tier",
+      "id": "2",
+      "status": "pending"
+    },
+    {
+      "name": "Update yolo.md docs and CHANGELOG",
+      "description": "Update commands/yolo.md and add the CHANGELOG line (depends on: task 2).\n\nLocation: commands/yolo.md, CHANGELOG.md\n\nReuse: existing commands/yolo.md structure and CHANGELOG.md [Unreleased] section format.\n\nContract (verbatim from the PRD):\n- commands/yolo.md: state the 1 to 1440 range and replace '(any number)'.\n- CHANGELOG `[Unreleased]` `### Fixed`: `- **yolo**: reject a zero, negative, fractional, unknown-unit or over-one-day duration instead of enabling a full session or failing silently`.\n\nDetails:\n- Replace the existing '(any number)' wording in commands/yolo.md with the 1-1440 minute range (or \"session\").\n- Add the exact CHANGELOG line above under `## [Unreleased]` / `### Fixed`.\n\nAcceptance criteria:\n- `rg -n \"1440\" commands/yolo.md` returns a match and `rg -n \"reject a zero\" CHANGELOG.md` returns a match.\n\nVerify: run `rg -n \"1440\" commands/yolo.md` and `rg -n \"reject a zero\" CHANGELOG.md`; both must match.",
+      "files": [
+        "commands/yolo.md",
+        "CHANGELOG.md"
+      ],
+      "blocked_by": [
+        2
+      ],
+      "estimated_tokens": 69203,
+      "est_context_peak": 89203,
+      "model": "sonnet",
+      "tier_reason": "default",
+      "qwen_eligible": false,
+      "qwen_excluded_reason": "files",
+      "id": "3",
+      "status": "pending"
+    },
+    {
+      "name": "Rebuild dist in a build: commit",
+      "description": "Rebuild dist/ in a build: commit (depends on: task 3).\n\nLocation: dist/ (generated by pnpm run build, no hand edits)\n\nReuse: existing build pipeline (tsup).\n\nContract (verbatim from the PRD):\n- Rebuild dist in a build: commit.\n\nDetails:\n- Run `pnpm run build` so the bundled dist/index.cjs reflects the validator and call-site changes from task 2.\n- Commit the rebuilt dist/ in its own `build:` commit, separate from the source commit.\n\nAcceptance criteria:\n- `pnpm run build` followed by that commit leaves `git status --porcelain -- src dist` empty.\n\nVerify: run `pnpm run build` then `git status --porcelain -- src dist` and confirm it prints nothing.",
+      "files": [
+        "dist/index.cjs"
+      ],
+      "blocked_by": [
+        3
+      ],
+      "estimated_tokens": 56300,
+      "est_context_peak": 76300,
+      "model": "sonnet",
+      "tier_reason": "default",
+      "qwen_eligible": true,
+      "id": "4",
+      "status": "pending"
+    }
+  ]
 }
