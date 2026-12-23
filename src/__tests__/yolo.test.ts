@@ -121,35 +121,61 @@ describe('yolo', () => {
     it('parses deactivation', () => {
       const cmd = parseYoloCommand('echo __WARDEN_YOLO_DEACTIVATE__');
       expect(cmd).toEqual({ action: 'deactivate', durationMinutes: null });
+      // weak point 7: a trailing param must not turn deactivate into activate
+      const withParam = parseYoloCommand('echo __WARDEN_YOLO_DEACTIVATE__:5m');
+      expect(withParam).not.toBeNull();
+      expect(withParam!.action).toBe('deactivate');
+      expect(withParam!.durationMinutes).toBeNull();
     });
 
     it('parses status check', () => {
       const cmd = parseYoloCommand('echo __WARDEN_YOLO_STATUS__');
       expect(cmd).toEqual({ action: 'status', durationMinutes: null });
+      // weak point 7: a trailing param must not turn status into activate
+      const withParam = parseYoloCommand('echo __WARDEN_YOLO_STATUS__:x');
+      expect(withParam).not.toBeNull();
+      expect(withParam!.action).toBe('status');
+      expect(withParam!.durationMinutes).toBeNull();
     });
 
     it('returns null for non-yolo commands', () => {
       expect(parseYoloCommand('echo hello')).toBeNull();
       expect(parseYoloCommand('ls -la')).toBeNull();
       expect(parseYoloCommand('npm test')).toBeNull();
+      // weak point 3: the marker must anchor the command, not just appear anywhere in it
+      expect(parseYoloCommand('reboot; echo __WARDEN_YOLO_ACTIVATE__:session')).toBeNull();
+      expect(parseYoloCommand('xecho __WARDEN_YOLO_ACTIVATE__')).toBeNull();
     });
 
     it('returns null for invalid duration', () => {
       const cmd = parseYoloCommand('echo __WARDEN_YOLO_ACTIVATE__:abc');
       expect(cmd!.action).toBe('invalid');
+      // weak point 8: other non-numeric / near-keyword params must also be invalid, not open a full session
+      for (const param of [':forever', ':SESSION', ':sessionx', ':m']) {
+        const c = parseYoloCommand(`echo __WARDEN_YOLO_ACTIVATE__${param}`);
+        expect(c!.action).toBe('invalid');
+      }
     });
 
     it('rejects_zero_duration', () => {
       for (const param of [':0m', ':0']) {
         const cmd = parseYoloCommand(`echo __WARDEN_YOLO_ACTIVATE__${param}`);
-        expect(cmd).toEqual({ action: 'invalid', durationMinutes: null, error: expect.any(String) });
+        expect(cmd).toEqual({ action: 'invalid', durationMinutes: null, error: expect.stringMatching(/\S/) });
       }
     });
 
     it('rejects_unparseable_durations_with_a_reason', () => {
-      for (const param of [':abc', ':5h', ':-5m', ':1.5m', ':1441m', ':999999999999m']) {
+      for (const param of [
+        ':abc', ':5h', ':-5m', ':1.5m', ':1441m', ':999999999999m',
+        // weak point 4: upper bound must be enforced without the 'm' suffix too
+        ':1441', ':999999999999',
+        // weak point 5: other wrong units must not be silently treated as minutes
+        ':5s', ':5d', ':5mm', ':5mxyz',
+        // weak point 8: additional invalid keyword-ish params
+        ':forever', ':SESSION', ':sessionx', ':m',
+      ]) {
         const cmd = parseYoloCommand(`echo __WARDEN_YOLO_ACTIVATE__${param}`);
-        expect(cmd).toEqual({ action: 'invalid', durationMinutes: null, error: expect.any(String) });
+        expect(cmd).toEqual({ action: 'invalid', durationMinutes: null, error: expect.stringMatching(/\S/) });
       }
     });
 
@@ -165,11 +191,27 @@ describe('yolo', () => {
         const cmd = parseYoloCommand(`echo __WARDEN_YOLO_ACTIVATE__${param}`);
         expect(cmd).toEqual({ action: 'activate', durationMinutes: expected });
       }
+      // weak point 1: every minute value in the valid range must parse, with and without the 'm' suffix
+      for (let n = 1; n <= 1440; n++) {
+        const withSuffix = parseYoloCommand(`echo __WARDEN_YOLO_ACTIVATE__:${n}m`);
+        expect(withSuffix).toEqual({ action: 'activate', durationMinutes: n });
+        const withoutSuffix = parseYoloCommand(`echo __WARDEN_YOLO_ACTIVATE__:${n}`);
+        expect(withoutSuffix).toEqual({ action: 'activate', durationMinutes: n });
+      }
     });
 
     it('rejects shell metacharacters in parameter as non-yolo command', () => {
       expect(parseYoloCommand('echo __WARDEN_YOLO_ACTIVATE__:;reboot')).toBeNull();
       expect(parseYoloCommand('echo __WARDEN_YOLO_ACTIVATE__:$(reboot)')).toBeNull();
+      // weak point 2: metacharacters after a valid or missing param must still be rejected
+      const metacharSuffixes = [';', '&&', '||', '|', '&', '>', '`', '$(x)', '\n'];
+      const params = ['', ':session', ':5m'];
+      for (const suffix of metacharSuffixes) {
+        for (const param of params) {
+          const cmd = `echo __WARDEN_YOLO_ACTIVATE__${param}${suffix}reboot`;
+          expect(parseYoloCommand(cmd)).toBeNull();
+        }
+      }
     });
 
     it('handles extra whitespace', () => {
