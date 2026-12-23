@@ -263,6 +263,84 @@ describe('Copilot CLI adapter: user config that fails to parse', () => {
   });
 });
 
+describe('Copilot CLI adapter: shared post-decision step', () => {
+  let home: string;
+  let cwd: string;
+
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'warden-final-copilot-home-'));
+    cwd = mkdtempSync(join(tmpdir(), 'warden-final-copilot-cwd-'));
+  });
+
+  afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
+    rmSync(cwd, { recursive: true, force: true });
+  });
+
+  function decide(command: string, unattended: string | undefined) {
+    const { stdout, exitCode } = copilot('bash', command, cwd, {
+      HOME: home,
+      USERPROFILE: home,
+      WARDEN_YOLO: '',
+      CLAUDE_UNATTENDED: '',
+      WARDEN_UNATTENDED: unattended,
+    });
+    // Copilot reads the decision from stdout; a deny does not change the exit code.
+    expect(exitCode, command).toBe(0);
+    return parseCopilotOutput(stdout);
+  }
+
+  it('copilot_denies_when_unattended', () => {
+    const FORCE_PUSH = 'git push --force';
+    // Attended, including a value that is set but is not `1` or `true`.
+    for (const unattended of [undefined, '', '0']) {
+      expect(decide(FORCE_PUSH, unattended).permissionDecision, String(unattended)).toBe('ask');
+    }
+    for (const unattended of ['1', 'true']) {
+      const output = decide(FORCE_PUSH, unattended);
+      expect(output.permissionDecision, unattended).toBe('deny');
+      expect(output.permissionDecisionReason, unattended).toContain('force push overwrites remote history');
+    }
+    // Any ask is converted, also one that is not the first command of a chain.
+    for (const command of ['ls -la && git push --force', 'some-unknown-command --dangerous']) {
+      expect(decide(command, '').permissionDecision, command).toBe('ask');
+      expect(decide(command, '1').permissionDecision, command).toBe('deny');
+    }
+    // Only an ask is converted: a plain push stays allowed, a deny stays as it is.
+    expect(decide('git push', '1').permissionDecision).toBe('allow');
+    expect(decide('shutdown -h now', '1')).toEqual(decide('shutdown -h now', ''));
+  }, 30000);
+
+  it('copilot_writes_the_audit_line', () => {
+    const runs = [
+      { command: 'git push --force', unattended: '', decision: 'ask' },
+      { command: 'git push --force', unattended: '1', decision: 'deny' },
+      { command: 'ls -la && shutdown -h now', unattended: '', decision: 'deny' },
+    ];
+    mkdirSync(join(home, '.claude'), { recursive: true });
+    const configure = (audit: boolean, auditPath: string) => writeFileSync(
+      join(home, '.claude', 'warden.yaml'),
+      `audit: ${audit}\nauditPath: ${JSON.stringify(auditPath)}\n`,
+    );
+
+    runs.forEach(({ command, unattended, decision }, i) => {
+      const label = `${command} (WARDEN_UNATTENDED='${unattended}')`;
+      const auditPath = join(home, `audit-${i}.jsonl`);
+      configure(true, auditPath);
+      expect(decide(command, unattended).permissionDecision, label).toBe(decision);
+      expect(existsSync(auditPath), `audit file for ${label}`).toBe(true);
+      const lines = readFileSync(auditPath, 'utf-8').split('\n').filter(Boolean);
+      expect(lines, label).toHaveLength(1);
+      expect(JSON.parse(lines[0]), label).toMatchObject({ sid: 'copilot', cmd: command, decision });
+    });
+
+    const disabledPath = join(home, 'audit-disabled.jsonl');
+    configure(false, disabledPath);
+    decide('git push --force', '');
+    expect(existsSync(disabledPath)).toBe(false);
+  }, 30000);
+});
+
 describe('Copilot CLI adapter: project-authored reason redaction', () => {
   let projectDir: string;
 

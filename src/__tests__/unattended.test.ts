@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { execFileSync } from 'child_process';
+import { execFileSync, spawnSync } from 'child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, unlinkSync } from 'fs';
 import { tmpdir } from 'os';
 import { resolve, join } from 'path';
@@ -358,4 +358,147 @@ describe('user config that fails to parse (attended hook)', () => {
       try { unlinkSync(join(tmpdir(), `claude-warden-yolo-${sessionId}`)); } catch { /* best-effort */ }
     }
   });
+});
+
+describe('Claude hook output bytes', () => {
+  const ASK_CMD = 'chmod +x /tmp/example-script.sh';
+  const DEEP_CMD = `${'{'.repeat(500)}:${'}'.repeat(500)}`;
+  const BROKEN_USER_YAML = 'alwaysDeny:\n  - git\n rules:\n  - command: ls\n    default: allow\n';
+  const UPGRADE_REASON = 'user config ~/.claude/warden.yaml failed to parse; allow upgraded to ask (run warden validate)';
+  const FATAL = "[warden] fatal: Cannot read properties of null (reading 'hook_event_name')";
+  const SUFFIX = ' [unattended: ask not answerable, denied \u2014 allowlist to permit]';
+  const ASK_HELP = 'To auto-allow, add to ~/.claude/warden.yaml:\n';
+  const YOLO_HELP = '- Temporarily allow all → `/warden:yolo`';
+  const allowRuleHelp = (name: string) =>
+    `To allow "${name}", add to ~/.claude/warden.yaml:\nrules:\n`
+    + '  # override: true also drops the built-in argument checks for this command.\n'
+    + `  - command: "${name}"\n    default: allow\n    override: true`;
+
+  interface Probe {
+    name: string;
+    command: string | null; // null sends a raw `null` payload, the fatal-error probe
+    unattended: string;
+    userYaml?: string;
+    decision: string;
+    reason: string;
+    systemMessage?: string;
+    stderr: string;
+    status: number;
+  }
+
+  const ask = { decision: 'ask', stderr: '', status: 0 };
+  const deny = (reason: string) => ({ decision: 'deny', reason, stderr: `${reason}\n`, status: 2 });
+
+  const PROBES: Probe[] = [
+    {
+      name: 'ask, attended', command: ASK_CMD, unattended: '', ...ask,
+      reason: '[warden] chmod: needs review (/warden:allow chmod)',
+      systemMessage: `${ASK_HELP}- Allow all \`chmod\` → \`/warden:allow chmod\`\n`
+        + `- Allow only \`chmod +x\` → \`/warden:allow chmod +x\`\n${YOLO_HELP}`,
+    },
+    {
+      name: 'ask, WARDEN_UNATTENDED=1', command: ASK_CMD, unattended: '1',
+      ...deny('[warden] blocked chmod: needs review'), systemMessage: allowRuleHelp('chmod'),
+    },
+    {
+      name: 'ask, WARDEN_UNATTENDED=true', command: ASK_CMD, unattended: 'true',
+      ...deny('[warden] blocked chmod: needs review'), systemMessage: allowRuleHelp('chmod'),
+    },
+    {
+      name: 'ask in a chain, WARDEN_UNATTENDED=1', command: 'ls -la && git push --force', unattended: '1',
+      ...deny('[warden] blocked git: force push overwrites remote history'), systemMessage: allowRuleHelp('git'),
+    },
+    {
+      name: 'allow, WARDEN_UNATTENDED=1', command: 'ls -la', unattended: '1',
+      decision: 'allow', reason: '[warden] ok', stderr: '', status: 0,
+    },
+    {
+      name: 'deny, WARDEN_UNATTENDED=1', command: 'shutdown -h now', unattended: '1',
+      ...deny('[warden] blocked shutdown: blocked by policy'),
+      systemMessage: 'To allow "shutdown", add to ~/.claude/warden.yaml:\nalwaysAllow:\n  - "shutdown"',
+    },
+    {
+      name: 'deep nesting, attended', command: DEEP_CMD, unattended: '', ...ask,
+      reason: '[warden] unparseable command (/warden:allow)', systemMessage: `${ASK_HELP}${YOLO_HELP}`,
+    },
+    {
+      name: 'deep nesting, WARDEN_UNATTENDED=1', command: DEEP_CMD, unattended: '1',
+      ...deny(`[warden] blocked unparseable command${SUFFIX}`),
+    },
+    {
+      name: 'broken user config, attended', command: 'ls -la', unattended: '', userYaml: BROKEN_USER_YAML, ...ask,
+      reason: `[warden] ${UPGRADE_REASON} (/warden:allow)`,
+      systemMessage: `${UPGRADE_REASON}\n\n${ASK_HELP}${YOLO_HELP}`,
+    },
+    {
+      name: 'broken user config, WARDEN_UNATTENDED=1', command: 'ls -la', unattended: '1', userYaml: BROKEN_USER_YAML,
+      ...deny(`[warden] blocked ${UPGRADE_REASON}${SUFFIX}`),
+    },
+    {
+      name: 'fatal error, attended', command: null, unattended: '',
+      decision: 'ask', reason: FATAL, stderr: `${FATAL}\n`, status: 0,
+    },
+    {
+      name: 'fatal error, WARDEN_UNATTENDED=1', command: null, unattended: '1',
+      ...deny(`${FATAL} [unattended: ask not answerable, denied - allowlist to permit]`),
+    },
+  ];
+
+  let cwd: string;
+
+  beforeEach(() => {
+    // Separate cwd, so the user file is never also read as the project config.
+    cwd = mkdtempSync(join(tmpdir(), 'warden-bytes-hook-cwd-'));
+  });
+
+  afterEach(() => {
+    rmSync(cwd, { recursive: true, force: true });
+  });
+
+  // spawnSync, unlike the execFileSync in runHook, also returns the stderr of
+  // a run that exits 0.
+  function runProbe({ command, unattended, userYaml }: Probe) {
+    const userDir = join(sandboxHome, '.claude');
+    rmSync(userDir, { recursive: true, force: true });
+    if (userYaml !== undefined) {
+      mkdirSync(userDir, { recursive: true });
+      writeFileSync(join(userDir, 'warden.yaml'), userYaml);
+    }
+    const input = command === null ? null : {
+      session_id: 'test-unattended',
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Bash',
+      tool_input: { command },
+      cwd,
+      permission_mode: 'default',
+    };
+    const { stdout, stderr, status } = spawnSync(process.execPath, [HOOK_BIN], {
+      input: JSON.stringify(input),
+      env: {
+        ...process.env,
+        HOME: sandboxHome,
+        USERPROFILE: sandboxHome,
+        WARDEN_YOLO: '',
+        CLAUDE_UNATTENDED: '',
+        WARDEN_UNATTENDED: unattended,
+      },
+      encoding: 'utf-8',
+      timeout: 5000,
+    });
+    return { stdout, stderr, status };
+  }
+
+  it('claude_output_is_unchanged_by_the_shared_step', () => {
+    for (const probe of PROBES) {
+      const stdout = JSON.stringify({
+        hookSpecificOutput: {
+          hookEventName: 'PreToolUse',
+          permissionDecision: probe.decision,
+          permissionDecisionReason: probe.reason,
+        },
+        systemMessage: probe.systemMessage,
+      });
+      expect(runProbe(probe), probe.name).toEqual({ stdout, stderr: probe.stderr, status: probe.status });
+    }
+  }, 30000);
 });
