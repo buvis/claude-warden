@@ -1,6 +1,6 @@
 {
-  "phase": "review",
-  "next_phase": "review",
+  "phase": "build",
+  "next_phase": "build",
   "schema_version": 1,
   "batch": {
     "id": "202612132258",
@@ -193,9 +193,26 @@
       "00156-triage-r6-src-stdout-ts-20-ensurestdoutnonblock-v1.md",
       "00157-triage-r7-src-stdout-ts-22-cycle-1-r6-now-relie-v1.md",
       "00158-triage-r1-8659b46-v1.md",
-      "00159-triage-the-fix-for-raw-wrapped-details-reason-h-v1.md"
+      "00159-triage-the-fix-for-raw-wrapped-details-reason-h-v1.md",
+      "00160-triage-cycle-2-of-cap-2-with-two-unresolved-cri-v1.md",
+      "00161-triage-r12-src-private-paths-ts-427-max-work-co-v1.md",
+      "00162-triage-r13-src-private-paths-ts-428-the-work-bo-v1.md",
+      "00163-triage-r2-src-private-paths-ts-427-the-cycle-1-v1.md",
+      "00164-triage-r3-src-private-paths-ts-427-regression-t-v1.md"
     ],
-    "critical_on_master": []
+    "critical_on_master": [
+      {
+        "prd": "00110-bound-private-path-cd-chain-cost-v1.md",
+        "batch": "202612132258",
+        "op_id": "4565f346588a",
+        "detail": "cycle 2 of cap 2 with two unresolved CRITICALs: R12 unbounded redirects and R13 per-command (not per-call) work bound both run the private-path hook past its 5 s timeout with a trailing private read (6556 ms, 17330 ms, and no answer at 20000 redirects); R2/R3 highs also unresolved (cumulative-work gap and a below-bound false-positive ask). See docs/dev/project-management/reviews/00110-bound-private-path-cd-chain-cost-v1-review-2.md",
+        "commit_range": "20a1de4884d553d28cb45429786b1f6c0e888937..77d4b2d9edb25726c462e9967fdb0101e37f2450",
+        "commits": 7,
+        "branch": "master",
+        "repo_root": "/Users/bob/git/src/github.com/buvis/claude-warden",
+        "git_dir": null
+      }
+    ]
   },
   "prd": "00110-bound-private-path-cd-chain-cost-v1.md",
   "catchup_mode": "run",
@@ -206,8 +223,8 @@
   "lane": "fast-track",
   "lane_reason": "uncardable",
   "lane_effective": "full",
-  "tasks_total": 4,
-  "tasks_completed": 1,
+  "tasks_total": 0,
+  "tasks_completed": 0,
   "cycle": 1,
   "applied_review_batches": [
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00090-gate-exec-flags-on-always-allowed-tools-v1-review-1.md::decision-gate",
@@ -245,140 +262,5 @@
     "engram": "ok",
     "checked_at": "2026-12-14T05:40:23Z"
   },
-  "contract_card": "step: PRD 00110 cycle-1 review done (review file + ledger + checks-1 queue written, gate passed); decision gate applied, rework tasks 2, 3, 4 queued at sonnet; handing off before any fix runs (PRD 00208)\ninvariants: cycle stays 1 and phase/next_phase stay review (no phase-done at this hand-off); no CRITICAL this cycle so no rework design doc exists and none is needed; work_start_sha was null and was backfilled to 20a1de4884d553d28cb45429786b1f6c0e888937 - do not re-capture it\nnext: fresh session lands in Phase 4's skip (\"Skip Phases 4 and 5 and resume at Phase 6 Dispatch rework\") because reviews/00110-bound-private-path-cd-chain-cost-v1-review-1.md exists and rework_task_ids names unfinished tasks; it invokes /autopilot:work in rework mode and never hands off again, then runs phase-done --outcome rework",
-  "prd_budget_since": "2026-12-23T15:16:00Z",
-  "design_mode": "skip",
-  "tasks": [
-    {
-      "name": "Add answers_a_200_cd_chain_in_under_two_seconds, asks_past_the_distinct_base_bound and small_cd_chains_keep_their_decision; watch the first fail",
-      "id": "1",
-      "status": "completed",
-      "usage_at_start": 182705,
-      "calls_at_start": 38,
-      "started_at": 1798039257,
-      "attempts": [
-        {
-          "attempt": 1,
-          "model": "opus",
-          "outcome": "completed",
-          "review_cycle": null,
-          "cause": null,
-          "implementor": "orchestrator",
-          "preflight_outcome": null,
-          "pipeline": "full",
-          "red_check": "n/a:micro-lane"
-        }
-      ],
-      "usage_at_done": 183850,
-      "calls_at_done": 39,
-      "done_at": 1798039285
-    },
-    {
-      "name": "[D1] src/private-paths.ts",
-      "description": "### Findings (verbatim)\n- \ud83d\udfe0 src/private-paths.ts:389: The bound does not bound the cost. `cdChainBases` resolves every `cd` in the chain before the `MAX_BASES` check runs. On the built bundle, `cd sub && ` x1000 plus `echo ok` (10 KB) takes 6.1 s in `commandPrivateHit` and x2000 takes 45 s, both past the 5 s hook timeout, so the hook ends before it can answer. `cdChainBases` alone accounts for the time (6.4 s at x1000, timed separately). Blake measured the same on the built hook: N=800 3.4 s, N=1000 6.4 s, N=1600 23.7 s, N=3200 killed at 30 s, against 45 ms with privatePaths off. The CHANGELOG claim is therefore false for long chains. Fix: let `cdChainBases` stop once it passes the distinct-base limit (or bail out before calling it), and add a 1000 or 2000 `cd` spawn test (found by: ALICE, BLAKE)\n- \ud83d\udfe1 src/private-paths.ts:409: Only distinct bases are capped, not commands or operands, and each is judged against up to 64 bases. With 63 `cd sub` in front, `cat` with 1000 args takes 2.5 s and 4000 args takes 10.2 s (0.11 s with no `cd`); 2000 short `cat` commands take 5.3 s. Blake measured 63 distinct `cd` then `cat` with 2500 file args then `cat ~/.ssh/id_rsa` asking after 6.6 s. A long tail after a short chain still exceeds the timeout. Also bound the total work (for example bases times operands) and fail closed past it (found by: ALICE, BLAKE)\n",
-      "model": "sonnet",
-      "id": "2",
-      "status": "pending"
-    },
-    {
-      "name": "[D1] src/__tests__/private-paths-cd.test.ts",
-      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/__tests__/private-paths-cd.test.ts:246: The PRD Test Strategy requires an in-process test for the bound, and none was added. No test pins the 64/65 boundary, so `>=` changed to `>` or a somewhat larger `MAX_BASES` would go unnoticed. No test covers the `config.roots.length > 0` guard (a commands-only config with more than 64 distinct `cd`s must not hit because of the bound). Add these to the `hit()` tests (found by: ALICE, BLAKE)\n",
-      "model": "sonnet",
-      "id": "3",
-      "status": "pending"
-    },
-    {
-      "name": "[D1] src/__tests__/private-paths-hook.test.ts",
-      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/__tests__/private-paths-hook.test.ts:329: `answers_a_200_cd_chain_in_under_two_seconds` does not set up what the PRD requires. The fixture's only root is `vaultDir`, not `~/.ssh`, so `cat ~/.ssh/id_rsa` is not private here. The `ask` comes from the 64-base bound, which returns before the walk reaches `cat`. Configure `~/.ssh` as a root for this test, so the PRD must-have is what the test states (found by: ALICE, BLAKE, BOB)\n",
-      "model": "sonnet",
-      "id": "4",
-      "status": "pending"
-    }
-  ],
-  "work_start_sha": "20a1de4884d553d28cb45429786b1f6c0e888937",
-  "review_lenses": {
-    "consensus": "done",
-    "blind": "done",
-    "doubt": "done",
-    "ui": "failed",
-    "fable": "lost"
-  },
-  "doubts_rubric_verdicts": [
-    {
-      "rule_id": "D1",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D2",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D3",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D4",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D5",
-      "verdict": "pass"
-    }
-  ],
-  "rework_task_ids": [
-    "2",
-    "3",
-    "4"
-  ],
-  "autonomous_decisions": [
-    {
-      "cycle": 1,
-      "issue": "The bound does not bound the cost. `cdChainBases` resolves every `cd` in the chain before the `MAX_BASES` check runs. On the built bundle, `cd sub && ` x1000 plus `echo ok` (10 KB) takes 6.1 s in `commandPrivateHit` and x2000 takes 45 s, both past the 5 s hook timeout, so the hook ends before it can answer. `cdChainBases` alone accounts for the time (6.4 s at x1000, timed separately). Blake measured the same on the built hook: N=800 3.4 s, N=1000 6.4 s, N=1600 23.7 s, N=3200 killed at 30 s, against 45 ms with privatePaths off. The CHANGELOG claim is therefore false for long chains. Fix: let `cdChainBases` stop once it passes the distinct-base limit (or bail out before calling it), and add a 1000 or 2000 `cd` spawn test",
-      "severity": "high",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 1,
-      "issue": "`answers_a_200_cd_chain_in_under_two_seconds` does not set up what the PRD requires. The fixture's only root is `vaultDir`, not `~/.ssh`, so `cat ~/.ssh/id_rsa` is not private here. The `ask` comes from the 64-base bound, which returns before the walk reaches `cat`. Configure `~/.ssh` as a root for this test, so the PRD must-have is what the test states",
-      "severity": "medium",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 1,
-      "issue": "Only distinct bases are capped, not commands or operands, and each is judged against up to 64 bases. With 63 `cd sub` in front, `cat` with 1000 args takes 2.5 s and 4000 args takes 10.2 s (0.11 s with no `cd`); 2000 short `cat` commands take 5.3 s. Blake measured 63 distinct `cd` then `cat` with 2500 file args then `cat ~/.ssh/id_rsa` asking after 6.6 s. A long tail after a short chain still exceeds the timeout. Also bound the total work (for example bases times operands) and fail closed past it",
-      "severity": "medium",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 1,
-      "issue": "The PRD Test Strategy requires an in-process test for the bound, and none was added. No test pins the 64/65 boundary, so `>=` changed to `>` or a somewhat larger `MAX_BASES` would go unnoticed. No test covers the `config.roots.length > 0` guard (a commands-only config with more than 64 distinct `cd`s must not hit because of the bound). Add these to the `hit()` tests",
-      "severity": "medium",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "issue": "R2: cdChainBases resolves every cd in the chain before the MAX_BASES check, so chains of 1000+ cd still exceed the 5s hook timeout (6.1-6.4s at 1000, 45s at 2000)",
-      "severity": "high",
-      "cycle": 1,
-      "action": "auto-fix: queued as a cycle-1 rework task",
-      "reason": "the PRD's own defect class, measured independently by Alice and Blake; the fix is bounded (short-circuit the prefix walk) and touches no public signature, schema or data model, so no research protocol applies"
-    },
-    {
-      "issue": "R10: the task records red_check as n/a:micro-lane despite the PRD requiring a failing baseline for answers_a_200_cd_chain_in_under_two_seconds",
-      "severity": "medium",
-      "cycle": 1,
-      "action": "routed to verification: pnpm run test src/__tests__/private-paths-hook.test.ts -t answers_a_200_cd_chain_in_under_two_seconds",
-      "reason": "the finding names an exact runnable check; it is queued in 00110-bound-private-path-cd-chain-cost-v1-checks-1.json and runs inside the rework work phase's step-7 verification pass rather than as its own task"
-    },
-    {
-      "issue": "R4, R5, R6, R7, R8, R9, R11, R12, R13, R15: ten single-voice medium/low findings (each raised by one reviewer of three)",
-      "severity": "medium",
-      "cycle": 1,
-      "action": "discarded, recorded in 00110-bound-private-path-cd-chain-cost-v1-ledger.json",
-      "reason": "single-voice medium or low findings are discarded by the decision gate rather than tasked; the ledger entry makes a re-raise auto-dismissible next cycle. R5's gap is covered by R3 [2/3], which is being fixed"
-    }
-  ]
+  "contract_card": "step: PRD 00110 cycle-2 review complete, cap 2 reached with two unresolved CRITICALs (R12 unbounded redirects, R13 per-command work bound) -> `autopilot stall --site cap_critical` moved it to prds/hold/, custody captured (20a1de4..77d4b2d, 7 commits, branch master), 5 triage stubs minted (00160-00164)\ninvariants: the batch keeps draining; never re-select 00110 from hold/; custody pending means a push guard may deny - resolve with `autopilot custody resolve`, never bypass; ledger wrongly auto-dismissed Blake's two CRITICALs and the review file records that rejection\nnext: fresh session lands in Phase 0 of phase-build.md and selects the next PRD (next_phase: build, cycle reset to 1)"
 }

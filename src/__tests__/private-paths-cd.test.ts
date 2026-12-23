@@ -275,6 +275,28 @@ describe('privatePaths: a cd inside the chain moves the base', () => {
       expect(hit(`${manyBases} && op read item`, fx.project, fx.env, fx.commandOnly)).toBe(true);
     });
 
+    it('bare_name_after_unfollowable_cd_is_a_hit', () => {
+      for (const pre of unknown) {
+        expect(hit(`${pre} && cat secret.txt`), `${pre} && cat secret.txt`).toBe(true);
+        expect(hit(`${pre} && head a.txt`), `${pre} && head a.txt`).toBe(true);
+      }
+      expect(hit('cd $X && cat a.txt')).toBe(true);
+      // Flags only, no operand: nothing to count as a hit.
+      expect(hit('cd $UNSET_VAR && cat -n')).toBe(false);
+      // With a known base the real directory still decides, as before.
+      expect(hit('cd sub && cat secret.txt', fx.home)).toBe(false);
+      expect(hit(`cd ${fx.bim} && cat secret.md`)).toBe(true);
+      // An absolute path under an unknown base still classifies against the
+      // roots rather than being swept up by the new bare-name rule.
+      expect(hit('cd - && cat /etc/hosts')).toBe(false);
+    });
+
+    it('non_file_command_after_unfollowable_cd_stays_allowed', () => {
+      expect(hit('cd $UNSET_VAR && git status')).toBe(false);
+      expect(hit('cd $UNSET_VAR && echo hello')).toBe(false);
+      expect(hit('cd $UNSET_VAR && npm test')).toBe(false);
+    });
+
     it('fails closed when the command cannot be parsed', () => {
       expect(hit('wc -l "unterminated')).toBe(true);
       expect(hit('wc -l notes/x.md')).toBe(false);
