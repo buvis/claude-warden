@@ -16,8 +16,10 @@ function npmPackDryRun(): PackResult {
     encoding: 'utf-8',
     timeout: 30000,
   });
-  const [result] = JSON.parse(output) as PackResult[];
-  return result;
+  const parsed: unknown = JSON.parse(output);
+  return Array.isArray(parsed)
+    ? (parsed[0] as PackResult)
+    : ((parsed as Record<string, PackResult>)[packageJson.name]);
 }
 
 describe('package.json files list', () => {
