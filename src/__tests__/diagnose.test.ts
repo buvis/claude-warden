@@ -448,8 +448,11 @@ describe('checkHookRegistration', () => {
 
   it('picks_the_live_registry_entry_after_a_stale_one', () => {
     // Registry [stale, live]: the live entry must be used instead of returning unknown.
+    // repoRoot is a separate, empty directory (not the live install path) so the
+    // assertion can tell a registry pick from the dev-checkout fallback.
     const home = tmpRoot();
     const live = tmpRoot();
+    const repoRoot = tmpRoot();
     writeJson(live, 'package.json', { name: '@buvis/claude-warden' });
     writeJson(live, join('hooks', 'hooks.json'), makeHooksJson('node "${CLAUDE_PLUGIN_ROOT}/dist/index.cjs"'));
     const staleInstallPath = join(home, 'does-not-exist', 'warden-plugin');
@@ -459,10 +462,30 @@ describe('checkHookRegistration', () => {
         'warden@https://marketplace.example.com': [{ installPath: staleInstallPath }, { installPath: live }],
       },
     });
-    const env: DiagnoseEnv = { home, cwd: home, repoRoot: live };
+    const env: DiagnoseEnv = { home, cwd: home, repoRoot };
     const result = checkHookRegistration(env);
     expect(result.status).toBe('pass');
-    expect(result.detail).toContain(live);
+    expect(result.detail).toContain(`installed plugin at ${live}`);
+  });
+
+  it('skips a registry entry that is not an object', () => {
+    // A non-object entry (e.g. null) in the warden array must be skipped, not throw,
+    // so the next entry (live) is still found.
+    const home = tmpRoot();
+    const live = tmpRoot();
+    const repoRoot = tmpRoot();
+    writeJson(live, 'package.json', { name: '@buvis/claude-warden' });
+    writeJson(live, join('hooks', 'hooks.json'), makeHooksJson('node "${CLAUDE_PLUGIN_ROOT}/dist/index.cjs"'));
+    writeJson(home, join('.claude', 'plugins', 'installed_plugins.json'), {
+      version: 2,
+      plugins: {
+        'warden@https://marketplace.example.com': [null, { installPath: live }],
+      },
+    });
+    const env: DiagnoseEnv = { home, cwd: home, repoRoot };
+    const result = checkHookRegistration(env);
+    expect(result.status).toBe('pass');
+    expect(result.detail).toContain(`installed plugin at ${live}`);
   });
 
   it('still picks the live entry when the stale one comes second', () => {
