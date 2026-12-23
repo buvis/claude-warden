@@ -38,8 +38,11 @@ function emitDeny(reason: string, output: HookOutput): never {
   try {
     writeStdout(JSON.stringify(output));
   } finally {
-    writeSync(2, `${reason}\n`);
-    process.exit(2);
+    try {
+      writeSync(2, `${reason}\n`);
+    } finally {
+      process.exit(2);
+    }
   }
 }
 
