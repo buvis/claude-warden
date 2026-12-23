@@ -1,8 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
+// Mutable so one test can move home and re-import rules with vi.resetModules.
+// The default never changes, so every statically imported test sees this home.
+const mockHome = vi.hoisted(() => ({ dir: '/tmp/warden-gate-home' }));
 vi.mock('os', async (importOriginal) => {
   const actual = await importOriginal<typeof import('os')>();
-  return { ...actual, homedir: () => '/tmp/warden-gate-home' };
+  return { ...actual, homedir: () => mockHome.dir };
 });
 
 import { loadConfig, setQuiet } from '../rules';
@@ -209,9 +212,19 @@ describe('loadConfig(cwd): project config lookup from a subdirectory', () => {
   const userClaudeDir = '/tmp/warden-gate-home/.claude';
   const homeSubDir = '/tmp/warden-gate-home/sub';
 
+  const homeRepoDir = '/tmp/warden-gate-home/repo';
+  const aboveHomeDir = '/tmp/warden-gate-walk-above-home';
+
   function writeConfig(dir: string, yaml: string) {
     fs.mkdirSync(`${dir}/.claude`, { recursive: true });
     fs.writeFileSync(`${dir}/.claude/warden.yaml`, yaml);
+  }
+  function writeJsonConfig(dir: string, json: string) {
+    fs.mkdirSync(`${dir}/.claude`, { recursive: true });
+    fs.writeFileSync(`${dir}/.claude/warden.json`, json);
+  }
+  function projectLayers(config: WardenConfig) {
+    return config.layers.filter((l: { fromProject?: boolean }) => l.fromProject);
   }
 
   beforeEach(() => {
@@ -219,23 +232,63 @@ describe('loadConfig(cwd): project config lookup from a subdirectory', () => {
   });
   afterEach(() => {
     setQuiet(true);
+    mockHome.dir = '/tmp/warden-gate-home';
     fs.rmSync(rootDir, { recursive: true, force: true });
     fs.rmSync(userClaudeDir, { recursive: true, force: true });
     fs.rmSync(`${rootDir}-nogit`, { recursive: true, force: true });
     fs.rmSync('/tmp/warden-gate-home/.git', { recursive: true, force: true });
     fs.rmSync(homeSubDir, { recursive: true, force: true });
+    fs.rmSync(homeRepoDir, { recursive: true, force: true });
+    fs.rmSync(aboveHomeDir, { recursive: true, force: true });
   });
 
   it('finds_project_config_from_a_subdirectory', () => {
     fs.mkdirSync(`${rootDir}/.git`, { recursive: true });
     fs.mkdirSync(subDir, { recursive: true });
+    fs.mkdirSync(`${rootDir}/a/b/c`, { recursive: true });
     writeConfig(rootDir, 'rules:\n  - command: git\n    default: deny\n');
 
     const rootResult = evaluate(parseCommand('git status'), loadConfig(rootDir));
     const subResult = evaluate(parseCommand('git status'), loadConfig(subDir));
+    const deepResult = evaluate(parseCommand('git status'), loadConfig(`${rootDir}/a/b/c`));
 
     expect(rootResult.decision).toBe('deny');
     expect(subResult.decision).toBe('deny');
+    expect(deepResult.decision).toBe('deny');
+  });
+
+  it('finds_a_json_only_project_config_from_a_subdirectory', () => {
+    fs.mkdirSync(`${rootDir}/.git`, { recursive: true });
+    fs.mkdirSync(subDir, { recursive: true });
+    writeJsonConfig(rootDir, '{"rules":[{"command":"toolJson","default":"deny"}]}\n');
+
+    const config = loadConfig(subDir);
+
+    expect(evaluate(parseCommand('toolJson x'), config).decision).toBe('deny');
+    expect(projectLayers(config)).toHaveLength(1);
+  });
+
+  it('nearer_json_config_beats_farther_yaml_config', () => {
+    fs.mkdirSync(`${rootDir}/.git`, { recursive: true });
+    fs.mkdirSync(`${rootDir}/a/b`, { recursive: true });
+    writeConfig(rootDir, 'rules:\n  - command: toolYaml\n    default: deny\n');
+    writeJsonConfig(`${rootDir}/a`, '{"rules":[{"command":"toolJson","default":"deny"}]}\n');
+
+    const config = loadConfig(`${rootDir}/a/b`);
+
+    expect(evaluate(parseCommand('toolJson x'), config).decision).toBe('deny');
+    expect(evaluate(parseCommand('toolYaml x'), config).decision).not.toBe('deny');
+  });
+
+  it('git_file_marks_the_repository_root_like_a_git_directory', () => {
+    fs.mkdirSync(subDir, { recursive: true });
+    fs.writeFileSync(`${rootDir}/.git`, 'gitdir: /somewhere\n');
+    writeConfig(rootDir, 'rules:\n  - command: git\n    default: deny\n');
+
+    const config = loadConfig(subDir);
+
+    expect(evaluate(parseCommand('git status'), config).decision).toBe('deny');
+    expect(projectLayers(config)).toHaveLength(1);
   });
 
   it('nearest_project_config_wins', () => {
@@ -250,6 +303,15 @@ describe('loadConfig(cwd): project config lookup from a subdirectory', () => {
 
     expect(toolBResult.decision).toBe('deny');
     expect(toolAResult.decision).not.toBe('deny');
+
+    // A config in a middle directory (not cwd, not the root) is found and wins.
+    fs.mkdirSync(`${rootDir}/a/b`, { recursive: true });
+    writeConfig(`${rootDir}/a`, 'rules:\n  - command: toolC\n    default: deny\n');
+
+    const middleConfig = loadConfig(`${rootDir}/a/b`);
+
+    expect(evaluate(parseCommand('toolC x'), middleConfig).decision).toBe('deny');
+    expect(evaluate(parseCommand('toolA x'), middleConfig).decision).not.toBe('deny');
   });
 
   it('does_not_read_config_above_the_repository_root', () => {
@@ -261,6 +323,16 @@ describe('loadConfig(cwd): project config lookup from a subdirectory', () => {
     const result = evaluate(parseCommand('git status'), loadConfig(noGitSub));
 
     expect(result.decision).not.toBe('deny');
+
+    // `.git` sits at rootDir/inner; the config one directory above it is not read.
+    fs.mkdirSync(`${rootDir}/inner/.git`, { recursive: true });
+    fs.mkdirSync(`${rootDir}/inner/src`, { recursive: true });
+    writeConfig(rootDir, 'rules:\n  - command: git\n    default: deny\n');
+
+    const innerConfig = loadConfig(`${rootDir}/inner/src`);
+
+    expect(evaluate(parseCommand('git status'), innerConfig).decision).not.toBe('deny');
+    expect(projectLayers(innerConfig)).toHaveLength(0);
   });
 
   it('never_loads_the_user_config_as_a_project_config', () => {
@@ -276,5 +348,36 @@ describe('loadConfig(cwd): project config lookup from a subdirectory', () => {
 
     expect(evaluate(parseCommand('git status'), subConfig).decision).toBe('deny');
     expect(subConfig.layers.filter((l: { fromProject?: boolean }) => l.fromProject)).toHaveLength(0);
+
+    // A real repository below home still gets its own project config.
+    fs.mkdirSync(`${homeRepoDir}/.git`, { recursive: true });
+    fs.mkdirSync(`${homeRepoDir}/src`, { recursive: true });
+    writeConfig(homeRepoDir, 'rules:\n  - command: toolRepo\n    default: deny\n');
+
+    const repoConfig = loadConfig(`${homeRepoDir}/src`);
+
+    expect(evaluate(parseCommand('toolRepo x'), repoConfig).decision).toBe('deny');
+    expect(projectLayers(repoConfig)).toHaveLength(1);
+  });
+
+  it('never_reads_a_project_config_above_the_home_directory', async () => {
+    // home is one level below a `.git` root. A fresh rules module reads the
+    // moved home whether it calls homedir() at load time or at call time.
+    const home = `${aboveHomeDir}/home`;
+    fs.mkdirSync(`${aboveHomeDir}/.git`, { recursive: true });
+    fs.mkdirSync(`${home}/sub`, { recursive: true });
+    writeConfig(aboveHomeDir, 'rules:\n  - command: toolAbove\n    default: deny\n');
+    writeConfig(home, 'rules:\n  - command: toolUser\n    default: deny\n');
+    mockHome.dir = home;
+    vi.resetModules();
+    const fresh = await import('../rules');
+    fresh.setQuiet(true);
+
+    const config = fresh.loadConfig(`${home}/sub`);
+
+    // Proves the fresh module sees the moved home: its user config loads.
+    expect(evaluate(parseCommand('toolUser x'), config).decision).toBe('deny');
+    expect(evaluate(parseCommand('toolAbove x'), config).decision).not.toBe('deny');
+    expect(projectLayers(config)).toHaveLength(0);
   });
 });
