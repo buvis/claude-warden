@@ -138,7 +138,7 @@ function syntheticContribution(
   if (tokens[0].includes('=')) return null;
   if (hasUnescapedChain(entry.cmd)) return null;
   return {
-    key: `${tokens[0]}\x00${argShape(tokens.slice(1))}`,
+    key: `${tokens[0]}\x00${argShape(tokens.slice(1))}\x00${entry.decision}`,
     contrib: { ts: entry.ts, decision: entry.decision, matchedRule: undefined, reason: entry.reason },
   };
 }
@@ -157,7 +157,7 @@ function collectContributions(entries: AuditEntry[]): Map<string, Contribution[]
     if (Array.isArray(entry.details)) {
       for (const detail of entry.details) {
         if (!isUsableDetail(detail) || detail.decision === 'allow') continue;
-        push(`${detail.command}\x00${argShape(detail.args)}`, {
+        push(`${detail.command}\x00${argShape(detail.args)}\x00${detail.decision}`, {
           ts: entry.ts,
           decision: detail.decision,
           matchedRule: typeof detail.matchedRule === 'string' ? detail.matchedRule : undefined,
@@ -175,14 +175,14 @@ function collectContributions(entries: AuditEntry[]): Map<string, Contribution[]
 }
 
 function reduceGroup(key: string, contribs: Contribution[]): AskGroup {
-  const [command, argShapeStr] = key.split('\x00');
+  const [command, argShapeStr, decisionStr] = key.split('\x00');
+  const decisionSample = decisionStr as Decision;
   let firstSeen = contribs[0].ts;
   let lastSeen = contribs[0].ts;
   for (const c of contribs) {
     if (Date.parse(c.ts) < Date.parse(firstSeen)) firstSeen = c.ts;
     if (Date.parse(c.ts) > Date.parse(lastSeen)) lastSeen = c.ts;
   }
-  const decisionSample: Decision = contribs.some((c) => c.decision === 'deny') ? 'deny' : 'ask';
 
   let matchedRuleSample: string | undefined = undefined;
   let sampleReason = contribs[0].reason;
@@ -223,7 +223,9 @@ export function aggregateAsks(entries: AuditEntry[]): AskGroup[] {
     const lastSeenDiff = Date.parse(b.lastSeen) - Date.parse(a.lastSeen);
     if (lastSeenDiff !== 0) return lastSeenDiff;
     if (a.command !== b.command) return a.command < b.command ? -1 : 1;
-    return a.argShape < b.argShape ? -1 : 1;
+    if (a.argShape !== b.argShape) return a.argShape < b.argShape ? -1 : 1;
+    if (a.decisionSample === b.decisionSample) return 0;
+    return a.decisionSample === 'deny' ? -1 : 1;
   });
 
   return result;
