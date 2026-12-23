@@ -182,10 +182,12 @@ function lookupInstalledPlugin(pluginsJsonPath: string, repoRoot: string): Plugi
           if (key.split('@')[0] === 'warden') {
             const entries = plugins[key] as unknown[] | undefined;
             if (Array.isArray(entries) && entries.length > 0) {
-              const first = entries[0] as Record<string, unknown>;
-              const installPath = first.installPath as string | undefined;
-              if (installPath && existsSync(installPath)) {
-                return { mode: 'installed', root: installPath, installPath };
+              for (const entry of entries) {
+                if (!entry || typeof entry !== 'object') continue;
+                const installPath = (entry as Record<string, unknown>).installPath as string | undefined;
+                if (installPath && existsSync(installPath)) {
+                  return { mode: 'installed', root: installPath, installPath };
+                }
               }
             }
             // Warden key present but stale: entries not a non-empty array, or installPath
