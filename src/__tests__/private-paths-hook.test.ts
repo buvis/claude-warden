@@ -327,6 +327,16 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
 
   describe('a cd chain stays inside the hook timeout', () => {
     it('answers_a_200_cd_chain_in_under_two_seconds', () => {
+      // vaultDir is the only root from beforeEach, so ~/.ssh/id_rsa sits
+      // outside every root - an ask here would come from the MAX_BASES bound
+      // alone, not from the PRD must-have ("a private read is caught"). Add
+      // ~/.ssh as a root so this chain's final read is actually private.
+      const sshDir = join(homeDir, '.ssh');
+      mkdirSync(sshDir, { recursive: true });
+      writeFileSync(
+        join(homeDir, '.claude', 'warden.yaml'),
+        `audit: true\nauditPath: ${JSON.stringify(auditPath)}\nprivatePaths:\n  roots:\n    - ${JSON.stringify(vaultDir)}\n    - ${JSON.stringify(sshDir)}\n`,
+      );
       const chain = `${Array(200).fill('cd sub').join(' && ')} && cat ~/.ssh/id_rsa`;
       const start = Date.now();
       const { stdout, exitCode } = runHook({
