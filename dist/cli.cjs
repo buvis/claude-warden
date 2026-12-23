@@ -15834,7 +15834,7 @@ function formatSuggestionReport(groups, opts) {
   }
   const lines = [];
   lines.push(`Warden suggest \u2014 ${from} .. ${to}`);
-  lines.push(`${totalAskDeny} recurring ask/deny occurrences across ${distinctGroups} commands`);
+  lines.push(`${totalAskDeny} recurring ask/deny occurrences across ${distinctGroups} groups`);
   lines.push("");
   lines.push("Top repeated ask/deny entries:");
   for (const g of topGroups) {
@@ -16590,10 +16590,12 @@ function lookupInstalledPlugin(pluginsJsonPath, repoRoot2) {
           if (key.split("@")[0] === "warden") {
             const entries = plugins[key];
             if (Array.isArray(entries) && entries.length > 0) {
-              const first = entries[0];
-              const installPath = first.installPath;
-              if (installPath && (0, import_fs6.existsSync)(installPath)) {
-                return { mode: "installed", root: installPath, installPath };
+              for (const entry of entries) {
+                if (!entry || typeof entry !== "object") continue;
+                const installPath = entry.installPath;
+                if (installPath && (0, import_fs6.existsSync)(installPath)) {
+                  return { mode: "installed", root: installPath, installPath };
+                }
               }
             }
             return {
