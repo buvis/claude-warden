@@ -175,17 +175,37 @@ function filterProjectTargetPolicies(policies: TargetPolicy[]): TargetPolicy[] {
     });
 }
 
+// A project config candidate is excluded when its *resolved* path is one of
+// the user's own config files - a symlinked `.claude` directory inside the
+// project tree can point there even though projectConfigPaths already
+// resolved `cwd` and stopped the directory walk at the (unresolved) home
+// ancestor. A real repository nested below home keeps its own project
+// config; only a resolved match on the user config files themselves excludes.
+function resolvesToUserConfig(configPath: string, resolvedUserConfigPaths: string[]): boolean {
+  const resolved = realpathLenient(configPath);
+  return resolvedUserConfigPaths.includes(resolved);
+}
+
 function findConfigFile(
   paths: string[],
   isProject: boolean,
 ): { found: { path: string; raw: Record<string, unknown>; layer: ConfigLayer } | null; failed: boolean } {
   let failed = false;
+  const resolvedUserConfigPaths = isProject ? USER_CONFIG_PATHS.map(p => realpathLenient(p)) : [];
+  // For project candidates, a malformed file at the nearest directory must
+  // not fall through to a farther ancestor's config ("nearest wins, other
+  // not merged"): once a directory's own candidate(s) have been exhausted
+  // with a failure and no success, stop the walk there.
+  let failedDir: string | null = null;
   for (const configPath of paths) {
+    if (isProject && resolvesToUserConfig(configPath, resolvedUserConfigPaths)) continue;
+    if (isProject && failedDir !== null && dirname(configPath) !== failedDir) break;
     currentFile = configPath;
     currentIsProject = isProject;
     const raw = tryLoadFile(configPath);
     if (raw === 'failed') {
       failed = true;
+      if (isProject) failedDir = dirname(configPath);
     } else if (raw) {
       return { found: { path: configPath, raw, layer: extractLayer(raw) }, failed };
     }
