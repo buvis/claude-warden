@@ -16391,7 +16391,7 @@ function syntheticContribution(entry) {
   if (tokens[0].includes("=")) return null;
   if (hasUnescapedChain(entry.cmd)) return null;
   return {
-    key: `${tokens[0]}\0${argShape(tokens.slice(1))}`,
+    key: `${tokens[0]}\0${argShape(tokens.slice(1))}\0${entry.decision}`,
     contrib: { ts: entry.ts, decision: entry.decision, matchedRule: void 0, reason: entry.reason }
   };
 }
@@ -16408,7 +16408,7 @@ function collectContributions(entries) {
     if (Array.isArray(entry.details)) {
       for (const detail of entry.details) {
         if (!isUsableDetail(detail) || detail.decision === "allow") continue;
-        push(`${detail.command}\0${argShape(detail.args)}`, {
+        push(`${detail.command}\0${argShape(detail.args)}\0${detail.decision}`, {
           ts: entry.ts,
           decision: detail.decision,
           matchedRule: typeof detail.matchedRule === "string" ? detail.matchedRule : void 0,
@@ -16425,14 +16425,14 @@ function collectContributions(entries) {
   return groups;
 }
 function reduceGroup(key, contribs) {
-  const [command, argShapeStr] = key.split("\0");
+  const [command, argShapeStr, decisionStr] = key.split("\0");
+  const decisionSample = decisionStr;
   let firstSeen = contribs[0].ts;
   let lastSeen = contribs[0].ts;
   for (const c of contribs) {
     if (Date.parse(c.ts) < Date.parse(firstSeen)) firstSeen = c.ts;
     if (Date.parse(c.ts) > Date.parse(lastSeen)) lastSeen = c.ts;
   }
-  const decisionSample = contribs.some((c) => c.decision === "deny") ? "deny" : "ask";
   let matchedRuleSample = void 0;
   let sampleReason = contribs[0].reason;
   let bestRank = restrictivenessRank(void 0);
@@ -16465,7 +16465,9 @@ function aggregateAsks(entries) {
     const lastSeenDiff = Date.parse(b.lastSeen) - Date.parse(a.lastSeen);
     if (lastSeenDiff !== 0) return lastSeenDiff;
     if (a.command !== b.command) return a.command < b.command ? -1 : 1;
-    return a.argShape < b.argShape ? -1 : 1;
+    if (a.argShape !== b.argShape) return a.argShape < b.argShape ? -1 : 1;
+    if (a.decisionSample === b.decisionSample) return 0;
+    return a.decisionSample === "deny" ? -1 : 1;
   });
   return result;
 }
