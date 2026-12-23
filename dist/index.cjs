@@ -13686,7 +13686,7 @@ function longestExistingAncestorRealpath(litAbsPath, hops = 0) {
     try {
       if ((0, import_fs2.lstatSync)(first).isSymbolicLink()) target = joinLiteral(real, (0, import_fs2.readlinkSync)(first));
     } catch (err) {
-      if (!isMissingComponentError(err)) throw err;
+      if (!isMissingComponentError(err, missingTail[0])) throw err;
     }
     if (target !== null) {
       return longestExistingAncestorRealpath([target, ...missingTail.slice(1)].join("/"), hops + 1);
@@ -13694,9 +13694,11 @@ function longestExistingAncestorRealpath(litAbsPath, hops = 0) {
   }
   return (0, import_path4.join)(real, ...missingTail);
 }
-function isMissingComponentError(err) {
+function isMissingComponentError(err, component) {
   const code = err?.code;
-  return code === "ENOENT" || code === "ENOTDIR" || code === "ENAMETOOLONG";
+  if (code === "ENOENT" || code === "ENOTDIR") return true;
+  if (code === "ENAMETOOLONG") return component !== void 0 && Buffer.byteLength(component) > 255;
+  return false;
 }
 function classifyPath(candidate, cwd, config, env) {
   if (config.roots.length === 0) return "outside";
