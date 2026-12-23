@@ -170,38 +170,52 @@ function hasBashHookForDist(hooksData: unknown): boolean {
 // read/parsed (so callers report unknown instead of a false pass).
 // Returns null when the file is absent OR present-but-valid with no usable warden entry —
 // in both cases the caller falls through to the dev-checkout branch.
+// Returns the first entry's installPath that is a real string path existing on disk,
+// or undefined when entries is not an array or no entry qualifies.
+function findLiveInstallPath(entries: unknown[] | undefined): string | undefined {
+  if (!Array.isArray(entries)) return undefined;
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object') continue;
+    const installPath = (entry as Record<string, unknown>).installPath;
+    if (typeof installPath === 'string' && existsSync(installPath)) {
+      return installPath;
+    }
+  }
+  return undefined;
+}
+
+function resolveWardenEntry(
+  plugins: Record<string, unknown>,
+  pluginsJsonPath: string,
+  repoRoot: string,
+): PluginRoot | null {
+  for (const key of Object.keys(plugins)) {
+    if (key.split('@')[0] !== 'warden') continue;
+    const installPath = findLiveInstallPath(plugins[key] as unknown[] | undefined);
+    if (installPath) {
+      return { mode: 'installed', root: installPath, installPath };
+    }
+    // Warden key present but stale: no entry resolved to a real installPath on disk ->
+    // uninspectable, report unknown (not a silent dev-checkout fall-through that would
+    // produce a false pass).
+    return {
+      mode: 'not-found',
+      root: repoRoot,
+      inspectError: `installed_plugins.json has a warden entry but its installPath is missing or does not exist (${pluginsJsonPath})`,
+    };
+  }
+  return null;
+}
+
 function lookupInstalledPlugin(pluginsJsonPath: string, repoRoot: string): PluginRoot | null {
   if (!existsSync(pluginsJsonPath)) return null;
   try {
     const raw = readFileSync(pluginsJsonPath, 'utf-8');
     const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (parsed && typeof parsed === 'object') {
-      const plugins = parsed.plugins as Record<string, unknown> | undefined;
-      if (plugins && typeof plugins === 'object') {
-        for (const key of Object.keys(plugins)) {
-          if (key.split('@')[0] === 'warden') {
-            const entries = plugins[key] as unknown[] | undefined;
-            if (Array.isArray(entries) && entries.length > 0) {
-              for (const entry of entries) {
-                if (!entry || typeof entry !== 'object') continue;
-                const installPath = (entry as Record<string, unknown>).installPath as string | undefined;
-                if (installPath && existsSync(installPath)) {
-                  return { mode: 'installed', root: installPath, installPath };
-                }
-              }
-            }
-            // Warden key present but stale: entries not a non-empty array, or installPath
-            // missing / nonexistent on disk -> uninspectable, report unknown (not a silent
-            // dev-checkout fall-through that would produce a false pass).
-            return {
-              mode: 'not-found',
-              root: repoRoot,
-              inspectError: `installed_plugins.json has a warden entry but its installPath is missing or does not exist (${pluginsJsonPath})`,
-            };
-          }
-        }
-      }
-    }
+    if (!parsed || typeof parsed !== 'object') return null;
+    const plugins = parsed.plugins as Record<string, unknown> | undefined;
+    if (!plugins || typeof plugins !== 'object') return null;
+    return resolveWardenEntry(plugins, pluginsJsonPath, repoRoot);
   } catch (e: unknown) {
     // File exists but could not be read or parsed — surface as inspectError so
     // callers can distinguish this from "file absent" and report unknown instead
@@ -209,7 +223,6 @@ function lookupInstalledPlugin(pluginsJsonPath: string, repoRoot: string): Plugi
     const msg = e instanceof Error ? e.message : String(e);
     return { mode: 'not-found', root: repoRoot, inspectError: `could not inspect ${pluginsJsonPath}: ${msg}` };
   }
-  return null;
 }
 
 function isWardenSourceTree(repoRoot: string): boolean {
