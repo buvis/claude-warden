@@ -8,7 +8,7 @@
 
 ### Fixed
 
-- **hooks**: write the hook answer synchronously, force the stdout write loop to honor its deadline on a blocking pipe, keep a deny reaching stderr and exit 2 even if the stdout write throws, and drop repeated advice/reason lines in both the ask and deny messages, so a long or repeated command no longer produces truncated JSON or a repeated-reason deny message
+- **hooks**: long or repeated commands no longer produce truncated JSON or repeated reason lines, and a deny still blocks if writing the answer fails
 - **config**: find the project warden.yaml from a subdirectory of the project, up to the repository root
 - **rules**: a user or project rule for a built-in always-allowed command (cat, ls) now takes effect
 - **suggest**: the "allow only <cmd> <sub>" snippet now matches the subcommand in first position only
