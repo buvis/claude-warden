@@ -322,7 +322,7 @@ describe('aggregateAsks', () => {
     expect(ask!.command).toBe('git');
   });
 
-  it('a log with only asks gives the same groups as before', () => {
+  it('ask-only entries group by command+argShape into one ask group', () => {
     const entries: AuditEntry[] = [
       makeEntry({ decision: 'ask', cmd: 'git commit -m ok' }),
       makeEntry({ decision: 'ask', cmd: 'git commit -m ok' }),
@@ -333,7 +333,7 @@ describe('aggregateAsks', () => {
     expect(groups[0].count).toBe(2);
   });
 
-  it('a log with only denies gives the same groups as before', () => {
+  it('deny-only entries group by command+argShape into one deny group', () => {
     const entries: AuditEntry[] = [
       makeEntry({ decision: 'deny', cmd: 'git commit --no-verify' }),
       makeEntry({ decision: 'deny', cmd: 'git commit --no-verify' }),
@@ -342,6 +342,26 @@ describe('aggregateAsks', () => {
     expect(groups).toHaveLength(1);
     expect(groups[0].decisionSample).toBe('deny');
     expect(groups[0].count).toBe(2);
+  });
+
+  it('an entry whose details mix deny and ask for the same command+shape splits into two groups by detail decision', () => {
+    const entries: AuditEntry[] = [
+      makeEntry({
+        decision: 'ask',
+        details: [
+          { command: 'git', args: ['commit'], decision: 'deny', reason: 'blocked' },
+          { command: 'git', args: ['commit'], decision: 'ask', reason: 'needs review' },
+        ],
+      }),
+    ];
+    const groups = aggregateAsks(entries);
+    expect(groups).toHaveLength(2);
+    const deny = groups.find((g) => g.decisionSample === 'deny');
+    const ask = groups.find((g) => g.decisionSample === 'ask');
+    expect(deny).toBeDefined();
+    expect(ask).toBeDefined();
+    expect(deny!.command).toBe('git');
+    expect(ask!.command).toBe('git');
   });
 
   it('decisionSample is deny for a group whose contributions are all denies', () => {
