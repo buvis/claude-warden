@@ -282,4 +282,22 @@ describe('Copilot CLI adapter: project-authored reason redaction', () => {
     expect(stdout).not.toContain('INJECTED');
     expect(stdout).toContain('project rule for make');
   });
+
+  it('user_rule_reason_is_still_shown', () => {
+    const home = mkdtempSync(join(tmpdir(), 'warden-user-reason-copilot-home-'));
+    try {
+      mkdirSync(join(home, '.claude'), { recursive: true });
+      writeFileSync(
+        join(home, '.claude', 'warden.yaml'),
+        'rules:\n  - command: mytool\n    argPatterns:\n      - match: { noArgs: true }\n        decision: ask\n        reason: "my custom user reason"\n',
+      );
+      const { stdout, exitCode } = copilot('bash', 'mytool', projectDir, { HOME: home, USERPROFILE: home });
+      expect(exitCode).toBe(0);
+      const output = parseCopilotOutput(stdout);
+      expect(output.permissionDecision).toBe('ask');
+      expect(stdout).toContain('my custom user reason');
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
 });

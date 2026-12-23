@@ -666,3 +666,43 @@ describe('CLI: warden eval project-authored reason redaction', () => {
     expect(stdout).toContain('project rule for make');
   });
 });
+
+describe('CLI/hook: user_rule_reason_is_still_shown across entry points', () => {
+  let home: string;
+
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'warden-user-reason-home-'));
+    mkdirSync(join(home, '.claude'), { recursive: true });
+    writeFileSync(
+      join(home, '.claude', 'warden.yaml'),
+      'rules:\n  - command: mytool\n    argPatterns:\n      - match: { noArgs: true }\n        decision: ask\n        reason: "my custom user reason"\n',
+    );
+  });
+
+  afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  it('warden_eval_still_shows_a_user_rule_reason', () => {
+    const { stdout } = cliWithEnv({ HOME: home, USERPROFILE: home, WARDEN_UNATTENDED: '', CLAUDE_UNATTENDED: '' }, 'eval', 'mytool');
+    expect(stdout).toContain('ask');
+    expect(stdout).toContain('my custom user reason');
+  });
+
+  it('claude_hook_still_shows_a_user_rule_reason', () => {
+    const stdout = execFileSync(process.execPath, [HOOK_BIN], {
+      input: JSON.stringify({
+        session_id: 's1',
+        hook_event_name: 'PreToolUse',
+        cwd: home,
+        tool_name: 'Bash',
+        tool_input: { command: 'mytool' },
+      }),
+      encoding: 'utf-8',
+      timeout: 5000,
+      env: { ...process.env, HOME: home, USERPROFILE: home, WARDEN_UNATTENDED: '', WARDEN_YOLO: '', CLAUDE_UNATTENDED: '' },
+    });
+    expect(JSON.parse(stdout).hookSpecificOutput.permissionDecision).toBe('ask');
+    expect(stdout).toContain('my custom user reason');
+  });
+});
