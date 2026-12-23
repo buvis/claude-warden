@@ -1,6 +1,6 @@
 {
-  "phase": "review",
-  "next_phase": "review",
+  "phase": "done",
+  "next_phase": "done",
   "schema_version": 1,
   "batch": {
     "id": "202612132258",
@@ -224,7 +224,7 @@
   "lane_reason": "uncardable",
   "lane_effective": "full",
   "tasks_total": 7,
-  "tasks_completed": 4,
+  "tasks_completed": 7,
   "cycle": 1,
   "applied_review_batches": [
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00090-gate-exec-flags-on-always-allowed-tools-v1-review-1.md::decision-gate",
@@ -256,7 +256,9 @@
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00111-fail-closed-bare-names-after-unfollowable-cd-v1-review-1.md::decision-gate",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00111-fail-closed-bare-names-after-unfollowable-cd-v1-review-1.md::tail-sweep"
   ],
-  "phases_completed": [],
+  "phases_completed": [
+    "review"
+  ],
   "replan_count": 0,
   "catchup_probe": {
     "batch_id": "202612132258",
@@ -405,21 +407,78 @@
       "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/private-paths.ts:357: A bare file name in an inline flag value still gets through after an unfollowable cd. `cd - && base64 --input=secret.txt`, `cd - && grep --file=secret.txt` and `cd - && sort --files0-from=secret` all return no hit (probed). The new check reads only `cmd.args`, while the rest of the function counts `flagValues` as operands. The code follows the PRD wording (\"operands that start with `-` are flags\"), but the read stays open. Fix: run the same predicate over `[...cmd.args, ...flagValues]` and add a test; `ls --color=auto` would then ask too. (found by: ALICE, BLAKE)\n- \ud83d\udfe1 src/private-paths.ts:207: `FILE_READING_COMMANDS` and `FILE_READING_COMMANDS_SET` are two constants for one list. Fix: keep the plain array the PRD asks for, drop the Set and call `FILE_READING_COMMANDS.includes(basename(cmd.command))`. This should also drop the unused list from `dist/cli.cjs`, where the `new Set(...)` keeps it alive with no consumer. (found by: ALICE, BOB)\n",
       "model": "sonnet",
       "id": "5",
-      "status": "pending"
+      "status": "completed",
+      "usage_at_start": 122509,
+      "calls_at_start": 6,
+      "started_at": 1798042822,
+      "attempts": [
+        {
+          "implementor": "orchestrator",
+          "outcome": "completed",
+          "model": "sonnet",
+          "pipeline": "lean",
+          "cause": null,
+          "review_cycle": 1,
+          "red_check": "n/a:micro-lane",
+          "micro_lane": "within-ceiling",
+          "self_deslop": "skipped:trivial",
+          "style_gate": "clean"
+        }
+      ],
+      "usage_at_done": 162611,
+      "calls_at_done": 43,
+      "done_at": 1798042971
     },
     {
       "name": "[D1] Tail sweep: src/__tests__/private-paths-cd.test.ts",
       "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/__tests__/private-paths-cd.test.ts:278: Only `cat` and `head` of the 39 listed commands are pinned by a test that needs them in the list. Deleting any other entry, including `grep` (named in the CHANGELOG), `source` or `.`, leaves the tests green. Fix: add a table-driven test that runs `cd - && <name> secret.txt` for each PRD name and expects a hit, with the names written out in the test. (found by: ALICE, BOB)\n",
       "model": "sonnet",
       "id": "6",
-      "status": "pending"
+      "status": "completed",
+      "attempts": [
+        {
+          "implementor": "orchestrator",
+          "outcome": "completed",
+          "model": "sonnet",
+          "pipeline": "lean",
+          "cause": null,
+          "review_cycle": 1,
+          "red_check": "n/a:micro-lane",
+          "micro_lane": "within-ceiling",
+          "self_deslop": "skipped:trivial",
+          "style_gate": "clean",
+          "review": "skipped:test-only"
+        }
+      ],
+      "usage_at_done": 157316,
+      "calls_at_done": 41
     },
     {
       "name": "[D1] Tail sweep: prose",
       "description": "### Findings (verbatim)\n- \u26aa docs/guide/private-paths.md:68: The guide says a \"bare file name operand\" counts, but every non-flag word of a listed command counts, including patterns and numbers. `cd - && npm test | grep FAIL` and `cd - && git log | head -n 20` both hit (probed), which is a deny when unattended. The PRD accepts this behavior; the guide should say it. (found by: ALICE, BOB)\n",
       "model": "sonnet",
       "id": "7",
-      "status": "pending"
+      "status": "completed",
+      "usage_at_start": 162611,
+      "calls_at_start": 43,
+      "started_at": 1798042971,
+      "attempts": [
+        {
+          "implementor": "orchestrator",
+          "outcome": "completed",
+          "model": "sonnet",
+          "pipeline": "lean",
+          "cause": null,
+          "review_cycle": 1,
+          "red_check": "n/a:micro-lane",
+          "micro_lane": "within-ceiling",
+          "self_deslop": "skipped:trivial",
+          "style_gate": "clean"
+        }
+      ],
+      "usage_at_done": 162611,
+      "calls_at_done": 44,
+      "done_at": 1798042972
     }
   ],
   "work_start_sha": "77d4b2d9edb25726c462e9967fdb0101e37f2450",
