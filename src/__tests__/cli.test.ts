@@ -393,6 +393,29 @@ describe('CLI: warden validate', () => {
       rmSync(ws, { recursive: true, force: true });
     }
   });
+
+  it('finds the project config by walking up from a subdirectory, same as from the root', () => {
+    const home = mkdtempSync(join(tmpdir(), 'warden-vhome-'));
+    const ws = mkdtempSync(join(tmpdir(), 'warden-vws-'));
+    try {
+      mkdirSync(join(ws, '.git'), { recursive: true });
+      mkdirSync(join(ws, '.claude'), { recursive: true });
+      mkdirSync(join(ws, 'src'), { recursive: true });
+      writeFileSync(join(ws, '.claude', 'warden.yaml'), 'alwaysAlow:\n  - foo\n');
+
+      const fromRoot = runValidate(['--cwd', ws], home);
+      const fromSub = runValidate(['--cwd', join(ws, 'src')], home);
+
+      expect(fromSub.exitCode).toBe(1);
+      expect(fromSub.exitCode).toBe(fromRoot.exitCode);
+      expect(fromSub.stdout).toBe(fromRoot.stdout);
+      expect(fromSub.stdout).toContain('alwaysAlow');
+      expect(fromSub.stdout).toContain('alwaysAllow');
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
 });
 
 // --- helpers for warden diagnose tests ---
