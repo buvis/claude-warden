@@ -132,7 +132,7 @@ export interface FormattedMessage {
   systemMessage?: string;
 }
 
-function displayReason(d: CommandEvalDetail): string {
+export function displayReason(d: CommandEvalDetail): string {
   return d.fromProjectConfig ? `project rule for ${d.command}` : d.reason;
 }
 

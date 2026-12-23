@@ -15,6 +15,7 @@ import { trySubcommandRunner } from './subcommand-runner';
 import { tryScriptEval } from './script-eval';
 import { writeScopeState, writeScopeBreach, assignmentsBefore } from './write-scope';
 import { resolveProjectCli } from './project-cli';
+import { displayReason } from './suggest';
 
 /** Safely test a regex pattern, returning false on invalid patterns. */
 function safeRegexTest(pattern: string, input: string): boolean {
@@ -127,7 +128,7 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
     const denied = details.filter(d => d.decision === 'deny');
     return {
       decision: 'deny',
-      reason: denied.map(d => `${d.command}: ${d.reason}`).join('; '),
+      reason: denied.map(d => `${d.command}: ${displayReason(d)}`).join('; '),
       details,
       // `some`: the joined reason carries every segment's text, so one
       // project-sourced segment is enough to require redaction downstream.
@@ -139,7 +140,7 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
     const asked = details.filter(d => d.decision === 'ask');
     return {
       decision: 'ask',
-      reason: asked.map(d => `${d.command}: ${d.reason}`).join('; '),
+      reason: asked.map(d => `${d.command}: ${displayReason(d)}`).join('; '),
       details,
       ...(asked.some(d => d.fromProjectConfig) && { fromProjectConfig: true }),
     };
@@ -460,7 +461,10 @@ function evaluateRmChainLocal(cmd: ParsedCommand, chainAssignments: Map<string, 
     const targetResult = evaluateTargetPolicies(resolvedCmd, cwd, config);
     if (targetResult && targetResult.decision === 'deny') {
       // Return deny to prevent fallthrough to normal rule evaluation
-      return { command, args, decision: 'deny', reason: targetResult.reason, matchedRule: targetResult.matchedRule };
+      return {
+        command, args, decision: 'deny', reason: targetResult.reason, matchedRule: targetResult.matchedRule,
+        ...(targetResult.fromProjectConfig && { fromProjectConfig: true }),
+      };
     }
   }
 
