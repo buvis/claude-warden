@@ -56,6 +56,8 @@ Use `dev/bin/release [patch|minor|major]`. It is a thin shim around the shared r
 
 **Version bumps require explicit user approval.** Never change the major or minor version without asking first.
 
+**Changelog entries for unshipped features.** A fix to a feature that has not shipped in any tag yet goes in `Added` (or is folded into that feature's entry), never in `Fixed`. `Fixed` lists bugs a user of a released version could meet. Check with `git cat-file -e <last-tag>:<path>`.
+
 ## Safety invariant for auto-allow features
 
 The evaluator has features that auto-allow commands without user prompts (chain-local variable resolution, local binary detection, chain-local rm cleanup, temp-dir rm cleanup). These must never override user-configured restrictions. The invariant is now **structural**, expressed by the layer ordering in `evaluateCommand` rather than scattered guards:
