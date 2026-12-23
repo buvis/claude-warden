@@ -1,6 +1,6 @@
 {
-  "phase": "review",
-  "next_phase": "review",
+  "phase": "done",
+  "next_phase": "done",
   "schema_version": 1,
   "batch": {
     "id": "202612132258",
@@ -172,6 +172,18 @@
         "lane_reason": "uncardable",
         "lane_effective": "full",
         "lane_escalated": null
+      },
+      {
+        "filename": "00114-copilot-hook-ask-on-bad-input-v1.md",
+        "cycles": 1,
+        "autonomous_decisions": 6,
+        "escalated_decisions": 0,
+        "tasks_completed": 6,
+        "tasks_total": 6,
+        "lane": "fast-track",
+        "lane_reason": "uncardable",
+        "lane_effective": "full",
+        "lane_escalated": null
       }
     ],
     "catchup_completed_at": "2026-12-23T16:03:24Z",
@@ -258,8 +270,8 @@
   "lane": "fast-track",
   "lane_reason": "uncardable",
   "lane_effective": "full",
-  "tasks_total": 6,
-  "tasks_completed": 4,
+  "tasks_total": 0,
+  "tasks_completed": 0,
   "cycle": 1,
   "applied_review_batches": [
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00090-gate-exec-flags-on-always-allowed-tools-v1-review-1.md::decision-gate",
@@ -295,7 +307,9 @@
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00114-copilot-hook-ask-on-bad-input-v1-review-1.md::decision-gate",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00114-copilot-hook-ask-on-bad-input-v1-review-1.md::tail-sweep"
   ],
-  "phases_completed": [],
+  "phases_completed": [
+    "review"
+  ],
   "replan_count": 0,
   "catchup_probe": {
     "batch_id": "202612132258",
@@ -306,175 +320,7 @@
   "contract_card": "step: PRD 00114 review cycle 1 CONVERGED (no critical/high; constraint gate exit 0). Tail sweep queued tasks 5 and 6 (3 medium findings swept: R1 test gap, R2/R4 main() over 50 lines). Handing off before any sweep fix runs.\ninvariants: do NOT run phase-done and do NOT increment state.cycle - phase/next_phase stay \"review\", cycle stays 1; the next session lands in Phase 4's skip (\"resume at Tail sweep step 3\"), invokes /autopilot:work in rework mode on tasks 5 and 6, and NEVER hands off again; after work returns go straight to the finalize hand-off (phase-done --outcome converged), never another review cycle; Carl was unavailable this cycle (copilot exit 1, model gemini-3.8-flash not available) - a one-off runtime failure, not latched; two pending cap_critical custody entries (PRD 00110, PRD 00113) still await an attended `autopilot custody resolve`.\nnext: Tail sweep step 3 -> /autopilot:work rework mode on tasks 5, 6 -> Tail sweep step 4 -> finalize hand-off to the done gate.",
   "prd_budget_since": "2026-12-23T18:56:56Z",
   "design_mode": "skip",
-  "loop_entry": {
-    "entered_by": "loop",
-    "prd": "00114-copilot-hook-ask-on-bad-input-v1.md",
-    "result": {
-      "stop": "lane",
-      "detail": "lane: fast-track (card_sized)",
-      "prd": "00114-copilot-hook-ask-on-bad-input-v1.md",
-      "source": "backlog",
-      "parked": null,
-      "custody_pending": 2,
-      "lane_effective": "fast-track",
-      "catchup": null,
-      "design": null,
-      "resume_target": "build: catchup then planning",
-      "batch": "open"
-    }
-  },
-  "tasks": [
-    {
-      "name": "Add failing tests for copilot hook ask-on-bad-input",
-      "description": "Add the seven tests named in the PRD to `src/__tests__/copilot.test.ts` (with a raw-stdin helper): `copilot_asks_on_uncaught_error`, `copilot_asks_on_bash_without_command`, `copilot_asks_on_non_json_input`, `copilot_reads_object_tool_args`, `copilot_matches_bash_in_any_case`, `copilot_asks_on_unreadable_tool_args`, `copilot_ignores_non_bash_tools`. Watch them fail against the unmodified code, except `copilot_ignores_non_bash_tools` (which should already pass, since non-bash tools already return no output and exit 0).\n\nLocation: src/__tests__/copilot.test.ts\n\nReuse: existing spawn-test style in src/__tests__/copilot.test.ts (spawns dist/copilot.cjs, blank WARDEN_UNATTENDED in the env)\n\nContract (verbatim from the PRD):\n- Non-JSON stdin returns `{\"permissionDecision\":\"ask\",...}` with exit code 0.\n- `toolName: \"Bash\"` with `toolArgs` `{\"command\":\"sudo ls\"}` (as a JSON string) returns `deny`.\n- Object `toolArgs` `{\"command\":\"sudo ls\"}` returns `deny`.\n- `toolArgs` `\"not json\"` returns `ask`.\n- `toolName: \"view\"` (a non-bash tool) returns no output and exit code 0.\n- A forced uncaught error returns `ask`, not no output (test `copilot_asks_on_uncaught_error`: raw stdin `null`, which throws at `input.toolName`).\n- A bash call without a command returns `ask` (test `copilot_asks_on_bash_without_command`).\n- `toolArgs` that is `null`, an array or the string `\"null\"` gets `ask`.\n\nDetails:\n- Tests run against the built `dist/copilot.cjs`, in the style of existing tests in src/__tests__/copilot.test.ts.\n- These tests must fail against the current (unmodified) src/copilot.ts, except `copilot_ignores_non_bash_tools`.\n\nAcceptance criteria:\n- `pnpm run test src/__tests__/copilot.test.ts -t copilot_asks_on_non_json_input` fails on the unmodified code.\n\nVerify: run `pnpm run test src/__tests__/copilot.test.ts -t copilot_asks_on_non_json_input` and confirm it fails (red) before any src/copilot.ts change.",
-      "files": [
-        "src/__tests__/copilot.test.ts"
-      ],
-      "id": "1",
-      "status": "completed",
-      "estimated_tokens": 59128,
-      "est_context_peak": 79128,
-      "model": "sonnet",
-      "tier_reason": "test_port",
-      "qwen_eligible": true,
-      "usage_at_start": 190741,
-      "calls_at_start": 35,
-      "started_at": 1798052467,
-      "attempts": [
-        {
-          "outcome": "completed",
-          "model": "sonnet",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": null,
-          "implementor": "claude",
-          "preflight_outcome": null
-        }
-      ],
-      "usage_at_done": 235631,
-      "calls_at_done": 42,
-      "done_at": 1798052519
-    },
-    {
-      "name": "Fix the five exit paths in src/copilot.ts to answer ask instead of silent exit 0",
-      "description": "Change the five exit paths in `src/copilot.ts` as described in the PRD Solution section, so a bash call warden cannot read answers `ask` instead of exiting silently with no output. A non-bash tool name keeps its current no-decision/exit-0 behavior.\n\nLocation: src/copilot.ts (touches the output call, as PRD 00106 does; after 00106 use its `writeStdout` in `output`)\n\nReuse: the existing `output('ask', ...)` call path; the Claude entry point's equivalent `ask` behavior in src/index.ts (line 363) for reference on message shape\n\nContract (verbatim from the PRD Solution section):\n1. Non-JSON stdin: `ask`, reason `[warden] could not read hook input`.\n2. `toolName`: compare case-insensitively (`String(input.toolName).toLowerCase() === 'bash'`). Any other tool name keeps no decision and exit 0.\n3. `toolArgs`: accept a JSON string (as today) or an object. A string that is not JSON, or a value of any other type: `ask`, reason `[warden] could not read tool arguments`.\n4. Missing or non-string `command` for a bash call: `ask`, reason `[warden] bash call without a command`.\n5. Uncaught error: `ask`, reason `[warden] fatal: <message>`, exit 0.\n\nEach `ask` goes through the existing `output('ask', ...)`. `WARDEN_UNATTENDED` handling for the Copilot entry is a separate finding (finding 31 of the same run) and is NOT changed here.\n\nDetails:\n- Non-JSON stdin (currently line 40) must now answer ask instead of exiting silently.\n- toolName that is not exactly 'bash' (currently line 44), including 'Bash', 'View', etc.: non-bash names still exit 0 with no output; only the bash-name comparison becomes case-insensitive.\n- toolArgs that is not a JSON string (currently line 50 throws, line 52): now also accepts a plain object directly, and anything else (null, array, non-JSON string, the literal string \"null\") answers ask.\n- Missing or non-string command (currently line 56): answers ask.\n- Any uncaught error (currently line 85, `main().catch(() => process.exit(0))`): answers ask with the error's message in the reason, still exits 0.\n\nAcceptance criteria:\n- `pnpm run build && pnpm run test src/__tests__/copilot.test.ts` passes.\n\nVerify: run `pnpm run build` then `pnpm run test src/__tests__/copilot.test.ts` and confirm all tests (including the seven added in the previous task) pass.",
-      "files": [
-        "src/copilot.ts"
-      ],
-      "blocked_by": [
-        1
-      ],
-      "id": "2",
-      "status": "completed",
-      "estimated_tokens": 56904,
-      "est_context_peak": 76904,
-      "model": "sonnet",
-      "tier_reason": "default",
-      "qwen_eligible": true,
-      "usage_at_start": 236047,
-      "calls_at_start": 43,
-      "started_at": 1798052522,
-      "attempts": [
-        {
-          "outcome": "completed",
-          "model": "sonnet",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": null,
-          "implementor": "claude",
-          "preflight_outcome": null
-        }
-      ],
-      "usage_at_done": 244656,
-      "calls_at_done": 51,
-      "done_at": 1798052592
-    },
-    {
-      "name": "Add CHANGELOG entry for the copilot hook ask-on-bad-input fix",
-      "description": "Add a CHANGELOG `[Unreleased]` `### Fixed` entry for this fix.\n\nLocation: CHANGELOG.md\n\nContract (verbatim from the PRD):\n- CHANGELOG `[Unreleased]` `### Fixed`: `- **copilot**: answer ask when the hook cannot read a bash call, and accept object toolArgs and any case of the bash tool name`\n\nDetails:\n- Add exactly that bullet under the `### Fixed` heading of the `[Unreleased]` section, following the existing CHANGELOG format in this repo.\n\nAcceptance criteria:\n- `rg -n \"cannot read a bash call\" CHANGELOG.md` returns a match.\n\nVerify: run `rg -n \"cannot read a bash call\" CHANGELOG.md` and confirm it matches.",
-      "files": [
-        "CHANGELOG.md"
-      ],
-      "blocked_by": [
-        2
-      ],
-      "id": "3",
-      "status": "completed",
-      "estimated_tokens": 67578,
-      "est_context_peak": 87578,
-      "model": "sonnet",
-      "tier_reason": "default",
-      "qwen_eligible": true,
-      "usage_at_start": 244994,
-      "calls_at_start": 52,
-      "started_at": 1798052599,
-      "attempts": [
-        {
-          "outcome": "completed",
-          "model": "sonnet",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": null,
-          "implementor": "claude",
-          "preflight_outcome": null
-        }
-      ],
-      "usage_at_done": 249145,
-      "calls_at_done": 58,
-      "done_at": 1798052622
-    },
-    {
-      "name": "Rebuild dist in a dedicated build commit",
-      "description": "Rebuild `dist/` in a dedicated `build:` commit, per this repo's dist-rebuild discipline (CI runs vitest against committed dist with no build step).\n\nLocation: dist/\n\nReuse: existing `build:` commit precedent in this repo's history for rebuilding dist after a src change.\n\nContract: none beyond the PRD's acceptance clause below.\n\nDetails:\n- Run `pnpm run build` to regenerate dist/ from the updated src/copilot.ts.\n- Commit the rebuilt dist/ output in its own `build:`-prefixed commit, separate from the src/test/changelog commit(s).\n\nAcceptance criteria:\n- `pnpm run build` followed by that commit leaves `git status --porcelain -- src dist` empty.\n\nVerify: run `pnpm run build` then `git status --porcelain -- src dist` and confirm it prints nothing after the build commit.",
-      "files": [
-        "dist/index.cjs",
-        "dist/copilot.cjs"
-      ],
-      "blocked_by": [
-        2,
-        3
-      ],
-      "id": "4",
-      "status": "completed",
-      "estimated_tokens": 55275,
-      "est_context_peak": 75275,
-      "model": "sonnet",
-      "tier_reason": "default",
-      "qwen_eligible": false,
-      "qwen_excluded_reason": "files",
-      "usage_at_start": 249437,
-      "calls_at_start": 59,
-      "started_at": 1798052626,
-      "attempts": [
-        {
-          "outcome": "completed",
-          "model": "sonnet",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": null,
-          "implementor": "claude",
-          "preflight_outcome": null
-        }
-      ],
-      "usage_at_done": 251323,
-      "calls_at_done": 65,
-      "done_at": 1798052646
-    },
-    {
-      "name": "[D1] Tail sweep: src/copilot.ts",
-      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/copilot.ts:50: `main()` is 70 lines (30-99), over the 50-line limit, and this diff added 15 of them by repeating the ask-then-exit pair, including 3 identical \"could not read tool arguments\" copies; add `askAndExit(reason): never` and move lines 50-74 into `readCommand(toolArgs: unknown): string` (JSON.parse only if a string, one plain-object check, then the command check), which brings `main()` under 50 lines and drops the redundant cast at line 65 with no behavior change (found by: ALICE, BOB)\n- \ud83d\udfe1 src/copilot.ts:50: `main()` exceeds the 50-line limit. Both argument formats repeat validation, and three branches emit the same error. Extract `parseToolArgs` to decode strings, validate once and return a record or `undefined`. Keep `command` unknown until its type check. (found by: ALICE, BOB)\n",
-      "model": "sonnet",
-      "id": "5",
-      "status": "pending"
-    },
-    {
-      "name": "[D1] Tail sweep: src/__tests__/copilot.test.ts",
-      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/__tests__/copilot.test.ts:632: PRD Solution item 4 covers a missing or non-string `command`, but only the missing case (`{}`) is tested; add a `{\"command\":123}` case that asserts reason \"bash call without a command\" (found by: ALICE, BOB)\n",
-      "model": "sonnet",
-      "id": "6",
-      "status": "pending"
-    }
-  ],
+  "tasks": [],
   "work_start_sha": "86b37cd3c77379e9c3d3bdb2e7784512bba776ff",
   "repo_root": "/Users/bob/git/src/github.com/buvis/claude-warden",
   "review_lenses": {
