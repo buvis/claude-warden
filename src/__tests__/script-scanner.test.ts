@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { scanScriptCode, readScriptFile } from '../script-scanner';
+import { scanScriptCode, readScriptFile, MAX_SCAN_LENGTH, type Language } from '../script-scanner';
 import { writeFileSync, mkdirSync, rmSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
@@ -779,5 +779,94 @@ describe('readScriptFile', () => {
   it('handles absolute paths', () => {
     const r = readScriptFile(join(tmpDir, 'safe.py'), '/');
     expect('content' in r).toBe(true);
+  });
+});
+
+// ─── scanScriptCode: bounded scan time ───
+
+describe('scanScriptCode bounded scan time', () => {
+  const CAP = 32768;
+  const TOO_LARGE = 'script too large to scan';
+
+  const repeatToCap = (token: string) => token.repeat(Math.floor(CAP / token.length));
+
+  const timedScan = (code: string, language: Language) => {
+    const start = performance.now();
+    const result = scanScriptCode(code, language);
+    return { ...result, elapsed: performance.now() - start };
+  };
+
+  it('scans_repeated_python_path_in_linear_time', () => {
+    const r = timedScan(repeatToCap('Path(a)'), 'python');
+    expect(r.elapsed).toBeLessThan(500);
+    expect(r.verdict).not.toBe('safe');
+    expect(r.reason).not.toBe(TOO_LARGE);
+  });
+
+  it('scans_repeated_typescript_fetch_in_linear_time', () => {
+    const r = timedScan(repeatToCap('fetch(a,'), 'typescript');
+    expect(r.elapsed).toBeLessThan(500);
+    expect(r.verdict).toBe('cautious');
+  });
+
+  // Covers the whole open( family: Perl open, Ruby File.open, PHP fopen
+  it('scans_repeated_perl_open_in_linear_time', () => {
+    const perl = timedScan('open(' + ' '.repeat(32000), 'perl');
+    const ruby = timedScan(repeatToCap('File.open('), 'ruby');
+    const php = timedScan(repeatToCap('fopen('), 'php');
+
+    expect(perl.elapsed).toBeLessThan(100);
+    expect(ruby.elapsed).toBeLessThan(500);
+    expect(php.elapsed).toBeLessThan(500);
+    for (const r of [perl, ruby, php]) {
+      expect(r.verdict).not.toBe('safe');
+      expect(r.reason).not.toBe(TOO_LARGE);
+    }
+  });
+
+  it('refuses_to_scan_above_the_length_cap', () => {
+    expect(MAX_SCAN_LENGTH).toBe(CAP);
+
+    const dangerousByLanguage: Record<Language, string> = {
+      python: 'os.system("ls")\n',
+      typescript: 'eval(code)\n',
+      perl: 'system("ls")\n',
+      ruby: 'system("ls")\n',
+      php: 'system("ls")\n',
+    };
+    for (const [language, code] of Object.entries(dangerousByLanguage) as [Language, string][]) {
+      expect(scanScriptCode(code.padEnd(CAP, 'x'), language).verdict, language).toBe('dangerous');
+
+      for (const length of [CAP + 1, 1024 * 1024]) {
+        const { elapsed, ...result } = timedScan(code.padEnd(length, 'x'), language);
+        expect(result, `${language} at ${length}`).toEqual({ verdict: 'unknown', reason: TOO_LARGE });
+        expect(elapsed, `${language} at ${length}`).toBeLessThan(50);
+      }
+    }
+  });
+
+  it('keeps_cautious_verdicts_for_split_patterns', () => {
+    const cases: [Language, string, string][] = [
+      // Match sits after an earlier closed call, spans lines, is nested, or is unclosed
+      ['python', "open(a)\nopen(\n  'f',\n  'w')", 'opens file for writing'],
+      ['python', "open(open('f', 'w'))", 'opens file for writing'],
+      ['python', "foo(a) + open ('f', 'x'", 'opens file for writing'],
+      ['python', 'Path(a)\nPath("d").joinpath("f").write_text (data)', 'writes to file via Path'],
+      ['python', 'Path(a)\nPath.home().joinpath("f").write_bytes(data)', 'writes to file via Path'],
+      // Whitespace inside the head or the tail may be a newline
+      ['python', 'Path\n("f").write_text(data)', 'writes to file via Path'],
+      ['python', 'Path("f").write_bytes\n(data)', 'writes to file via Path'],
+      ['typescript', "fetch(a); fetch(url, {\n  method:\n 'PUT' })", 'makes mutating HTTP request'],
+      ['typescript', 'FETCH(url, { METHOD: post })', 'makes mutating HTTP request'],
+      ['perl', 'open(FH, $f); open(my $fh,\n  ">>", $f)', 'opens file for writing'],
+      ['perl', 'open(FH, >', 'opens file for writing'],
+      ['ruby', "File.open(a)\nFile.open(\n  'f',\n  'a')", 'opens file for writing'],
+      ['ruby', "File.open(File.open('f', '+", 'opens file for writing'],
+      ['php', "fopen($a); fopen(\n  $f,\n  'w')", 'opens file for writing'],
+      ['php', "fopen(fopen($f, '+", 'opens file for writing'],
+    ];
+    for (const [language, code, reason] of cases) {
+      expect(scanScriptCode(code, language), `${language}: ${code}`).toEqual({ verdict: 'cautious', reason });
+    }
   });
 });
