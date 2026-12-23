@@ -130,8 +130,8 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
       decision: 'deny',
       reason: denied.map(d => `${d.command}: ${displayReason(d)}`).join('; '),
       details,
-      // `some`: the joined reason carries every segment's text, so one
-      // project-sourced segment is enough to require redaction downstream.
+      // The join already redacts each project-sourced segment via displayReason;
+      // `some` just marks the result when any segment was project-sourced.
       ...(denied.some(d => d.fromProjectConfig) && { fromProjectConfig: true }),
     };
   }
