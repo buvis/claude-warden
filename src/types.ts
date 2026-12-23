@@ -41,6 +41,8 @@ export interface ParseResult {
   incomplete?: boolean;
   /** The node type(s) walkNode could not fully extract (the offending types). Populated only when `incomplete` is set. */
   incompleteNodeTypes?: string[];
+  /** True when the command nested deeper than MAX_NESTING_DEPTH, or parse/walkNode threw RangeError. Always paired with parseError: true. */
+  tooDeep?: boolean;
 }
 
 export type Decision = 'allow' | 'deny' | 'ask';

@@ -346,6 +346,12 @@ export function breachReason(resolved: string, roots: string[]): string {
   );
 }
 
+/** A too-deep command must never become easier to run than today (never allowed by yolo or bypass). */
+function tooDeepReason(command: string): string {
+  const truncated = command.length > 80 ? command.slice(0, 77) + '...' : command;
+  return `BLOCKED: autopilot write-scope fence: '${truncated}' nests deeper than the parser's depth cap; it cannot be scope-checked and is refused.`;
+}
+
 function unresolvableReason(target: string, command: string, roots: string[]): string {
   return (
     `BLOCKED: autopilot write-scope fence: cannot resolve the write target '${target}' of ` +
@@ -489,6 +495,7 @@ export function writeScopeDeny(
   // Imported lazily to avoid a parser<->write-scope import cycle at module load.
   const { parseCommand } = require('./parser') as typeof import('./parser');
   const parsed = parseCommand(command);
+  if (parsed.tooDeep) return tooDeepReason(command);
   if (parsed.parseError) return null; // an unparseable command is judged (ask) by the evaluator
   return writeScopeBreach(parsed.commands, state.roots, sessionCwd, env, parsed.chainAssignments);
 }

@@ -732,6 +732,41 @@ function dropHeredocsIfMultiple(input: string, commands: ParsedCommand[]): void 
   }
 }
 
+// A nested command more than this many levels deep (counting (, { and [)
+// overflows the parser's call stack - refuse before parsing instead of
+// crashing into the fatal handler.
+const MAX_NESTING_DEPTH = 200;
+
+// Too-deep result: same shape as a parse error, plus tooDeep: true so
+// write-scope and the unattended fence can never allow it.
+const TOO_DEEP_RESULT: ParseResult = {
+  commands: [],
+  hasSubshell: false,
+  subshellCommands: [],
+  parseError: true,
+  chainAssignments: new Map(),
+  tooDeep: true,
+};
+
+// Iterative, no-recursion scan of the raw input tracking the maximum
+// nesting of (, { and [ (counted everywhere, including inside quotes and
+// heredocs). Depth is clamped at 0 on every closer so an unmatched closer
+// cannot push it negative.
+function maxNestingDepth(input: string): number {
+  let depth = 0;
+  let max = 0;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (ch === '(' || ch === '{' || ch === '[') {
+      depth++;
+      if (depth > max) max = depth;
+    } else if (ch === ')' || ch === '}' || ch === ']') {
+      depth = depth > 0 ? depth - 1 : 0;
+    }
+  }
+  return max;
+}
+
 export function parseCommand(input: string): ParseResult {
   if (!input || !input.trim()) {
     return {
@@ -743,10 +778,20 @@ export function parseCommand(input: string): ParseResult {
     };
   }
 
+  if (maxNestingDepth(input) > MAX_NESTING_DEPTH) {
+    return TOO_DEEP_RESULT;
+  }
+
   // Quote unquoted parentheses in path-like tokens (e.g. Next.js route groups)
   const preprocessed = preprocessPathParentheses(input);
 
-  const ast = parse(preprocessed);
+  let ast: ReturnType<typeof parse>;
+  try {
+    ast = parse(preprocessed);
+  } catch (err) {
+    if (err instanceof RangeError) return TOO_DEEP_RESULT;
+    throw err;
+  }
   if (ast.errors?.length) {
     return {
       commands: [],
@@ -764,27 +809,32 @@ export function parseCommand(input: string): ParseResult {
     chainAssignments: new Map(),
   };
 
-  for (const stmt of ast.commands) {
-    const before = result.commands.length;
-    walkNode(stmt, result);
-    // unbash DROPS a command-less redirect (`> f`, `2>> f`) entirely - it lands
-    // on neither the Statement nor the empty Command node. Recover its write
-    // targets from the statement's own source slice so the fence still sees the
-    // file the shell would truncate/create.
-    if (result.commands.length === before && typeof stmt.pos === 'number' && typeof stmt.end === 'number') {
-      const slice = preprocessed.slice(stmt.pos, stmt.end);
-      const bareWrites = bareRedirectTargets(slice);
-      const bareReads = bareReadRedirectTargets(slice);
-      if (bareWrites.length > 0 || bareReads.length > 0) {
-        const synthetic: ParsedCommand = {
-          command: '', originalCommand: '', args: [], envPrefixes: [],
-          raw: [...bareWrites, ...bareReads].join(' '),
-        };
-        if (bareWrites.length > 0) synthetic.writeRedirects = bareWrites;
-        if (bareReads.length > 0) synthetic.readRedirects = bareReads;
-        result.commands.push(synthetic);
+  try {
+    for (const stmt of ast.commands) {
+      const before = result.commands.length;
+      walkNode(stmt, result);
+      // unbash DROPS a command-less redirect (`> f`, `2>> f`) entirely - it lands
+      // on neither the Statement nor the empty Command node. Recover its write
+      // targets from the statement's own source slice so the fence still sees the
+      // file the shell would truncate/create.
+      if (result.commands.length === before && typeof stmt.pos === 'number' && typeof stmt.end === 'number') {
+        const slice = preprocessed.slice(stmt.pos, stmt.end);
+        const bareWrites = bareRedirectTargets(slice);
+        const bareReads = bareReadRedirectTargets(slice);
+        if (bareWrites.length > 0 || bareReads.length > 0) {
+          const synthetic: ParsedCommand = {
+            command: '', originalCommand: '', args: [], envPrefixes: [],
+            raw: [...bareWrites, ...bareReads].join(' '),
+          };
+          if (bareWrites.length > 0) synthetic.writeRedirects = bareWrites;
+          if (bareReads.length > 0) synthetic.readRedirects = bareReads;
+          result.commands.push(synthetic);
+        }
       }
     }
+  } catch (err) {
+    if (err instanceof RangeError) return TOO_DEEP_RESULT;
+    throw err;
   }
 
   dropHeredocsIfMultiple(input, result.commands);
