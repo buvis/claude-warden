@@ -143,6 +143,7 @@ export const DEFAULT_CONFIG: WardenConfig = {
   targetPolicies: [],
 
   layers: [{
+    builtin: true,
     alwaysAllow: [
       // Read-only file operations
       'cat', 'head', 'tail', 'less', 'more', 'wc', 'uniq',

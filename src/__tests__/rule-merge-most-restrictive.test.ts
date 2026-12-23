@@ -294,6 +294,16 @@ describe('user_default_deny_caps_built_in_allow_patterns', () => {
       expect(evaluateCommand(cmd('npm', ['install']), configAboveBuiltIns(upperLayers)).decision).toBe('deny');
     });
   });
+
+  it('a project argPattern matching a built-in-allowed subcommand cannot weaken a stricter user default', () => {
+    const projectAsk = layer({
+      fromProject: true,
+      rules: [{ command: 'npm', argPatterns: [{ match: { anyArgMatches: ['^install$'] }, decision: 'ask' }] }],
+    });
+    const userDeny = layer({ rules: [{ command: 'npm', default: 'deny' }] });
+    const result = evaluateCommand(cmd('npm', ['install']), configAboveBuiltIns([projectAsk, userDeny]));
+    expect(result.decision).toBe('deny');
+  });
 });
 
 describe('user_allow_pattern_beats_user_default', () => {

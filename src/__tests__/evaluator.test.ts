@@ -601,8 +601,8 @@ describe('evaluator', () => {
         ...structuredClone(DEFAULT_CONFIG),
         layers: [workspaceLayer, userLayer, DEFAULT_CONFIG.layers[0]],
       };
-      // npm install matches a default argPattern → allow; but unmatched commands use workspace's default: ask
-      expect(evaluate(parseCommand('npm install'), config).decision).toBe('allow');
+      // npm install matches a built-in allow pattern, but workspace's default: ask caps it; unmatched commands use that default too
+      expect(evaluate(parseCommand('npm install'), config).decision).toBe('ask');
       expect(evaluate(parseCommand('npm some-unknown-cmd'), config).decision).toBe('ask');
     });
   });

@@ -68,6 +68,10 @@ export interface ArgPattern {
    *  `fromProject` layer, so `evaluateRule` can tag the winning pattern's
    *  provenance precisely. */
   fromProject?: boolean;
+  /** Internal only, stamped like `fromProject`, for a pattern contributed by
+   *  the `builtin` layer, so `evaluateRule` can cap it at a user or project
+   *  `default`. */
+  fromBuiltin?: boolean;
 }
 
 export interface CommandRule {
@@ -80,6 +84,9 @@ export interface CommandRule {
    *  Set by `collectMergedRule` on its SYNTHETIC merged-rule return value to
    *  record whether the winning `default` came from a `fromProject` layer. */
   defaultFromProject?: boolean;
+  /** Internal only, set like `defaultFromProject`: whether the winning
+   *  `default` came from the `builtin` layer. */
+  defaultFromBuiltin?: boolean;
 }
 
 export interface ConfigLayer {
@@ -89,6 +96,8 @@ export interface ConfigLayer {
   /** Set only on the ConfigLayer `filterProjectLayer` produces. Never set on
    *  the user layer, the default layer, or the trustedProjects hatch layer. */
   fromProject?: boolean;
+  /** Set only on the default layer in `DEFAULT_CONFIG` (src/defaults.ts). */
+  builtin?: boolean;
 }
 
 export interface TrustedTarget {

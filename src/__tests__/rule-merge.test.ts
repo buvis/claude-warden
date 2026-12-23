@@ -42,11 +42,11 @@ describe('rule merging across layers', () => {
     });
     expect(result.decision).toBe('allow');
 
-    // Default npx patterns should still work (e.g. vitest is allowed by default)
+    // vitest doesn't match the user pattern, so the user's own ask default now caps it
     const result2 = evalWith('npx vitest', {
       layers: [userLayer, ...DEFAULT_CONFIG.layers],
     });
-    expect(result2.decision).toBe('allow');
+    expect(result2.decision).toBe('ask');
   });
 
   it('user default field overrides lower-layer default', () => {
@@ -131,8 +131,8 @@ describe('rule merging across layers', () => {
     expect(evalWith('npx ws-tool', { layers }).decision).toBe('allow');
     // user pattern
     expect(evalWith('npx user-tool', { layers }).decision).toBe('allow');
-    // default pattern (e.g. vitest)
-    expect(evalWith('npx vitest', { layers }).decision).toBe('allow');
+    // built-in pattern (e.g. vitest) is capped to the workspace/user ask default
+    expect(evalWith('npx vitest', { layers }).decision).toBe('ask');
   });
 
   it('3-layer merge: workspace override stops at workspace', () => {
@@ -208,9 +208,9 @@ describe('rule merging across layers', () => {
 
     const layers = [userLayer, ...DEFAULT_CONFIG.layers];
 
-    // vitest still allowed via default layer's patterns
-    expect(evalWith('npx vitest', { layers }).decision).toBe('allow');
-    // But unmatched commands now get user's default: deny
+    // the built-in vitest allow pattern is capped to the user's default: deny
+    expect(evalWith('npx vitest', { layers }).decision).toBe('deny');
+    // Unmatched commands also get user's default: deny
     expect(evalWith('npx unknown-xyz', { layers }).decision).toBe('deny');
   });
 });

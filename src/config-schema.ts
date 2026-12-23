@@ -43,17 +43,17 @@ export function nearestKey(
   return bestDist < Infinity ? best : undefined;
 }
 
-// `defaultFromProject`/`fromProject`/`fromProjectConfig` are synthetic,
-// evaluator-internal annotations (never user-authored, never schema-validated)
-// — `Omit` keeps them out of the known-key sets below so they can never
-// become valid config keys.
-const COMMAND_RULE_SPEC: Record<keyof Omit<CommandRule, 'defaultFromProject'>, true> = {
+// `defaultFromProject`/`defaultFromBuiltin`/`fromProject`/`fromBuiltin`/
+// `fromProjectConfig` are synthetic, evaluator-internal annotations (never
+// user-authored, never schema-validated) — `Omit` keeps them out of the
+// known-key sets below so they can never become valid config keys.
+const COMMAND_RULE_SPEC: Record<keyof Omit<CommandRule, 'defaultFromProject' | 'defaultFromBuiltin'>, true> = {
   command: true, default: true, argPatterns: true, override: true,
 };
 export const KNOWN_COMMAND_RULE_KEYS: ReadonlySet<string> =
   new Set(Object.keys(COMMAND_RULE_SPEC));
 
-const ARG_PATTERN_SPEC: Record<keyof Omit<ArgPattern, 'fromProject'>, true> = {
+const ARG_PATTERN_SPEC: Record<keyof Omit<ArgPattern, 'fromProject' | 'fromBuiltin'>, true> = {
   description: true, decision: true, reason: true, match: true,
 };
 export const KNOWN_ARG_PATTERN_KEYS: ReadonlySet<string> =
@@ -73,7 +73,7 @@ const ARG_COUNT_SPEC: Record<keyof ArgCountShape, true> = {
 export const KNOWN_ARG_COUNT_KEYS: ReadonlySet<string> =
   new Set(Object.keys(ARG_COUNT_SPEC));
 
-const LAYER_SPEC: Record<keyof Omit<ConfigLayer, 'fromProject'>, true> = {
+const LAYER_SPEC: Record<keyof Omit<ConfigLayer, 'fromProject' | 'builtin'>, true> = {
   alwaysAllow: true, alwaysDeny: true, rules: true,
 };
 export const KNOWN_LAYER_KEYS: ReadonlySet<string> =

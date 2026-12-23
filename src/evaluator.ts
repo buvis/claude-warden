@@ -496,16 +496,17 @@ function evaluateRmChainLocal(cmd: ParsedCommand, chainAssignments: Map<string, 
 /**
  * Collect matching rules across all layers and merge them most-restrictively.
  * argPatterns are concatenated in layer priority order (project-layer patterns
- * are tagged `fromProject` on a shallow copy). The merged `default` is the most
+ * are tagged `fromProject`, and built-in ones `fromBuiltin`, on a shallow
+ * copy). The merged `default` is the most
  * restrictive default any contributor defines (first contributor wins a tie).
  * If any rule has `override: true`, stop collecting from lower layers.
  */
 export function collectMergedRule(cmd: ParsedCommand, config: WardenConfig): CommandRule | null {
-  const matching: Array<{ rule: CommandRule; fromProject: boolean }> = [];
+  const matching: Array<{ rule: CommandRule; fromProject: boolean; fromBuiltin: boolean }> = [];
   for (const layer of config.layers) {
     const rule = layer.rules.find(r => commandMatchesName(cmd, r.command));
     if (rule) {
-      matching.push({ rule, fromProject: !!layer.fromProject });
+      matching.push({ rule, fromProject: !!layer.fromProject, fromBuiltin: !!layer.builtin });
       if (rule.override) break;
     }
   }
@@ -514,14 +515,16 @@ export function collectMergedRule(cmd: ParsedCommand, config: WardenConfig): Com
   const mergedPatterns: ArgPattern[] = [];
   let mergedDefault: Decision | undefined;
   let mergedDefaultFromProject = false;
-  for (const { rule, fromProject } of matching) {
+  let mergedDefaultFromBuiltin = false;
+  for (const { rule, fromProject, fromBuiltin } of matching) {
     for (const p of rule.argPatterns ?? []) {
-      mergedPatterns.push(fromProject ? { ...p, fromProject: true } : p);
+      mergedPatterns.push(fromProject ? { ...p, fromProject: true } : fromBuiltin ? { ...p, fromBuiltin: true } : p);
     }
     if (rule.default !== undefined) {
       if (mergedDefault === undefined || DECISION_RANK[rule.default] > DECISION_RANK[mergedDefault]) {
         mergedDefault = rule.default;
         mergedDefaultFromProject = fromProject || !!rule.defaultFromProject;
+        mergedDefaultFromBuiltin = fromBuiltin || !!rule.defaultFromBuiltin;
       }
     }
   }
@@ -529,6 +532,7 @@ export function collectMergedRule(cmd: ParsedCommand, config: WardenConfig): Com
     command: matching[0].rule.command,
     default: mergedDefault,
     defaultFromProject: mergedDefaultFromProject,
+    defaultFromBuiltin: mergedDefaultFromBuiltin,
     argPatterns: mergedPatterns,
   };
 }
@@ -554,18 +558,18 @@ function matchesPattern(pattern: ArgPattern, args: string[], argsJoined: string)
 }
 
 // The decision the USER's own config resolves to for this rule, ignoring every
-// `fromProject` argPattern and ignoring `rule.default` when it is itself
-// `defaultFromProject`. Returns undefined when the user config supplies no
-// opinion at all - the caller then falls back to the rule's own `default`
-// exactly as before (R12).
+// `fromProject`/`fromBuiltin` argPattern and ignoring `rule.default` when it is
+// itself `defaultFromProject`/`defaultFromBuiltin`. Returns undefined when the
+// user config supplies no opinion at all - the caller then falls back to the
+// rule's own `default` exactly as before (R12).
 function resolveUserDecision(rule: CommandRule, args: string[], argsJoined: string): Decision | undefined {
   let winner: ArgPattern | null = null;
   for (const pattern of rule.argPatterns ?? []) {
-    if (pattern.fromProject || !matchesPattern(pattern, args, argsJoined)) continue;
+    if (pattern.fromProject || pattern.fromBuiltin || !matchesPattern(pattern, args, argsJoined)) continue;
     if (!winner || DECISION_RANK[pattern.decision] > DECISION_RANK[winner.decision]) winner = pattern;
   }
   if (winner) return winner.decision;
-  if (rule.default !== undefined && !rule.defaultFromProject) return rule.default;
+  if (rule.default !== undefined && !rule.defaultFromProject && !rule.defaultFromBuiltin) return rule.default;
   return undefined;
 }
 
@@ -581,6 +585,20 @@ function evaluateRule(cmd: ParsedCommand, rule: CommandRule): CommandEvalDetail 
     if (!winner || DECISION_RANK[pattern.decision] > DECISION_RANK[winner.decision]) winner = pattern;
   }
 
+  // A user or project default caps a winning built-in pattern. Patterns the
+  // user or project wrote are never capped here.
+  if (
+    winner?.fromBuiltin && rule.default !== undefined && !rule.defaultFromBuiltin &&
+    DECISION_RANK[rule.default] > DECISION_RANK[winner.decision]
+  ) {
+    return {
+      command, args,
+      decision: rule.default,
+      reason: 'needs review',
+      matchedRule: `${command}:default`,
+      ...(rule.defaultFromProject && { fromProjectConfig: true }),
+    };
+  }
   if (winner?.fromProject) {
     // R12: floor a winning project pattern at whatever the user's OWN config
     // already resolved to (a matching user argPattern, or else a non-project
