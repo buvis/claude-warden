@@ -16324,8 +16324,19 @@ async function readStdin(maxSize) {
 
 // src/stdout.ts
 var import_fs6 = require("fs");
+var import_net = require("net");
 var MAX_WAIT_MS = 5e3;
+var stdoutNonBlocking = false;
+function ensureStdoutNonBlocking() {
+  if (stdoutNonBlocking) return;
+  stdoutNonBlocking = true;
+  try {
+    new import_net.Socket({ fd: 1 })._handle?.setBlocking(false);
+  } catch {
+  }
+}
 function writeStdout(text) {
+  ensureStdoutNonBlocking();
   const buffer = Buffer.from(text);
   const sleeper = new Int32Array(new SharedArrayBuffer(4));
   const deadline = Date.now() + MAX_WAIT_MS;

@@ -16678,8 +16678,19 @@ async function readStdin(maxSize) {
 
 // src/stdout.ts
 var import_fs8 = require("fs");
+var import_net = require("net");
 var MAX_WAIT_MS = 5e3;
+var stdoutNonBlocking = false;
+function ensureStdoutNonBlocking() {
+  if (stdoutNonBlocking) return;
+  stdoutNonBlocking = true;
+  try {
+    new import_net.Socket({ fd: 1 })._handle?.setBlocking(false);
+  } catch {
+  }
+}
 function writeStdout(text) {
+  ensureStdoutNonBlocking();
   const buffer = Buffer.from(text);
   const sleeper = new Int32Array(new SharedArrayBuffer(4));
   const deadline = Date.now() + MAX_WAIT_MS;
@@ -16708,6 +16719,18 @@ function buildConfigHealthNote(warnings) {
   const perFile = [...counts].map(([file, n]) => `${n} in ${file}`).join(", ");
   const first = userWarnings[0];
   return `[warden] config: ${warnings.length} warning(s) (${perFile}). First: ${first.message} [${first.path}]. Run \`warden validate\` for details.`;
+}
+function emitDeny(reason, output) {
+  try {
+    writeStdout(JSON.stringify(output));
+  } finally {
+    try {
+      (0, import_fs9.writeSync)(2, `${reason}
+`);
+    } finally {
+      process.exit(2);
+    }
+  }
 }
 function emitPrivateDecision(config, input, host, forcedReason) {
   const toolName = input.tool_name ?? "";
@@ -16740,10 +16763,7 @@ function emitPrivateDecision(config, input, host, forcedReason) {
         permissionDecisionReason: reason
       }
     };
-    writeStdout(JSON.stringify(output2));
-    (0, import_fs9.writeSync)(2, `${reason}
-`);
-    process.exit(2);
+    emitDeny(reason, output2);
   }
   if (config.notifyOnAsk) {
     sendNotification("Claude Warden", `Private path: ${input.tool_name}`, config);
@@ -16823,10 +16843,7 @@ async function main() {
           permissionDecisionReason: breach
         }
       };
-      writeStdout(JSON.stringify(output2));
-      (0, import_fs9.writeSync)(2, `${breach}
-`);
-      process.exit(2);
+      emitDeny(breach, output2);
     }
     const parsed = parseCommand(command);
     try {
@@ -16942,10 +16959,7 @@ async function main() {
       },
       systemMessage: systemMessage2
     };
-    writeStdout(JSON.stringify(output2));
-    process.stderr.write(`${reason2}
-`);
-    process.exit(2);
+    emitDeny(reason2, output2);
   }
   logDecision(config, input, result, elapsed, false);
   if (config.notifyOnAsk) {
