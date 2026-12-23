@@ -60,7 +60,15 @@ A `cd` may not run (`false && cd x`, `(cd x)`, an untaken branch), so each
 command is checked from every directory the command line has passed through
 so far, not only the last one. When a `cd` target cannot be followed (`cd $X`
 with an unknown value), the directory is unknown: a relative path operand, a
-relative executable (`./bin/x`) or a recursive search after it counts as a hit.
+relative executable (`./bin/x`) or a recursive search after it counts as a
+hit. For a file-reading command (`cat`, `tac`, `head`, `tail`, `less`,
+`more`, `bat`, `nl`, `wc`, `sort`, `uniq`, `cut`, `grep`, `egrep`, `fgrep`,
+`awk`, `sed`, `jq`, `yq`, `diff`, `cmp`, `file`, `stat`, `strings`, `xxd`,
+`od`, `hexdump`, `base64`, `cp`, `mv`, `scp`, `source`, `.`, `tar`, `unzip`,
+`zip`, `ls`, `open`, `tee`), a bare file name operand (no slash, e.g.
+`cat secret.txt`) also counts as a hit when the directory is unknown this
+way, because the operand is a file read even without a slash; flags and
+`scheme://` URLs are not counted.
 
 With `roots: [~/private]`:
 
