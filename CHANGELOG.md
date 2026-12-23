@@ -9,6 +9,7 @@
 
 ### Fixed
 
+- **output**: remove em dashes from validate, suggest, diagnose and hook messages
 - **suggest**: report an unreadable audit log path in one line instead of a stack trace
 - **copilot**: honour WARDEN_UNATTENDED and write Copilot decisions to the audit log
 - **diagnose**: use the first live entry of the plugin registry instead of only the first entry
