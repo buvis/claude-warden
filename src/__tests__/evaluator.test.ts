@@ -650,6 +650,52 @@ describe('evaluator', () => {
       };
       expect(evaluate(parseCommand('cat /etc/hosts'), config).decision).toBe('allow');
     });
+
+    it('user_ask_rule_beats_built_in_always_allow', () => {
+      const userLayer: ConfigLayer = {
+        alwaysAllow: [],
+        alwaysDeny: [],
+        rules: [{ command: 'cat', default: 'ask' }],
+      };
+      const config: WardenConfig = {
+        ...structuredClone(DEFAULT_CONFIG),
+        layers: [userLayer, DEFAULT_CONFIG.layers[0]],
+      };
+      expect(evaluate(parseCommand('cat /etc/hosts'), config).decision).toBe('ask');
+    });
+
+    it('project_deny_rule_beats_built_in_always_allow', () => {
+      const projectLayer: ConfigLayer = {
+        alwaysAllow: [],
+        alwaysDeny: [],
+        fromProject: true,
+        rules: [{ command: 'cat', default: 'deny' }],
+      };
+      const config: WardenConfig = {
+        ...structuredClone(DEFAULT_CONFIG),
+        layers: [projectLayer, DEFAULT_CONFIG.layers[0]],
+      };
+      const result = evaluate(parseCommand('cat /etc/hosts'), config);
+      expect(result.decision).toBe('deny');
+      expect(result.details[0].fromProjectConfig).toBe(true);
+    });
+
+    it('a project deny rule never reaches a built-in alwaysAllow matched in a higher (user) layer', () => {
+      const projectLayer: ConfigLayer = {
+        alwaysAllow: [],
+        alwaysDeny: [],
+        fromProject: true,
+        rules: [{ command: 'cat', default: 'deny' }],
+      };
+      const userLayer: ConfigLayer = { alwaysAllow: ['cat'], alwaysDeny: [], rules: [] };
+      const config: WardenConfig = {
+        ...structuredClone(DEFAULT_CONFIG),
+        layers: [projectLayer, userLayer, DEFAULT_CONFIG.layers[0]],
+      };
+      const result = evaluate(parseCommand('cat /etc/hosts'), config);
+      expect(result.decision).toBe('allow');
+      expect(result.details[0].matchedLayer).toBe('user');
+    });
   });
 
   describe('R12: a project argPattern floors at the user\'s own resolved decision, not rule.default', () => {

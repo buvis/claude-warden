@@ -66,7 +66,7 @@ For each command in a pipeline or chain:
 1. Global deny patterns (unparseable commands, subshells when `askOnSubshell` is on)
 2. `trustedProjects` - a matching entry's rules apply unfiltered, as user config for that one project, ahead of every other layer below
 3. `alwaysDeny` - first layer match wins
-4. `alwaysAllow` - first layer match wins
+4. `alwaysAllow` - first layer match wins, except that a built-in (default-layer) `alwaysAllow` yields to a user or project rule for the same command that resolves to `ask` or `deny`; an `alwaysAllow` entry in your own config still wins outright
 5. Target policies (path, database, endpoint)
 6. Chain-local auto-allow (resolved `$VAR` commands with no matching rules)
 7. Local binary auto-allow (relative-path commands like `./build/foo`)

@@ -2,7 +2,7 @@
 
 Claude Warden ships with sensible defaults for ~100 common commands. These apply out of the box and can be overridden via `warden.yaml`.
 
-The evaluation order is: **always deny > always allow > conditional rules > default decision (ask)**.
+The evaluation order is: **always deny > always allow > conditional rules > default decision (ask)**. A built-in always-allow entry yields to a user or project rule for the same command that resolves to `ask` or `deny`; an always-allow entry in your own config still wins outright.
 
 ## Always Allowed
 

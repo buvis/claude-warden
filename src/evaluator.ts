@@ -195,7 +195,6 @@ function unwrapCommandBuiltin(name: string, args: string[]): [string, string[]] 
 type DecisionLayer = (ctx: EvalContext) => CommandEvalDetail | null;
 
 // Explicit user policy: alwaysDeny wins over alwaysAllow, higher layers over lower.
-// The built-in alwaysAllow yields to a stricter user/project rule.
 const scopedAlwaysPolicy: DecisionLayer = ({ cmd, config }) => {
   const lastIndex = config.layers.length - 1;
   for (let i = 0; i < config.layers.length; i++) {
