@@ -1,6 +1,6 @@
 {
-  "phase": "build",
-  "next_phase": "build",
+  "phase": "review",
+  "next_phase": "review",
   "schema_version": 1,
   "batch": {
     "id": "202612132258",
@@ -298,7 +298,7 @@
   "lane_reason": "uncardable",
   "lane_effective": "full",
   "tasks_total": 4,
-  "tasks_completed": 0,
+  "tasks_completed": 4,
   "cycle": 1,
   "applied_review_batches": [
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00090-gate-exec-flags-on-always-allowed-tools-v1-review-1.md::decision-gate",
@@ -344,7 +344,7 @@
     "engram": "ok",
     "checked_at": "2026-12-14T05:40:23Z"
   },
-  "contract_card": "step: PRD 00117 finalized and moved to done/. Batch 202612132258 continues (17 PRDs done so far).\ninvariants: phase/next_phase are \"build\" for the next PRD - start fresh at build-gate Phase 0 (selection). Two cap_critical custody entries (PRD 00110, PRD 00113) remain pending an attended `autopilot custody resolve` - loop mode cannot resolve them.\nnext: run Phase 0 selection (autopilot enter) - backlog holds 00118-00131 untriaged.",
+  "contract_card": "step: PRD 00118 build complete (4/4 tasks: tests, validator+call-site deny, docs/CHANGELOG, dist rebuild). Full suite green (2737/2737, typecheck clean). phase/next_phase now \"review\".\ninvariants: lane_effective=full, lane_reason=uncardable (fast-track's cards_from_prd.py can't derive framework/sample_test for this repo's vitest .test.ts suite). PRD still in wip/. Two cap_critical custody entries (PRD 00110, PRD 00113) remain pending an attended `autopilot custody resolve` - loop mode cannot resolve them.\nnext: review gate (consensus + blind + doubt lenses) over work_start_sha..HEAD for 00118-reject-bad-yolo-durations-v1.md, in a fresh session.",
   "prd_budget_since": "2026-12-23T19:45:17Z",
   "design_mode": "skip",
   "tasks": [
@@ -360,10 +360,28 @@
       "tier_reason": "test_port",
       "qwen_eligible": true,
       "id": "1",
-      "status": "in_progress",
+      "status": "completed",
       "usage_at_start": 190024,
       "calls_at_start": 31,
-      "started_at": 1798055329
+      "started_at": 1798055329,
+      "attempts": [
+        {
+          "outcome": "completed",
+          "model": "sonnet",
+          "pipeline": "lean",
+          "cause": null,
+          "review_cycle": null,
+          "implementor": "claude",
+          "preflight_outcome": null,
+          "self_deslop": "skipped:test-only",
+          "style_gate": "clean",
+          "split_hygiene": "skipped:no-tests",
+          "review": "skipped:test-only"
+        }
+      ],
+      "usage_at_done": 225900,
+      "calls_at_done": 59,
+      "done_at": 1798055504
     },
     {
       "name": "Add duration validator, invalid action and call-site deny branch",
@@ -382,7 +400,34 @@
       "qwen_eligible": false,
       "qwen_excluded_reason": "tier",
       "id": "2",
-      "status": "pending"
+      "status": "completed",
+      "usage_at_start": 226455,
+      "calls_at_start": 61,
+      "started_at": 1798055510,
+      "attempts": [
+        {
+          "outcome": "completed",
+          "model": "opus",
+          "pipeline": "full",
+          "cause": null,
+          "review_cycle": null,
+          "implementor": "claude",
+          "preflight_outcome": null,
+          "self_deslop": "skipped:trivial",
+          "style_gate": "clean",
+          "split_hygiene": "skipped:no-tests",
+          "devon": "exploit_fixed",
+          "devon_exploit": "hardcoded lookup table and 8 narrow exploits around metacharacter anchoring, bounds, units and keyword matching",
+          "devon_weak_points": 8,
+          "devon_in_contract": [
+            "7. in-contract: deactivate/status ignore trailing param per PRD contract (never read it)"
+          ],
+          "review": "medium-retry:unfixed"
+        }
+      ],
+      "usage_at_done": 277954,
+      "calls_at_done": 117,
+      "done_at": 1798056087
     },
     {
       "name": "Update yolo.md docs and CHANGELOG",
@@ -401,7 +446,28 @@
       "qwen_eligible": false,
       "qwen_excluded_reason": "files",
       "id": "3",
-      "status": "pending"
+      "status": "completed",
+      "usage_at_start": 278819,
+      "calls_at_start": 119,
+      "started_at": 1798056096,
+      "attempts": [
+        {
+          "outcome": "completed",
+          "model": "sonnet",
+          "pipeline": "lean",
+          "cause": null,
+          "review_cycle": null,
+          "implementor": "claude",
+          "preflight_outcome": null,
+          "self_deslop": "skipped:trivial",
+          "style_gate": "clean",
+          "split_hygiene": "skipped:no-tests",
+          "review": "skipped:test-only"
+        }
+      ],
+      "usage_at_done": 286394,
+      "calls_at_done": 134,
+      "done_at": 1798056154
     },
     {
       "name": "Rebuild dist in a build: commit",
@@ -418,7 +484,28 @@
       "tier_reason": "default",
       "qwen_eligible": true,
       "id": "4",
-      "status": "pending"
+      "status": "completed",
+      "usage_at_start": 287219,
+      "calls_at_start": 136,
+      "started_at": 1798056161,
+      "attempts": [
+        {
+          "outcome": "completed",
+          "model": "sonnet",
+          "pipeline": "lean",
+          "cause": null,
+          "review_cycle": null,
+          "implementor": "claude",
+          "preflight_outcome": null,
+          "self_deslop": "skipped:trivial",
+          "style_gate": "clean",
+          "split_hygiene": "skipped:no-tests",
+          "review": "skipped:test-only"
+        }
+      ],
+      "usage_at_done": 290092,
+      "calls_at_done": 142,
+      "done_at": 1798056203
     }
   ]
 }
