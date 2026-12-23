@@ -11,6 +11,10 @@ interface ScanPattern {
   reason: string;
 }
 
+// A call pattern of the form head( ... tail must not let the gap cross another head,
+// e.g. (?:(?!\bopen\s*\()[^)])*. The match then starts at the last head before the tail,
+// so each head scans only up to the next one and the scan stays linear.
+
 // ─── Python patterns ───
 
 const PYTHON_PATTERNS: ScanPattern[] = [
@@ -30,9 +34,10 @@ const PYTHON_PATTERNS: ScanPattern[] = [
   { regex: /\bimportlib\b/, level: 'dangerous', reason: 'importlib loads arbitrary modules' },
 
   // Cautious
-  { regex: /\bopen\s*\([^)]*['"][wax]/, level: 'cautious', reason: 'opens file for writing' },
-  { regex: /\bPath\s*[\.(].*\.write_text\s*\(/, level: 'cautious', reason: 'writes to file via Path' },
-  { regex: /\bPath\s*[\.(].*\.write_bytes\s*\(/, level: 'cautious', reason: 'writes to file via Path' },
+  { regex: /\bopen\s*\((?:(?!\bopen\s*\()[^)])*['"][wax]/, level: 'cautious', reason: 'opens file for writing' },
+  // The gap is optional because the last head may share its dot with the tail: Path(a); Path.write_text(p, s)
+  { regex: /\bPath\s*(?:[\.(](?:(?!\bPath\s*[\.(]).)*)?\.write_text\s*\(/, level: 'cautious', reason: 'writes to file via Path' },
+  { regex: /\bPath\s*(?:[\.(](?:(?!\bPath\s*[\.(]).)*)?\.write_bytes\s*\(/, level: 'cautious', reason: 'writes to file via Path' },
   { regex: /\bsocket\b/, level: 'cautious', reason: 'uses network sockets' },
   { regex: /\brequests\.(post|put|delete)\s*\(/, level: 'cautious', reason: 'makes mutating HTTP request' },
   { regex: /\burllib\.request\b/, level: 'cautious', reason: 'makes HTTP requests' },
@@ -66,7 +71,7 @@ const TYPESCRIPT_PATTERNS: ScanPattern[] = [
   { regex: /\.unlinkSync\s*\(/, level: 'cautious', reason: 'deletes file' },
   { regex: /\.unlink\s*\(/, level: 'cautious', reason: 'deletes file' },
   { regex: /\.renameSync\s*\(/, level: 'cautious', reason: 'renames/moves file' },
-  { regex: /\bfetch\s*\([^)]*method\s*:\s*['"]?(POST|PUT|DELETE)/i, level: 'cautious', reason: 'makes mutating HTTP request' },
+  { regex: /\bfetch\s*\((?:(?!\bfetch\s*\()[^)])*method\s*:\s*['"]?(POST|PUT|DELETE)/i, level: 'cautious', reason: 'makes mutating HTTP request' },
   { regex: /\bfetch\s*\(/, level: 'cautious', reason: 'makes HTTP request' },
   { regex: /\bhttps?\.request\s*\(/, level: 'cautious', reason: 'makes HTTP request' },
   { regex: /\bnet\.(?:connect|createConnection)\s*\(/, level: 'cautious', reason: 'opens network connection' },
@@ -89,7 +94,7 @@ const PERL_PATTERNS: ScanPattern[] = [
   { regex: /\brequire\s+\$/, level: 'dangerous', reason: 'require with variable loads arbitrary modules' },
 
   // Cautious
-  { regex: /\bopen\s*\([^)]*['"]?\s*>{1,2}/, level: 'cautious', reason: 'opens file for writing' },
+  { regex: /\bopen\s*\((?:(?!\bopen\s*\()[^)])*>/, level: 'cautious', reason: 'opens file for writing' },
   { regex: /\bsocket\b/i, level: 'cautious', reason: 'uses network sockets' },
   { regex: /\bIO::Socket\b/, level: 'cautious', reason: 'uses network sockets' },
   { regex: /\bLWP::UserAgent\b/, level: 'cautious', reason: 'makes HTTP requests' },
@@ -112,7 +117,7 @@ const RUBY_PATTERNS: ScanPattern[] = [
   { regex: /\bspawn\s*\(/, level: 'dangerous', reason: 'spawn() executes shell commands' },
 
   // Cautious
-  { regex: /\bFile\.open\s*\([^)]*['"][wax+]/, level: 'cautious', reason: 'opens file for writing' },
+  { regex: /\bFile\.open\s*\((?:(?!\bFile\.open\s*\()[^)])*['"][wax+]/, level: 'cautious', reason: 'opens file for writing' },
   { regex: /\bFile\.write\b/, level: 'cautious', reason: 'writes to file' },
   { regex: /\bopen-uri\b/, level: 'cautious', reason: 'makes HTTP requests' },
   { regex: /\bNet::HTTP\b/, level: 'cautious', reason: 'makes HTTP requests' },
@@ -130,7 +135,7 @@ const PHP_PATTERNS: ScanPattern[] = [
   // Cautious
   { regex: /\bfile_put_contents\b/, level: 'cautious', reason: 'writes to file' },
   { regex: /\bfwrite\b/, level: 'cautious', reason: 'writes to file' },
-  { regex: /\bfopen\s*\([^)]*['"][wax+]/, level: 'cautious', reason: 'opens file for writing' },
+  { regex: /\bfopen\s*\((?:(?!\bfopen\s*\()[^)])*['"][wax+]/, level: 'cautious', reason: 'opens file for writing' },
   { regex: /\bcurl_exec\b/, level: 'cautious', reason: 'makes HTTP requests' },
   { regex: /\bfsockopen\b/, level: 'cautious', reason: 'opens network connection' },
 ];
@@ -144,6 +149,7 @@ const PATTERNS_BY_LANGUAGE: Record<Language, ScanPattern[]> = {
 };
 
 const MAX_SCRIPT_SIZE = 1024 * 1024; // 1MB
+export const MAX_SCAN_LENGTH = 32768; // characters; keeps the scan well under the hook timeout
 
 // Evasion signals for each language
 const PYTHON_EVASION_SIGNALS = [
@@ -193,7 +199,11 @@ const SAFE_SHAPE_PATTERNS: Partial<Record<Language, RegExp[]>> = {
 };
 
 export function scanScriptCode(code: string, language: Language): { verdict: Verdict; reason: string } {
-  const patterns = PATTERNS_BY_LANGUAGE[language];
+  if (code.length > MAX_SCAN_LENGTH) {
+    return { verdict: 'unknown', reason: 'script too large to scan' };
+  }
+
+  const patterns =PATTERNS_BY_LANGUAGE[language];
 
   // Check dangerous patterns first (higher severity wins)
   for (const pattern of patterns) {
