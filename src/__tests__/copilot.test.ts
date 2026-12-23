@@ -41,6 +41,12 @@ function parseCopilotOutput(stdout: string) {
   };
 }
 
+// The dash between the two parts differs between the Claude hook's own paths.
+function expectUnattendedMarker(reason: string, label?: string): void {
+  expect(reason, label).toContain('[unattended: ask not answerable, denied');
+  expect(reason, label).toContain('allowlist to permit]');
+}
+
 describe('Copilot CLI adapter', () => {
   it('allows safe bash commands', () => {
     const { stdout, exitCode } = copilot('bash', 'ls -la');
@@ -300,45 +306,80 @@ describe('Copilot CLI adapter: shared post-decision step', () => {
       const output = decide(FORCE_PUSH, unattended);
       expect(output.permissionDecision, unattended).toBe('deny');
       expect(output.permissionDecisionReason, unattended).toContain('force push overwrites remote history');
+      expectUnattendedMarker(output.permissionDecisionReason, unattended);
     }
-    // Any ask is converted, also one that is not the first command of a chain.
-    for (const command of ['ls -la && git push --force', 'some-unknown-command --dangerous']) {
+    // Any ask is converted, also one that is not the first command of a chain,
+    // and one whose command has no `--` in it.
+    for (const command of [
+      'ls -la && git push --force',
+      'some-unknown-command --dangerous',
+      'chmod +x /tmp/example-script.sh',
+    ]) {
       expect(decide(command, '').permissionDecision, command).toBe('ask');
-      expect(decide(command, '1').permissionDecision, command).toBe('deny');
+      const output = decide(command, '1');
+      expect(output.permissionDecision, command).toBe('deny');
+      expectUnattendedMarker(output.permissionDecisionReason, command);
     }
     // Only an ask is converted: a plain push stays allowed, a deny stays as it is.
     expect(decide('git push', '1').permissionDecision).toBe('allow');
     expect(decide('shutdown -h now', '1')).toEqual(decide('shutdown -h now', ''));
   }, 30000);
 
-  it('copilot_writes_the_audit_line', () => {
-    const runs = [
-      { command: 'git push --force', unattended: '', decision: 'ask' },
-      { command: 'git push --force', unattended: '1', decision: 'deny' },
-      { command: 'ls -la && shutdown -h now', unattended: '', decision: 'deny' },
-    ];
-    mkdirSync(join(home, '.claude'), { recursive: true });
-    const configure = (audit: boolean, auditPath: string) => writeFileSync(
-      join(home, '.claude', 'warden.yaml'),
-      `audit: ${audit}\nauditPath: ${JSON.stringify(auditPath)}\n`,
-    );
+  it('copilot_denies_when_unattended_with_broken_user_config', () => {
+    // One extra leading space before `rules:` makes the YAML parser throw.
+    writeUserYaml('alwaysDeny:\n  - git\n rules:\n  - command: ls\n    default: allow\n');
+    const output = decide('ls -la', '1');
+    expect(output.permissionDecision).toBe('deny');
+    expect(output.permissionDecisionReason).toContain('failed to parse');
+    expectUnattendedMarker(output.permissionDecisionReason);
+  });
 
-    runs.forEach(({ command, unattended, decision }, i) => {
+  function writeUserYaml(text: string): void {
+    mkdirSync(join(home, '.claude'), { recursive: true });
+    writeFileSync(join(home, '.claude', 'warden.yaml'), text);
+  }
+
+  function readSingleAuditLine(auditPath: string, label: string) {
+    expect(existsSync(auditPath), `audit file for ${label}`).toBe(true);
+    const lines = readFileSync(auditPath, 'utf-8').split('\n').filter(Boolean);
+    expect(lines, label).toHaveLength(1);
+    return JSON.parse(lines[0]);
+  }
+
+  it('copilot_writes_the_audit_line', () => {
+    const FORCE_PUSH_REASON = 'force push overwrites remote history';
+    const runs = [
+      { command: 'git push --force', unattended: '', decision: 'ask', reason: FORCE_PUSH_REASON, culprit: 'git' },
+      { command: 'git push --force', unattended: '1', decision: 'deny', reason: FORCE_PUSH_REASON, culprit: 'git' },
+      { command: 'ls -la && shutdown -h now', unattended: '', decision: 'deny', reason: 'shutdown', culprit: 'shutdown' },
+    ];
+
+    runs.forEach(({ command, unattended, decision, reason, culprit }, i) => {
       const label = `${command} (WARDEN_UNATTENDED='${unattended}')`;
       const auditPath = join(home, `audit-${i}.jsonl`);
-      configure(true, auditPath);
+      writeUserYaml(`audit: true\nauditPath: ${JSON.stringify(auditPath)}\n`);
       expect(decide(command, unattended).permissionDecision, label).toBe(decision);
-      expect(existsSync(auditPath), `audit file for ${label}`).toBe(true);
-      const lines = readFileSync(auditPath, 'utf-8').split('\n').filter(Boolean);
-      expect(lines, label).toHaveLength(1);
-      expect(JSON.parse(lines[0]), label).toMatchObject({ sid: 'copilot', cmd: command, decision });
+      const entry = readSingleAuditLine(auditPath, label);
+      expect(entry, label).toMatchObject({ sid: 'copilot', cmd: command, decision, yolo: false });
+      expect(entry.elapsed_ms, label).toBeGreaterThanOrEqual(0);
+      expect(entry.reason, label).toContain(reason);
+      expect(entry.details, label).toContainEqual(expect.objectContaining({ command: culprit }));
     });
 
     const disabledPath = join(home, 'audit-disabled.jsonl');
-    configure(false, disabledPath);
+    writeUserYaml(`audit: false\nauditPath: ${JSON.stringify(disabledPath)}\n`);
     decide('git push --force', '');
     expect(existsSync(disabledPath)).toBe(false);
   }, 30000);
+
+  it('copilot_writes_the_audit_line_for_an_allow_when_auditAllowDecisions_is_set', () => {
+    const auditPath = join(home, 'audit-allow.jsonl');
+    writeUserYaml(`audit: true\nauditPath: ${JSON.stringify(auditPath)}\nauditAllowDecisions: true\n`);
+    expect(decide('ls -la', '').permissionDecision).toBe('allow');
+    const entry = readSingleAuditLine(auditPath, 'ls -la');
+    expect(entry).toMatchObject({ sid: 'copilot', cmd: 'ls -la', decision: 'allow', yolo: false });
+    expect(entry.elapsed_ms).toBeGreaterThanOrEqual(0);
+  });
 });
 
 describe('Copilot CLI adapter: project-authored reason redaction', () => {
@@ -470,5 +511,22 @@ describe('Copilot CLI adapter: ask on bad input', () => {
     const output = parseCopilotOutput(stdout);
     expect(output.permissionDecision).toBe('ask');
     expect(output.permissionDecisionReason).toContain('[warden] fatal:');
+  });
+
+  const bashInput = (toolArgs: unknown) =>
+    JSON.stringify({ timestamp: Date.now(), cwd: process.cwd(), toolName: 'bash', toolArgs });
+
+  it.each([
+    { name: 'non-JSON input', rawStdin: 'not json at all', cause: 'could not read hook input' },
+    { name: 'unreadable tool args', rawStdin: bashInput('not json'), cause: 'could not read tool arguments' },
+    { name: 'missing command', rawStdin: bashInput(JSON.stringify({})), cause: 'bash call without a command' },
+    { name: 'uncaught error', rawStdin: 'null', cause: '[warden] fatal:' },
+  ])('copilot_denies_when_unattended_on_bad_input: $name', ({ rawStdin, cause }) => {
+    const { stdout, exitCode } = copilotRaw(rawStdin, { WARDEN_UNATTENDED: '1' });
+    expect(exitCode).toBe(0);
+    const output = parseCopilotOutput(stdout);
+    expect(output.permissionDecision).toBe('deny');
+    expect(output.permissionDecisionReason).toContain(cause);
+    expectUnattendedMarker(output.permissionDecisionReason);
   });
 });

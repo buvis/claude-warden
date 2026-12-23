@@ -1,8 +1,8 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { execFileSync, spawnSync } from 'child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, unlinkSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, unlinkSync } from 'fs';
 import { tmpdir } from 'os';
-import { resolve, join } from 'path';
+import { delimiter, resolve, join } from 'path';
 import { randomUUID } from 'crypto';
 import { activateYolo } from '../yolo';
 
@@ -457,7 +457,7 @@ describe('Claude hook output bytes', () => {
 
   // spawnSync, unlike the execFileSync in runHook, also returns the stderr of
   // a run that exits 0.
-  function runProbe({ command, unattended, userYaml }: Probe) {
+  function runProbe({ command, unattended, userYaml }: Probe, extraEnv: Record<string, string> = {}) {
     const userDir = join(sandboxHome, '.claude');
     rmSync(userDir, { recursive: true, force: true });
     if (userYaml !== undefined) {
@@ -481,6 +481,7 @@ describe('Claude hook output bytes', () => {
         WARDEN_YOLO: '',
         CLAUDE_UNATTENDED: '',
         WARDEN_UNATTENDED: unattended,
+        ...extraEnv,
       },
       encoding: 'utf-8',
       timeout: 5000,
@@ -488,17 +489,84 @@ describe('Claude hook output bytes', () => {
     return { stdout, stderr, status };
   }
 
+  function expectedOutput(probe: Probe) {
+    const stdout = JSON.stringify({
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: probe.decision,
+        permissionDecisionReason: probe.reason,
+      },
+      systemMessage: probe.systemMessage,
+    });
+    return { stdout, stderr: probe.stderr, status: probe.status };
+  }
+
   it('claude_output_is_unchanged_by_the_shared_step', () => {
     for (const probe of PROBES) {
-      const stdout = JSON.stringify({
-        hookSpecificOutput: {
-          hookEventName: 'PreToolUse',
-          permissionDecision: probe.decision,
-          permissionDecisionReason: probe.reason,
-        },
-        systemMessage: probe.systemMessage,
-      });
-      expect(runProbe(probe), probe.name).toEqual({ stdout, stderr: probe.stderr, status: probe.status });
+      expect(runProbe(probe), probe.name).toEqual(expectedOutput(probe));
     }
   }, 30000);
+
+  it('claude_output_is_unchanged_by_the_shared_step: one audit line per decision', () => {
+    // A broken user config cannot turn auditing on, and a fatal error never
+    // reaches a decision, so those probes have no audit line to check.
+    const audited = PROBES.filter(probe => probe.command !== null && probe.userYaml === undefined);
+    expect(new Set(audited.map(probe => probe.decision))).toEqual(new Set(['ask', 'deny', 'allow']));
+
+    audited.forEach((probe, i) => {
+      const auditPath = join(sandboxHome, `audit-${i}.jsonl`);
+      const userYaml = `audit: true\nauditPath: ${JSON.stringify(auditPath)}\nauditAllowDecisions: true\n`
+        + 'notifyOnAsk: false\nnotifyOnDeny: false\n';
+      expect(runProbe({ ...probe, userYaml }), probe.name).toEqual(expectedOutput(probe));
+      expect(existsSync(auditPath), `audit file for ${probe.name}`).toBe(true);
+      const lines = readFileSync(auditPath, 'utf-8').split('\n').filter(Boolean);
+      expect(lines, probe.name).toHaveLength(1);
+      expect(JSON.parse(lines[0]), probe.name).toMatchObject({
+        sid: 'test-unatten', // session_id, cut to 12 characters
+        cmd: probe.command!.slice(0, 500),
+        decision: probe.decision,
+        yolo: false,
+      });
+    });
+  }, 30000);
+
+  // Fake notifiers, first on PATH, record their arguments: no real OS
+  // notification. src/notify.ts launches one only on these two platforms.
+  it.runIf(['darwin', 'linux'].includes(process.platform))(
+    'claude_output_is_unchanged_by_the_shared_step: notifies on ask and deny',
+    async () => {
+      const binDir = join(sandboxHome, 'fake-bin');
+      const notifyLog = join(sandboxHome, 'notifications.log');
+      mkdirSync(binDir);
+      for (const notifier of ['terminal-notifier', 'notify-send']) {
+        writeFileSync(join(binDir, notifier), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${notifyLog}'\n`, { mode: 0o755 });
+      }
+      const env = { PATH: `${binDir}${delimiter}${process.env.PATH ?? ''}` };
+      const run = (command: string, unattended: string, enabled: boolean) => runProbe({
+        name: command, command, unattended, decision: '', reason: '', stderr: '', status: 0,
+        userYaml: `notifyOnAsk: ${enabled}\nnotifyOnDeny: ${enabled}\n`,
+      }, env);
+      const readNotifications = () =>
+        existsSync(notifyLog) ? readFileSync(notifyLog, 'utf-8').split('\n').filter(Boolean).sort() : [];
+
+      // The silent runs go first, so a stray notification from one is on record
+      // by the time the expected ones arrive.
+      run(ASK_CMD, '', false);
+      run('shutdown -h now', '', false);
+      run('ls -la', '', true);
+      run(ASK_CMD, '', true);
+      run(ASK_CMD, '1', true);
+      run('shutdown -h now', '', true);
+
+      // The notifier is a detached child, so it can outlive the hook.
+      await vi.waitFor(() => expect(readNotifications().length).toBeGreaterThanOrEqual(3), { timeout: 5000 });
+      const messages = readNotifications().map(line => line.replace(/^.*(?=Permission needed:|Blocked:)/, ''));
+      expect(messages.map(m => m.replace(/ -activate .*$/, '')).sort()).toEqual([
+        `Blocked: ${ASK_CMD}`,
+        'Blocked: shutdown -h now',
+        `Permission needed: ${ASK_CMD}`,
+      ]);
+    },
+    30000,
+  );
 });
