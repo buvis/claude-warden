@@ -1,6 +1,6 @@
 {
-  "phase": "build",
-  "next_phase": "build",
+  "phase": "review",
+  "next_phase": "review",
   "schema_version": 1,
   "batch": {
     "id": "202612132258",
@@ -173,7 +173,7 @@
     ],
     "critical_on_master": []
   },
-  "prd": "00107-redact-project-reason-in-every-entry-point-v1.md",
+  "prd": "00108-user-default-caps-built-in-allow-patterns-v1.md",
   "catchup_mode": "run",
   "doubt_reviewer": "codex",
   "consensus_engine": "legacy",
@@ -182,8 +182,8 @@
   "lane": "fast-track",
   "lane_reason": "uncardable",
   "lane_effective": "full",
-  "tasks_total": 0,
-  "tasks_completed": 0,
+  "tasks_total": 9,
+  "tasks_completed": 5,
   "cycle": 1,
   "applied_review_batches": [
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00090-gate-exec-flags-on-always-allowed-tools-v1-review-1.md::decision-gate",
@@ -204,7 +204,8 @@
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00104-find-project-config-from-subdirectory-v1-review-2.md::decision-gate",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00104-find-project-config-from-subdirectory-v1-review-2.md::tail-sweep",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00106-write-hook-output-synchronously-v1-review-1.md::decision-gate",
-    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00107-redact-project-reason-in-every-entry-point-v1-review-1.md::decision-gate"
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00107-redact-project-reason-in-every-entry-point-v1-review-1.md::decision-gate",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00108-user-default-caps-built-in-allow-patterns-v1-review-1.md::decision-gate"
   ],
   "phases_completed": [],
   "replan_count": 0,
@@ -214,5 +215,342 @@
     "engram": "ok",
     "checked_at": "2026-12-14T05:40:23Z"
   },
-  "contract_card": "step: review cycle 2 of 00107 hit the rework cap (cycle 2 >= cap 2) with R1 (\ud83d\udfe0 high, 3/3) unresolved; `autopilot cap-check` exit 1 classified R1 as a regression introduced by this cycle's own rework (commit 8659b46), so the PRD took the cap_regression path, not the Exit-0 deferral | invariants: 18 cap-overflow records written to state.deferred_decisions before the stall (migrated into the batch deferred JSON by the stall's reset); `autopilot stall --site cap_regression` exited 0 and moved the PRD to hold/ (no custody capture by design for cap_regression); `autopilot mint-stubs --batch 202612132258` minted 2 hold triage stubs; batch keeps draining | next: fresh session enters phase-build.md Phase 0 and selects the next PRD (state phase/next_phase: build, per-PRD reset applied)"
+  "contract_card": "step: review cycle 1 of PRD 00108 complete (Phases 4-5 ran); decision gate applied, rework queued, handing off before any fix runs | invariants: review file docs/dev/project-management/reviews/00108-user-default-caps-built-in-allow-patterns-v1-review-1.md on disk and gate-clean (Verdict: 20 findings); 4 fixes (R1-R4, three \ud83d\udfe0 high) became tasks 6,7,8,9 at sonnet; 16 single-voice medium/low rows discarded to the ledger; no \ud83d\udd34, so no rework design and no opus floor; state.cycle stays 1, phase/next_phase stay review; carl unavailable (copilot model gemini-3.8-flash not available, exit 1 twice, not latched) | next: Phase 4 skip -> Phase 6 \"Dispatch rework\": invoke /autopilot:work in rework mode on tasks 6,7,8,9 and do NOT hand off again; then phase-done --outcome rework for cycle 2",
+  "prd_budget_since": "2026-12-23T13:17:46Z",
+  "design_mode": "skip",
+  "tasks": [
+    {
+      "name": "Add failing tests for the built-in pattern cap",
+      "description": "Add `user_default_deny_caps_built_in_allow_patterns`, `user_allow_pattern_beats_user_default`, `override_keeps_built_in_patterns_out` and `no_user_rule_keeps_built_in_allow` in `src/__tests__/rule-merge-most-restrictive.test.ts`; watch the first fail.\n\nLocation: src/__tests__/rule-merge-most-restrictive.test.ts\n\nReuse: existing test helpers and layered-config fixtures already in this file.\n\nContract (verbatim from the PRD):\n- User `rules: [{command: npm, default: deny}]`: `npm install`, `npm test`, `npm whoami` and `npm frobnicate` all return `deny` on `dist/index.cjs`, `dist/copilot.cjs` and `warden eval`.\n- Same with `default: ask`: all four return `ask`.\n- User `rules: [{command: npm, default: deny, argPatterns: [{match: {anyArgMatches: ['^test$']}, decision: allow}]}]`: `npm test` returns `allow`, `npm install` returns `deny`.\n- A project rule `npm: default: ask` caps the built-in allow patterns the same way.\n- User `rules: [{command: npm, default: allow, override: true}]`: `npm frobnicate` returns `allow` (PRD 00099 behaviour holds).\n- With no user or project rule for `npm`, `npm install` and `npm test` stay `allow`.\n- `git status` with user `git: default: ask` still returns `ask` (control).\n\nDetails:\n- Write the four new test cases named above against the layered-config merge in `src/evaluator.ts`'s `collectMergedRule`/`evaluateRule`, in-process (no spawn).\n- Blank `WARDEN_UNATTENDED`, `WARDEN_YOLO` and `CLAUDE_UNATTENDED` in the test env.\n- Do not modify `src/evaluator.ts`, `src/types.ts`, or `src/defaults.ts` in this task \u2014 the code is unmodified; the new tests are expected to fail.\n\nAcceptance criteria:\n- `pnpm run test src/__tests__/rule-merge-most-restrictive.test.ts -t user_default_deny_caps_built_in_allow_patterns` fails on the unmodified code.\n\nVerify: run the acceptance command above and confirm it fails (red) before any implementation code changes.",
+      "files": [
+        "src/__tests__/rule-merge-most-restrictive.test.ts"
+      ],
+      "estimated_tokens": 59866,
+      "est_context_peak": 79866,
+      "model": "opus",
+      "tier_reason": "floor",
+      "qwen_eligible": false,
+      "qwen_excluded_reason": "tier",
+      "id": "1",
+      "status": "completed",
+      "usage_at_start": 159405,
+      "calls_at_start": 30,
+      "started_at": 1798032069,
+      "attempts": [
+        {
+          "attempt": 1,
+          "model": "opus",
+          "outcome": "completed",
+          "review_cycle": null,
+          "cause": null,
+          "implementor": "claude",
+          "preflight_outcome": null,
+          "pipeline": "full",
+          "devon": "exploit_fixed",
+          "devon_exploit": "hardcoded command/subcommand literals, dropped project-layer and no-default-rule caps, let allow patterns beat deny patterns, ignored override semantics, and mislabeled user-sourced results as project-sourced",
+          "devon_weak_points": 8,
+          "devon_in_contract": [],
+          "red_check": "n/a:test-only-task",
+          "style_gate": "clean",
+          "self_deslop": "skipped:test-only",
+          "review": "skipped:test-only"
+        }
+      ],
+      "usage_at_done": 242449,
+      "calls_at_done": 92,
+      "done_at": 1798032607
+    },
+    {
+      "name": "Implement the built-in pattern cap in the evaluator",
+      "description": "Add the `builtin` layer flag and the `fromBuiltin` and `defaultFromBuiltin` tags, and apply the cap in `evaluateRule`. Update the four existing tests that assert the old behaviour: `rule-merge.test.ts` 'user rule extends default rule by default' (allow becomes ask), '3-layer merge: workspace + user + default' (allow becomes ask), 'user layer without argPatterns still merges with default patterns' (allow becomes deny), and `evaluator.test.ts` 'most restrictive default wins when merging across layers' (allow becomes ask).\n\nLocation: src/types.ts, src/defaults.ts, src/evaluator.ts, src/__tests__/rule-merge.test.ts, src/__tests__/rule-merge-project-gate.test.ts, src/__tests__/evaluator.test.ts\n\nReuse: the existing `fromProject` tagging pattern in `collectMergedRule` (src/evaluator.ts) \u2014 tag `fromBuiltin` the same way, as a shallow copy.\n\nPremise: `collectMergedRule` in `src/evaluator.ts` (around line 432) pools the argPatterns of every matching layer and keeps the most restrictive `default`; `evaluateRule` (around line 467) applies that default only when no pattern matches. Re-verify these line numbers and the current merge logic before editing \u2014 the PRD's line references are observed state, not guaranteed current.\n\nContract (verbatim from the PRD):\n1. Provenance. Add `builtin?: boolean` to `ConfigLayer` (`src/types.ts`) and set it on the default layer in `src/defaults.ts`. In `collectMergedRule`, tag every argPattern that comes from a layer with `builtin: true` as `fromBuiltin: true` on a shallow copy (the same way `fromProject` is tagged). Record whether the winning merged default came from a built-in layer (`defaultFromBuiltin`).\n2. Cap. In `evaluateRule`, when the winning pattern has `fromBuiltin`, the merged `default` is defined and did not come from a built-in layer, and `DECISION_RANK[default] > DECISION_RANK[winner.decision]`, return the default instead: `{ decision: default, reason: 'needs review', matchedRule: '<cmd>:default' }` (with `fromProjectConfig` as today).\n3. Unchanged. A user-written or project-written allow pattern is not capped. It may stay less restrictive than the rule's default: that is the sanctioned idiom `default: ask` plus an allow pattern for one subcommand. A rule with `override: true` stops the collection of lower layers, so the built-in patterns are never pooled and nothing is capped. A user `default: allow` does not raise the merged default above the built-in one, so nothing is capped either (PRD 00099 behaviour stays).\n\nDetails:\n- New symbols: `fromBuiltin`, `defaultFromBuiltin`, `ArgPattern.fromBuiltin` (optional fields), `ConfigLayer.builtin` (optional field).\n- Exports: `ConfigLayer.builtin`, `ArgPattern.fromBuiltin`.\n- Check every shipped example in `config/warden.default.yaml` and `docs/guide` for a rule with a stricter default on a built-in-ruled command \u2014 a project that hardens a tool with `default: ask` (for example `npm` or `docker`) now gets a prompt for every subcommand, including read-only ones that the built-ins allowed; the exception route is a user allow pattern.\n\nAcceptance criteria:\n- User `rules: [{command: npm, default: deny}]`: `npm install`, `npm test`, `npm whoami` and `npm frobnicate` all return `deny` on `dist/index.cjs`, `dist/copilot.cjs` and `warden eval`.\n- Same with `default: ask`: all four return `ask`.\n- User `rules: [{command: npm, default: deny, argPatterns: [{match: {anyArgMatches: ['^test$']}, decision: allow}]}]`: `npm test` returns `allow`, `npm install` returns `deny`.\n- A project rule `npm: default: ask` caps the built-in allow patterns the same way.\n- User `rules: [{command: npm, default: allow, override: true}]`: `npm frobnicate` returns `allow` (PRD 00099 behaviour holds).\n- With no user or project rule for `npm`, `npm install` and `npm test` stay `allow`.\n- `git status` with user `git: default: ask` still returns `ask` (control).\n- `pnpm run test src/__tests__/rule-merge-most-restrictive.test.ts src/__tests__/rule-merge.test.ts src/__tests__/rule-merge-project-gate.test.ts src/__tests__/evaluator.test.ts` passes.\n\nVerify: run the acceptance command above; confirm all four named test files pass, including the four new tests from the prior task.",
+      "files": [
+        "src/types.ts",
+        "src/defaults.ts",
+        "src/evaluator.ts",
+        "src/__tests__/rule-merge.test.ts",
+        "src/__tests__/rule-merge-project-gate.test.ts",
+        "src/__tests__/evaluator.test.ts"
+      ],
+      "blocked_by": [
+        1
+      ],
+      "estimated_tokens": 120705,
+      "est_context_peak": 140705,
+      "model": "opus",
+      "tier_reason": "contract",
+      "qwen_eligible": false,
+      "qwen_excluded_reason": "tier",
+      "id": "2",
+      "status": "completed",
+      "usage_at_start": 243117,
+      "calls_at_start": 94,
+      "started_at": 1798032616,
+      "attempts": [
+        {
+          "attempt": 1,
+          "model": "opus",
+          "outcome": "completed",
+          "review_cycle": null,
+          "cause": null,
+          "implementor": "claude",
+          "preflight_outcome": null,
+          "pipeline": "full",
+          "style_gate": "clean",
+          "self_deslop": "noop"
+        }
+      ],
+      "usage_at_done": 304045,
+      "calls_at_done": 163,
+      "done_at": 1798033113
+    },
+    {
+      "name": "Add the spawn test for the built-in pattern cap across the three entry points",
+      "description": "Add the spawn test for the three entry points.\n\nLocation: src/__tests__/rule-merge-hook.test.ts\n\nReuse: the existing `rule-merge-hook.test.ts` spawn-test style (spawns the built binaries, not the in-process evaluator).\n\nContract (verbatim from the PRD):\n- User `rules: [{command: npm, default: deny}]`: `npm install`, `npm test`, `npm whoami` and `npm frobnicate` all return `deny` on `dist/index.cjs`, `dist/copilot.cjs` and `warden eval`.\n\nDetails:\n- Cover all three entry points named in the contract: `dist/index.cjs`, `dist/copilot.cjs`, and `warden eval` (the CLI).\n- Blank `WARDEN_UNATTENDED`, `WARDEN_YOLO` and `CLAUDE_UNATTENDED` in the env for each spawned process.\n- This test spawns the built `dist/` output, so it requires `pnpm run build` to have run with task 2's evaluator changes already committed to `src/`.\n\nAcceptance criteria:\n- `pnpm run build && pnpm run test src/__tests__/rule-merge-hook.test.ts` passes.\n\nVerify: run the acceptance command above and confirm it passes.",
+      "files": [
+        "src/__tests__/rule-merge-hook.test.ts"
+      ],
+      "blocked_by": [
+        2
+      ],
+      "estimated_tokens": 60520,
+      "est_context_peak": 80520,
+      "model": "opus",
+      "tier_reason": "floor",
+      "qwen_eligible": false,
+      "qwen_excluded_reason": "tier",
+      "id": "3",
+      "status": "completed",
+      "usage_at_start": 304726,
+      "calls_at_start": 165,
+      "started_at": 1798033147,
+      "attempts": [
+        {
+          "attempt": 1,
+          "model": "opus",
+          "outcome": "completed",
+          "review_cycle": null,
+          "cause": null,
+          "implementor": "claude",
+          "preflight_outcome": null,
+          "pipeline": "full",
+          "devon": "exploit_fixed",
+          "devon_exploit": "hardcoded the literal npm/subcommand set and let each of the three entry points pass via its own unrelated narrow hack instead of a shared mechanism",
+          "devon_weak_points": 5,
+          "devon_in_contract": [
+            "3. in-contract: a user ask default capping a built-in allow is already covered at the unit level in rule-merge-most-restrictive.test.ts",
+            "4. in-contract: a project-layer default capping a built-in allow is already covered at the unit level in rule-merge-most-restrictive.test.ts",
+            "5. in-contract: a user allow-pattern exception surviving the cap is already covered at the unit level in rule-merge-most-restrictive.test.ts"
+          ],
+          "style_gate": "clean",
+          "self_deslop": "skipped:test-only"
+        }
+      ],
+      "usage_at_done": 342149,
+      "calls_at_done": 246,
+      "done_at": 1798033613
+    },
+    {
+      "name": "Update configuration docs and CHANGELOG for the built-in pattern cap",
+      "description": "Update `docs/guide/configuration.md` and add the CHANGELOG `[Unreleased]` `### Changed` line.\n\nLocation: docs/guide/configuration.md, CHANGELOG.md\n\nContract (verbatim from the PRD):\n- Docs. `docs/guide/configuration.md` states: a user or project `default: deny` or `ask` also applies to the built-in allow patterns of that command; to allow one subcommand, add your own allow pattern; to drop the built-in patterns, use `override: true`. A command that a built-in `ask` pattern covers (for example `npm publish`) is also raised to a stricter default, and only `override: true` exempts it.\n- CHANGELOG `[Unreleased]` `### Changed`: `- **rule-merge**: a user or project \\`default: deny\\` or \\`ask\\` now also applies to the built-in allow patterns of that command; add your own allow pattern for an exception`.\n\nDetails:\n- Correct the existing claim at `docs/guide/configuration.md` line 24 (\"a project rule for npm overrides the built-in rule\") and the \"most restrictive\" wording at lines 163-164 to match the new capped-merge behaviour implemented in the prior task.\n\nAcceptance criteria:\n- `rg -n \"also applies to the built-in allow patterns\" docs/guide/configuration.md` returns a match.\n- `rg -n \"built-in allow patterns\" CHANGELOG.md` returns a match.\n\nVerify: run both rg commands above and confirm each returns a match.",
+      "files": [
+        "docs/guide/configuration.md",
+        "CHANGELOG.md"
+      ],
+      "blocked_by": [
+        2
+      ],
+      "estimated_tokens": 73856,
+      "est_context_peak": 93856,
+      "model": "opus",
+      "tier_reason": "floor",
+      "qwen_eligible": false,
+      "qwen_excluded_reason": "tier",
+      "id": "4",
+      "status": "completed",
+      "usage_at_start": 342985,
+      "calls_at_start": 248,
+      "started_at": 1798033621,
+      "attempts": [
+        {
+          "attempt": 1,
+          "model": "opus",
+          "outcome": "completed",
+          "review_cycle": null,
+          "cause": null,
+          "implementor": "claude",
+          "preflight_outcome": null,
+          "pipeline": "full",
+          "red_check": "n/a:docs-only-task",
+          "style_gate": "clean",
+          "self_deslop": "skipped:trivial"
+        }
+      ],
+      "usage_at_done": 357774,
+      "calls_at_done": 268,
+      "done_at": 1798033731
+    },
+    {
+      "name": "Rebuild dist/ for the built-in pattern cap",
+      "description": "Rebuild `dist/` in a `build:` commit.\n\nLocation: dist/index.cjs, dist/copilot.cjs, dist/cli.cjs (generated; do not hand-edit)\n\nPremise: CI runs `pnpm run test` against the committed `dist/` with no build step (see [[ci-tests-committed-dist]] project memory); a `src` change that affects bundled output leaves the committed `dist/` stale until rebuilt.\n\nDetails:\n- Run `pnpm run build`, then commit the rebuilt `dist/` as a separate `build:` commit (matches the repo's `build: rebuild dist after upstream catchup` precedent), keeping the `fix:` commit from task 2 src-only.\n\nAcceptance criteria:\n- `pnpm run build` followed by that commit leaves `git status --porcelain -- src dist` empty.\n\nVerify: run `git status --porcelain -- src dist` after the build and commit and confirm it prints nothing.",
+      "files": [
+        "dist/index.cjs",
+        "dist/copilot.cjs",
+        "dist/cli.cjs"
+      ],
+      "blocked_by": [
+        4
+      ],
+      "estimated_tokens": 55000,
+      "est_context_peak": 75000,
+      "model": "opus",
+      "tier_reason": "floor",
+      "qwen_eligible": false,
+      "qwen_excluded_reason": "tier",
+      "id": "5",
+      "status": "completed",
+      "usage_at_start": 358681,
+      "calls_at_start": 270,
+      "started_at": 1798033738,
+      "attempts": [
+        {
+          "attempt": 1,
+          "model": "opus",
+          "outcome": "completed",
+          "review_cycle": null,
+          "cause": null,
+          "implementor": "claude",
+          "preflight_outcome": null,
+          "pipeline": "full",
+          "red_check": "n/a:config-only-task",
+          "style_gate": "clean",
+          "self_deslop": "skipped:trivial"
+        }
+      ],
+      "usage_at_done": 361299,
+      "calls_at_done": 278,
+      "done_at": 1798033772
+    },
+    {
+      "name": "[D1] prose",
+      "description": "### Findings (verbatim)\n- \ud83d\udfe0 commands/allow.md:36: `/warden:allow <cmd> <sub>` (Option B) and `generateSubcommandSnippet`/`generateMultiSubcommandSnippet` still emit `default: ask` next to the allow pattern (also src/suggest.ts:100 and :118), so allowing one more subcommand now caps every built-in allow of that command. Probed on dist/cli.cjs with the Option B snippet for `npm publish`: `npm install`, `npm test` and `npm run build` go from allow to ask. Fix: leave out the `default:` line when the command has a built-in rule (reuse `BUILT_IN_RULE_COMMANDS`, src/suggest.ts:7), make the same change in commands/allow.md Option B, and add a test. (found by: ALICE)\n",
+      "model": "sonnet",
+      "id": "6",
+      "status": "pending"
+    },
+    {
+      "name": "[D1] src/evaluator.ts",
+      "description": "### Findings (verbatim)\n- \ud83d\udfe0 src/evaluator.ts:585: A user `ask` pattern tied with a built-in `ask` wins by layer order, so `default: deny` returns `ask` without `override: true`. This contradicts the documented exemption rule. Handle tied built-in `ask` patterns under a deny default and test both override settings. Preserve user `allow` exceptions. (found by: BOB)\n",
+      "model": "sonnet",
+      "id": "7",
+      "status": "pending"
+    },
+    {
+      "name": "[D1] src/suggest.ts",
+      "description": "### Findings (verbatim)\n- \ud83d\udfe0 src/suggest.ts:100: Shipped \"allow one subcommand\" snippets emit `default: ask`, which the new cap now applies to every built-in allow pattern of that command, so allowing one thing adds prompts for others. Reproduced on dist/cli.cjs eval with user docker and npm rules in that shape: `docker ps`, `npm install` and `npm test` all return ask (`<cmd>:default`), and only `docker cp` and `npm dedupe` are allowed. `warden validate` prints ok. Affects `/warden:allow <cmd> <sub>` Option B (commands/allow.md:36, whose text says it \"only allows the specific sub-command\") and `warden suggest` (src/suggest.ts:100, src/suggest.ts:118). Fix: omit `default` in these snippets for built-in-ruled commands. (found by: BLAKE)\n",
+      "model": "sonnet",
+      "id": "8",
+      "status": "pending"
+    },
+    {
+      "name": "[D1] config/warden.default.yaml",
+      "description": "### Findings (verbatim)\n- \ud83d\udfe1 config/warden.default.yaml:162: The PRD lists `config/warden.default.yaml` (merge comments only) in the module location, but the file is unchanged. Its merge comments (lines 9-12 and 162-166) do not say that a user or project `default: deny`/`ask` also caps the built-in allow patterns. (found by: ALICE, BLAKE)\n",
+      "model": "sonnet",
+      "id": "9",
+      "status": "pending"
+    }
+  ],
+  "work_start_sha": "09cb482a7765980d2a838d1e1d4551627ac4d95b",
+  "review_lenses": {
+    "consensus": "done",
+    "blind": "done",
+    "doubt": "done",
+    "ui": "failed",
+    "fable": "lost"
+  },
+  "doubts_rubric_verdicts": [
+    {
+      "rule_id": "D1",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D2",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D3",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D4",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D5",
+      "verdict": "pass"
+    }
+  ],
+  "rework_task_ids": [
+    "6",
+    "7",
+    "8",
+    "9"
+  ],
+  "autonomous_decisions": [
+    {
+      "cycle": 1,
+      "issue": "The PRD lists `config/warden.default.yaml` (merge comments only) in the module location, but the file is unchanged. Its merge comments (lines 9-12 and 162-166) do not say that a user or project `default: deny`/`ask` also caps the built-in allow patterns.",
+      "severity": "medium",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "cycle": 1,
+      "issue": "`/warden:allow <cmd> <sub>` (Option B) and `generateSubcommandSnippet`/`generateMultiSubcommandSnippet` still emit `default: ask` next to the allow pattern (also src/suggest.ts:100 and :118), so allowing one more subcommand now caps every built-in allow of that command. Probed on dist/cli.cjs with the Option B snippet for `npm publish`: `npm install`, `npm test` and `npm run build` go from allow to ask. Fix: leave out the `default:` line when the command has a built-in rule (reuse `BUILT_IN_RULE_COMMANDS`, src/suggest.ts:7), make the same change in commands/allow.md Option B, and add a test.",
+      "severity": "high",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "cycle": 1,
+      "issue": "Shipped \"allow one subcommand\" snippets emit `default: ask`, which the new cap now applies to every built-in allow pattern of that command, so allowing one thing adds prompts for others. Reproduced on dist/cli.cjs eval with user docker and npm rules in that shape: `docker ps`, `npm install` and `npm test` all return ask (`<cmd>:default`), and only `docker cp` and `npm dedupe` are allowed. `warden validate` prints ok. Affects `/warden:allow <cmd> <sub>` Option B (commands/allow.md:36, whose text says it \"only allows the specific sub-command\") and `warden suggest` (src/suggest.ts:100, src/suggest.ts:118). Fix: omit `default` in these snippets for built-in-ruled commands.",
+      "severity": "high",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "cycle": 1,
+      "issue": "A user `ask` pattern tied with a built-in `ask` wins by layer order, so `default: deny` returns `ask` without `override: true`. This contradicts the documented exemption rule. Handle tied built-in `ask` patterns under a deny default and test both override settings. Preserve user `allow` exceptions.",
+      "severity": "high",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "issue": "R2/R3 (high, 2 reviewers, one defect across two files): allow-snippet generators emit default: ask, so the new cap turns built-in allows of that command into asks",
+      "severity": "high",
+      "cycle": 1,
+      "action": "auto-fix in rework cycle 1",
+      "reason": "clear mechanical fix: omit the default line for built-in-ruled commands in src/suggest.ts and commands/allow.md, plus a test"
+    },
+    {
+      "issue": "R4 (high): a user ask pattern tied with a built-in ask wins by layer order, so default: deny returns ask without override: true",
+      "severity": "high",
+      "cycle": 1,
+      "action": "auto-fix in rework cycle 1",
+      "reason": "bounded evaluator fix with a regression test; no data-model or public-API change"
+    },
+    {
+      "issue": "R1 (medium, 2/3 consensus): config/warden.default.yaml merge comments never mention that a user or project deny/ask default caps built-in allow patterns",
+      "severity": "medium",
+      "cycle": 1,
+      "action": "auto-fix in rework cycle 1",
+      "reason": "mechanical doc fix in a file the PRD already lists"
+    },
+    {
+      "issue": "R5-R20 (16 medium/low rows, each raised by one reviewer only)",
+      "severity": "medium",
+      "cycle": 1,
+      "action": "discarded, recorded in the settled-decisions ledger",
+      "reason": "single-voice medium or low per the Classification rule; ledger entries auto-dismiss a re-raise next cycle"
+    }
+  ]
 }

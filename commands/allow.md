@@ -29,11 +29,24 @@ Parse the argument to extract the command and optional sub-command:
       default: allow
   ```
 
-  **Option B - Allow only `<command> <subcommand>`**: Adds an argPattern rule that only allows the specific sub-command while keeping the default as `ask`.
+  **Option B - Allow only `<command> <subcommand>`**: Adds an argPattern rule that only allows the specific sub-command.
+
+  If `<command>` has no built-in rule, keep the default as `ask`:
   ```yaml
   rules:
     - command: "<command>"
       default: ask
+      argPatterns:
+        - match:
+            argsMatch: ['^<subcommand>( |$)']
+          decision: allow
+          description: Allow <command> <subcommand>
+  ```
+
+  If `<command>` has a built-in rule, leave out `default` entirely. A user `default` is capped against the built-in rule's own argPatterns, so writing `default: ask` here would cap every other built-in allow pattern of that command down to `ask`:
+  ```yaml
+  rules:
+    - command: "<command>"
       argPatterns:
         - match:
             argsMatch: ['^<subcommand>( |$)']
