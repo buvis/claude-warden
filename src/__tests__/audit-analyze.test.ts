@@ -304,6 +304,20 @@ describe('aggregateAsks', () => {
     expect(groups[1].command).toBe('git');
   });
 
+  it('ties on count and lastSeen break toward deny first', () => {
+    const ts = tsAgo(1000);
+    const entries: AuditEntry[] = [
+      makeEntry({ ts, decision: 'ask', cmd: 'git commit -m ok' }),
+      makeEntry({ ts, decision: 'deny', cmd: 'git commit --no-verify' }),
+    ];
+    const groups = aggregateAsks(entries);
+    expect(groups).toHaveLength(2);
+    expect(groups[0].count).toBe(1);
+    expect(groups[1].count).toBe(1);
+    expect(groups[0].decisionSample).toBe('deny');
+    expect(groups[1].decisionSample).toBe('ask');
+  });
+
   it('denied_and_asked_runs_form_separate_groups', () => {
     const entries: AuditEntry[] = [
       makeEntry({ decision: 'deny', cmd: 'git commit --no-verify' }),
