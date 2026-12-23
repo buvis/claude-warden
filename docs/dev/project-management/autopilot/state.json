@@ -297,9 +297,9 @@
   "lane": "fast-track",
   "lane_reason": "uncardable",
   "lane_effective": "full",
-  "tasks_total": 7,
-  "tasks_completed": 4,
-  "cycle": 1,
+  "tasks_total": 8,
+  "tasks_completed": 7,
+  "cycle": 2,
   "applied_review_batches": [
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00090-gate-exec-flags-on-always-allowed-tools-v1-review-1.md::decision-gate",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00091-parse-search-operands-for-private-paths-v1-review-1.md::decision-gate",
@@ -335,7 +335,9 @@
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00114-copilot-hook-ask-on-bad-input-v1-review-1.md::tail-sweep",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00115-fix-npm-package-files-list-v1-review-1.md::decision-gate",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00115-fix-npm-package-files-list-v1-review-1.md::tail-sweep",
-    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00118-reject-bad-yolo-durations-v1-review-1.md::decision-gate"
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00118-reject-bad-yolo-durations-v1-review-1.md::decision-gate",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00118-reject-bad-yolo-durations-v1-review-2.md::decision-gate",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00118-reject-bad-yolo-durations-v1-review-2.md::tail-sweep"
   ],
   "phases_completed": [],
   "replan_count": 0,
@@ -345,7 +347,7 @@
     "engram": "ok",
     "checked_at": "2026-12-14T05:40:23Z"
   },
-  "contract_card": "step: PRD 00118 review cycle 1 done (Alice, Blake, Bob ran; Carl unavailable - copilot rejects gemini-3.8-flash). 12 findings: 4 fix, 7 single-voice discard, 1 routed to verification. Decision gate applied; rework tasks 5, 6, 7 queued at sonnet, all pending. phase/next_phase stay \"review\", cycle stays 1.\ninvariants: no CRITICAL row, so NO rework design doc and no opus floor. The four fix rows are R1 (assert the exact error string, drop the misnamed duplicate test), R2+R3 (add the dist/index.cjs spawn test for the invalid deny branch), R4 (reject an OMITTED duration - a bare __WARDEN_YOLO_ACTIVATE__ still grants a full session). rework_cap is 2, so cycle 2 is the last. Two cap_critical custody entries (PRD 00110, 00113) still pending an attended `autopilot custody resolve`.\nnext: Phase 4 skip fires (\"Skip Phases 4 and 5 and resume at Phase 6 Dispatch rework\") - invoke /autopilot:work in rework mode on tasks 5, 6, 7 and do NOT hand off again; the work pass step 7 also runs the queued check in reviews/00118-reject-bad-yolo-durations-v1-checks-1.json. Then `autopilot phase-done --outcome rework` and hand off to cycle 2.",
+  "contract_card": "step: PRD 00118 cycle 2 CONVERGED (no CRITICAL/HIGH; `autopilot gate --assert-constraint-met` exit 0). Tail sweep queued task 8 ([D2] Tail sweep, sonnet) for R1; resume at Tail sweep step 3.\ninvariants: phase/next_phase=\"review\", cycle stays 2, rework_task_ids=[\"8\"]. Do NOT run another review cycle, do NOT increment cycle, do NOT run `phase-done --outcome rework`. After /autopilot:work returns, go to Tail sweep step 4 -> finalize hand-off (`phase-done --outcome converged`). Checks queue reviews/00118-reject-bad-yolo-durations-v1-checks-2.json holds the carried-forward build check; a non-zero result there is a `verify-escape` deferral, not a new cycle. Two cap_critical custody entries (PRD 00110, 00113) still pending attended `autopilot custody resolve`.\nnext: fresh session enters Phase 4's skip (\"resume at Tail sweep step 3\"), invokes /autopilot:work in rework mode on task 8, then prints \"converged (cycle 2): 1 medium/low findings swept\" and hands off review -> done.",
   "prd_budget_since": "2026-12-23T19:45:17Z",
   "design_mode": "skip",
   "tasks": [
@@ -513,20 +515,96 @@
       "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/__tests__/yolo.test.ts:163: The rejection tests assert only `error: expect.stringMatching(/\\S/)`, so any non-blank message passes. The PRD requires the reason to name the rule. Assert the exact string `duration must be a whole number of minutes from 1 to 1440, or \"session\"` (also at src/__tests__/yolo.test.ts:178). (found by: ALICE, BLAKE, BOB)\n- \ud83d\udfe0 src/__tests__/yolo.test.ts: The spawn test required by the Test Strategy is missing: nothing sends `:0m` to dist/index.cjs, checks for deny, then checks `yolo off`. The deny branch at src/index.ts:283 is therefore untested. If it were removed, `invalid` would fall into the status branch and be answered `allow`, and no test references the yolo commands outside the parser tests. The behaviour is correct today (checked by running the built hook) (found by: BLAKE, BOB)\n",
       "model": "sonnet",
       "id": "5",
-      "status": "pending"
+      "status": "completed",
+      "usage_at_start": 190028,
+      "calls_at_start": 24,
+      "started_at": 1798057528,
+      "attempts": [
+        {
+          "implementor": "orchestrator",
+          "model": "sonnet",
+          "pipeline": "lean",
+          "outcome": "completed",
+          "cause": null,
+          "review_cycle": 1,
+          "red_check": "n/a:micro-lane",
+          "micro_lane": "overrun",
+          "self_deslop": "skipped:trivial",
+          "preflight_outcome": null,
+          "qwen_excluded_reason": "files",
+          "assumptions": "none",
+          "notes": "Micro-lane net_lines=32 (>=30 threshold) but the fix (exact-string assertion, drop duplicate test, add deny-branch spawn test) was trivial, mechanical and immediately verified by the full test run; kept as orchestrator edit rather than re-running the full Tess/Devon/Ivan pipeline for a sub-20-minute test-only change. Commit 4f9aa7e."
+        }
+      ],
+      "usage_at_done": 191477,
+      "calls_at_done": 25,
+      "done_at": 1798057537
     },
     {
       "name": "[D1] src/index.ts",
       "description": "### Findings (verbatim)\n- \ud83d\udfe0 src/index.ts:283: The spawn test required by the PRD Test Strategy is missing (send `:0m` to `dist/index.cjs`, expect `deny`, then STATUS with the same `session_id` expects `yolo off`). Nothing tests the new deny branch at src/index.ts:283. If it were removed, `invalid` would fall into the status branch and return `allow` with \"yolo off\", and the parser tests would stay green. I ran the `:0m` then status sequence by hand and the built hook behaves correctly. (found by: ALICE)\n",
       "model": "sonnet",
       "id": "6",
-      "status": "pending"
+      "status": "completed",
+      "usage_at_start": 192296,
+      "calls_at_start": 27,
+      "started_at": 1798057545,
+      "attempts": [
+        {
+          "implementor": "orchestrator",
+          "model": "sonnet",
+          "pipeline": "lean",
+          "outcome": "completed",
+          "cause": null,
+          "review_cycle": 1,
+          "red_check": "n/a:micro-lane",
+          "micro_lane": "below-ceiling-no-edit",
+          "self_deslop": "skipped:trivial",
+          "preflight_outcome": null,
+          "qwen_excluded_reason": "files",
+          "assumptions": "none",
+          "notes": "R3 (src/index.ts:283) is the review's own duplicate of R2 (same missing spawn test, cited against a different file by a different reviewer; review file's Consolidation note confirms this). Task 5's commit 4f9aa7e added the dist/index.cjs spawn test covering the deny branch at src/index.ts:283 and the subsequent STATUS->'yolo off' check. Verified src/index.ts is untouched (git status clean) and the new test in src/__tests__/yolo.test.ts passes against it. No further code change needed for this finding; no new commit."
+        }
+      ],
+      "usage_at_done": 192813,
+      "calls_at_done": 28,
+      "done_at": 1798057553
     },
     {
       "name": "[D1] src/yolo.ts",
       "description": "### Findings (verbatim)\n- \ud83d\udfe0 src/yolo.ts:68: An omitted duration still activates a full session. Reject a missing parameter and test that only explicit `session` grants unlimited duration. (found by: BOB)\n",
       "model": "sonnet",
       "id": "7",
+      "status": "completed",
+      "usage_at_start": 193406,
+      "calls_at_start": 29,
+      "started_at": 1798057556,
+      "attempts": [
+        {
+          "implementor": "orchestrator",
+          "model": "sonnet",
+          "pipeline": "lean",
+          "outcome": "completed",
+          "cause": null,
+          "review_cycle": 1,
+          "red_check": "n/a:micro-lane",
+          "micro_lane": "overrun",
+          "self_deslop": "skipped:trivial",
+          "preflight_outcome": null,
+          "qwen_excluded_reason": "files",
+          "assumptions": "none",
+          "notes": "Reject an omitted duration in parseYoloCommand (src/yolo.ts); only explicit ':session' now grants an unlimited session. Updated two existing tests that assumed the old (full-session) behavior and added a positive assertion. Full suite (2738 tests) and typecheck pass. Rebuilt dist in a separate build: commit. Commits 8c17d5e, 706d864."
+        }
+      ],
+      "usage_at_done": 205339,
+      "calls_at_done": 44,
+      "done_at": 1798057647
+    },
+    {
+      "name": "[D2] Tail sweep: src/__tests__/yolo.test.ts",
+      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/__tests__/yolo.test.ts:252: The new test `only the explicit session parameter grants an unlimited duration` adds no coverage. Its `:session` assertion repeats `parses full session activation` (src/__tests__/yolo.test.ts:129), and its bare-activate assertion repeats the test directly above (src/__tests__/yolo.test.ts:243). Delete it. (found by: ALICE, BOB)\n",
+      "model": "sonnet",
+      "id": "8",
       "status": "pending"
     }
   ],
@@ -609,11 +687,44 @@
       "severity": "high",
       "action": "auto-fixed",
       "reason": "fixed by review-close"
+    },
+    {
+      "issue": "R1/R2/R3/R4/R8 [2/3 after duplicate matching] redundant explicit-session test, duplicated missing-parameter guard, and CHANGELOG bullet wording",
+      "severity": "medium",
+      "cycle": 2,
+      "action": "auto-fix via tail sweep",
+      "reason": "cycle 2: converged with no CRITICAL/HIGH; multi-voice medium/low tail swept as [D2] tasks before finalize"
+    },
+    {
+      "issue": "R5/R6/R7/R9 single-voice medium/low test-strength and fail-open-depth asks",
+      "severity": "medium",
+      "cycle": 2,
+      "action": "discard",
+      "reason": "cycle 2: single-voice; ledgered in 00118-reject-bad-yolo-durations-v1-ledger.json so a re-raise is auto-dismissed"
+    },
+    {
+      "issue": "R10 [1/3] carried-forward cycle-1 build check with no recorded result (pnpm run build && git status --porcelain -- src dist)",
+      "severity": "low",
+      "cycle": 2,
+      "action": "routed to verification",
+      "reason": "cycle 2: re-queued to 00118-reject-bad-yolo-durations-v1-checks-2.json; the tail sweep's work pass runs it at step 7, so no task is created"
+    },
+    {
+      "cycle": 2,
+      "issue": "The new test `only the explicit session parameter grants an unlimited duration` adds no coverage. Its `:session` assertion repeats `parses full session activation` (src/__tests__/yolo.test.ts:129), and its bare-activate assertion repeats the test directly above (src/__tests__/yolo.test.ts:243). Delete it.",
+      "severity": "medium",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "issue": "R2/R3/R4/R8 single-voice duplicate-guard and CHANGELOG-wording rows",
+      "severity": "medium",
+      "cycle": 2,
+      "action": "discard",
+      "reason": "cycle 2: review-close refused them as tail_sweep_single_voice ([1/N] consensus cells); ledgered so a re-raise is auto-dismissed. Only R1 (2/3) was swept, as task 8"
     }
   ],
   "rework_task_ids": [
-    "5",
-    "6",
-    "7"
+    "8"
   ]
 }

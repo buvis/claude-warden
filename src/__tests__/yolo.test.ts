@@ -249,13 +249,6 @@ describe('yolo', () => {
       });
     });
 
-    it('only the explicit session parameter grants an unlimited duration', () => {
-      expect(parseYoloCommand('echo __WARDEN_YOLO_ACTIVATE__:session')).toEqual({
-        action: 'activate',
-        durationMinutes: null,
-      });
-      expect(parseYoloCommand('echo __WARDEN_YOLO_ACTIVATE__')?.action).toBe('invalid');
-    });
   });
 
   describe('invalid duration deny branch (dist/index.cjs)', () => {
