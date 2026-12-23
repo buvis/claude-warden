@@ -170,17 +170,17 @@ describe('privatePaths: a dangling symlink is still followed', () => {
     expect(classifyPath(join(fx.outside, 'never-made.md'), fx.work, fx.config, fx.env)).toBe('outside');
   });
 
-  it('classifies a path with an overlong final component as outside when it is not below a root', () => {
+  it('long_name_outside_every_root_is_no_hit', () => {
     const longName = 'a'.repeat(300);
     expect(classifyPath(join(fx.outside, longName), fx.work, fx.config, fx.env)).toBe('outside');
   });
 
-  it('classifies a path with an overlong final component as inside when it is below a root', () => {
+  it('long_name_below_a_root_is_still_inside', () => {
     const longName = 'a'.repeat(300);
     expect(classifyPath(join(fx.priv, longName), fx.outside, fx.config, fx.env)).toBe('inside');
   });
 
-  it('asks for a long quoted commit message argument, not a path (allowed)', () => {
+  it('allows a long quoted commit message argument', () => {
     const longArg = 'a'.repeat(260);
     expect(bash(`git commit -m "${longArg}"`)).toBe(false);
   });
