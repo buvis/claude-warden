@@ -6,6 +6,8 @@ vi.mock('os', async (importOriginal) => {
 });
 
 import { loadConfig, setQuiet } from '../rules';
+import { evaluate } from '../evaluator';
+import { parseCommand } from '../parser';
 import type { ConfigWarning, WardenConfig } from '../types';
 
 describe('mergeNonLayerFields: project-config gating', () => {
@@ -197,5 +199,82 @@ describe('mergeNonLayerFields: project-config gating', () => {
       const config: WardenConfig = loadConfig(projDir);
       expect(config[field]).toBe(true);
     });
+  });
+});
+
+describe('loadConfig(cwd): project config lookup from a subdirectory', () => {
+  const fs = require('fs');
+  const rootDir = '/tmp/warden-gate-walk-root';
+  const subDir = `${rootDir}/src`;
+  const userClaudeDir = '/tmp/warden-gate-home/.claude';
+  const homeSubDir = '/tmp/warden-gate-home/sub';
+
+  function writeConfig(dir: string, yaml: string) {
+    fs.mkdirSync(`${dir}/.claude`, { recursive: true });
+    fs.writeFileSync(`${dir}/.claude/warden.yaml`, yaml);
+  }
+
+  beforeEach(() => {
+    setQuiet(true);
+  });
+  afterEach(() => {
+    setQuiet(true);
+    fs.rmSync(rootDir, { recursive: true, force: true });
+    fs.rmSync(userClaudeDir, { recursive: true, force: true });
+    fs.rmSync(`${rootDir}-nogit`, { recursive: true, force: true });
+    fs.rmSync('/tmp/warden-gate-home/.git', { recursive: true, force: true });
+    fs.rmSync(homeSubDir, { recursive: true, force: true });
+  });
+
+  it('finds_project_config_from_a_subdirectory', () => {
+    fs.mkdirSync(`${rootDir}/.git`, { recursive: true });
+    fs.mkdirSync(subDir, { recursive: true });
+    writeConfig(rootDir, 'rules:\n  - command: git\n    default: deny\n');
+
+    const rootResult = evaluate(parseCommand('git status'), loadConfig(rootDir));
+    const subResult = evaluate(parseCommand('git status'), loadConfig(subDir));
+
+    expect(rootResult.decision).toBe('deny');
+    expect(subResult.decision).toBe('deny');
+  });
+
+  it('nearest_project_config_wins', () => {
+    fs.mkdirSync(`${rootDir}/.git`, { recursive: true });
+    fs.mkdirSync(subDir, { recursive: true });
+    writeConfig(rootDir, 'rules:\n  - command: toolA\n    default: deny\n');
+    writeConfig(subDir, 'rules:\n  - command: toolB\n    default: deny\n');
+
+    const config = loadConfig(subDir);
+    const toolBResult = evaluate(parseCommand('toolB x'), config);
+    const toolAResult = evaluate(parseCommand('toolA x'), config);
+
+    expect(toolBResult.decision).toBe('deny');
+    expect(toolAResult.decision).not.toBe('deny');
+  });
+
+  it('does_not_read_config_above_the_repository_root', () => {
+    const noGitRoot = `${rootDir}-nogit`;
+    const noGitSub = `${noGitRoot}/src`;
+    fs.mkdirSync(noGitSub, { recursive: true });
+    writeConfig(noGitRoot, 'rules:\n  - command: git\n    default: deny\n');
+
+    const result = evaluate(parseCommand('git status'), loadConfig(noGitSub));
+
+    expect(result.decision).not.toBe('deny');
+  });
+
+  it('never_loads_the_user_config_as_a_project_config', () => {
+    writeConfig('/tmp/warden-gate-home', 'rules:\n  - command: git\n    default: deny\n');
+
+    const homeConfig = loadConfig('/tmp/warden-gate-home');
+    expect(evaluate(parseCommand('git status'), homeConfig).decision).toBe('deny');
+    expect(homeConfig.layers.filter((l: { fromProject?: boolean }) => l.fromProject)).toHaveLength(0);
+
+    fs.mkdirSync('/tmp/warden-gate-home/.git', { recursive: true });
+    fs.mkdirSync(homeSubDir, { recursive: true });
+    const subConfig = loadConfig(homeSubDir);
+
+    expect(evaluate(parseCommand('git status'), subConfig).decision).toBe('deny');
+    expect(subConfig.layers.filter((l: { fromProject?: boolean }) => l.fromProject)).toHaveLength(0);
   });
 });
