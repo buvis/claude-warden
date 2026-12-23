@@ -16814,8 +16814,15 @@ function parseYoloCommand(command) {
   const action = match[1].toLowerCase();
   const param = match[2] || null;
   if (action === "activate") {
+    if (!param) {
+      return {
+        action: "invalid",
+        durationMinutes: null,
+        error: `duration must be a whole number of minutes from 1 to ${MAX_YOLO_MINUTES}, or "session"`
+      };
+    }
     let durationMinutes = null;
-    if (param && param !== "session") {
+    if (param !== "session") {
       const m = param.match(/^(\d+)m?$/);
       const minutes = m ? parseInt(m[1], 10) : 0;
       if (minutes < 1 || minutes > MAX_YOLO_MINUTES) {
