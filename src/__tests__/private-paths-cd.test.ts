@@ -299,6 +299,15 @@ describe('privatePaths: a cd inside the chain moves the base', () => {
       expect(hit('cd - && ls --color=auto')).toBe(true);
     });
 
+    it.each([
+      'cat', 'tac', 'head', 'tail', 'less', 'more', 'bat', 'nl', 'wc', 'sort',
+      'uniq', 'cut', 'grep', 'egrep', 'fgrep', 'awk', 'sed', 'jq', 'yq', 'diff',
+      'cmp', 'file', 'stat', 'strings', 'xxd', 'od', 'hexdump', 'base64', 'cp',
+      'mv', 'scp', 'source', '.', 'tar', 'unzip', 'zip', 'ls', 'open', 'tee',
+    ])('every listed file-reading command is a hit after an unfollowable cd: %s', (name) => {
+      expect(hit(`cd - && ${name} secret.txt`), name).toBe(true);
+    });
+
     it('non_file_command_after_unfollowable_cd_stays_allowed', () => {
       expect(hit('cd $UNSET_VAR && git status')).toBe(false);
       expect(hit('cd $UNSET_VAR && echo hello')).toBe(false);
