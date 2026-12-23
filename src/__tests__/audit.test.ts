@@ -1,11 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { logDecision, rotateIfNeeded } from '../audit';
-import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, utimesSync } from 'fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, utimesSync, chmodSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { Worker } from 'worker_threads';
-import type { WardenConfig, HookInput, EvalResult } from '../types';
+import type { WardenConfig, HookInput, EvalResult, CommandEvalDetail } from '../types';
 import { DEFAULT_CONFIG } from '../defaults';
+import { readAuditLog, aggregateAsks } from '../audit-analyze';
 
 const AUDIT_TS_PATH = join(__dirname, '..', 'audit.ts');
 
@@ -304,6 +305,104 @@ describe('bounded details', () => {
     const entry = JSON.parse(lines[0]);
     expect(entry.details.some((d: { command: string }) => d.command === 'sudo ls')).toBe(true);
   });
+
+  it('suggest_still_reports_sudo_ls_from_the_bounded_log', () => {
+    const chain = 'ls && '.repeat(87000) + 'sudo ls';
+    const details = Array.from({ length: 87001 }, (_, i) =>
+      i === 87000
+        ? { command: 'sudo ls', args: [], decision: 'deny' as const, reason: 'denied', matchedRule: 'sudo:rule' }
+        : { command: 'ls', args: [], decision: 'allow' as const, reason: 'ok', matchedRule: 'ls:rule' },
+    );
+    const result: EvalResult = { decision: 'deny', reason: 'blocked', rawReason: 'blocked', details };
+    logDecision(makeConfig(), makeInput(chain), result, 5, false);
+
+    const entries = readAuditLog(logPath);
+    const groups = aggregateAsks(entries);
+    expect(groups.some(g => g.command === 'sudo ls')).toBe(true);
+  });
+
+  it('a_long_allowed_chain_with_no_non_allow_detail_stays_small', () => {
+    const chain = 'terraform apply && '.repeat(20000);
+    const details = Array.from({ length: 20000 }, () => ({
+      command: 'terraform apply',
+      args: [],
+      decision: 'allow' as const,
+      reason: 'ok',
+      matchedRule: 'terraform:rule',
+    }));
+    const result: EvalResult = { decision: 'ask', reason: 'review this chain', rawReason: 'review this chain', details };
+    logDecision(makeConfig(), makeInput(chain), result, 5, false);
+    const lines = readLog();
+    expect(lines).toHaveLength(1);
+    expect(Buffer.byteLength(lines[0], 'utf-8')).toBeLessThan(100 * 1024);
+  });
+
+  it('caps_details_at_MAX_DETAILS_keeping_deny_ahead_of_ask_and_marks_truncation', () => {
+    const askDetails: CommandEvalDetail[] = Array.from({ length: 40 }, (_, i) => ({
+      command: `ask-cmd-${i}`,
+      args: [],
+      decision: 'ask' as const,
+      reason: 'needs review',
+      matchedRule: 'ask:rule',
+    }));
+    const denyDetails: CommandEvalDetail[] = Array.from({ length: 20 }, (_, i) => ({
+      command: `deny-cmd-${i}`,
+      args: [],
+      decision: 'deny' as const,
+      reason: 'blocked',
+      matchedRule: 'deny:rule',
+    }));
+    const result: EvalResult = {
+      decision: 'deny',
+      reason: 'blocked',
+      rawReason: 'blocked',
+      details: [...askDetails, ...denyDetails],
+    };
+    logDecision(makeConfig(), makeInput(), result, 5, false);
+    const entry = JSON.parse(readLog()[0]);
+    expect(entry.details).toHaveLength(50);
+    expect(entry.details_truncated).toBe(10);
+    expect(entry.details.slice(0, 20).every((d: { decision: string }) => d.decision === 'deny')).toBe(true);
+    expect(entry.details.slice(20).every((d: { decision: string }) => d.decision === 'ask')).toBe(true);
+  });
+
+  it('caps_each_detail_to_10_args_of_100_chars_and_reason_to_2000_chars', () => {
+    const longArg = 'x'.repeat(500);
+    const longReason = 'y'.repeat(5000);
+    const detail: CommandEvalDetail = {
+      command: 'cmd',
+      args: Array.from({ length: 20 }, () => longArg),
+      decision: 'deny',
+      reason: longReason,
+      matchedRule: 'rule',
+    };
+    const result: EvalResult = { decision: 'deny', reason: longReason, rawReason: longReason, details: [detail] };
+    logDecision(makeConfig(), makeInput(), result, 5, false);
+    const entry = JSON.parse(readLog()[0]);
+    expect(entry.reason).toHaveLength(2000);
+    expect(entry.details[0].args).toHaveLength(10);
+    for (const a of entry.details[0].args) expect(a.length).toBeLessThanOrEqual(100);
+    expect(entry.details[0].reason).toHaveLength(2000);
+  });
+
+  it('caps_detail_command_and_matchedRule_length_too', () => {
+    const longCommand = 'x'.repeat(5000);
+    const longMatchedRule = 'y'.repeat(5000);
+    const detail: CommandEvalDetail = {
+      command: longCommand,
+      args: [],
+      decision: 'deny',
+      reason: 'blocked',
+      matchedRule: longMatchedRule,
+    };
+    const result: EvalResult = { decision: 'deny', reason: 'blocked', rawReason: 'blocked', details: [detail] };
+    logDecision(makeConfig(), makeInput(), result, 5, false);
+    const lines = readLog();
+    expect(Buffer.byteLength(lines[0], 'utf-8')).toBeLessThan(100 * 1024);
+    const entry = JSON.parse(lines[0]);
+    expect(entry.details[0].command.length).toBeLessThanOrEqual(500);
+    expect(entry.details[0].matchedRule.length).toBeLessThanOrEqual(200);
+  });
 });
 
 describe('safe rotation under lock', () => {
@@ -313,11 +412,34 @@ describe('safe rotation under lock', () => {
     const content = (line + '\n').repeat(lineCount);
     expect(Buffer.byteLength(content, 'utf-8')).toBeGreaterThanOrEqual(5 * 1024 * 1024);
 
-    const trials = 5;
+    const trials = 20;
     for (let trial = 0; trial < trials; trial++) {
       if (existsSync(logPath + '.1')) rmSync(logPath + '.1');
       writeFileSync(logPath, content);
       const originalLines = content.trim().split('\n').length;
+
+      await spawnAllAtOnce(logPath, 16);
+
+      expect(existsSync(logPath + '.1')).toBe(true);
+      const rotatedLines = readFileSync(logPath + '.1', 'utf-8').trim().split('\n').filter(Boolean).length;
+      expect(rotatedLines).toBeGreaterThanOrEqual(originalLines);
+    }
+  }, 60000);
+
+  it('stale_lock_takeover_is_atomic_under_parallel_hooks', async () => {
+    const lineCount = 90000;
+    const line = JSON.stringify({ ts: '2026-01-01', sid: 'abc', cmd: 'ls', decision: 'ask' });
+    const content = (line + '\n').repeat(lineCount);
+    const originalLines = content.trim().split('\n').length;
+
+    const trials = 5;
+    for (let trial = 0; trial < trials; trial++) {
+      if (existsSync(logPath + '.1')) rmSync(logPath + '.1');
+      writeFileSync(logPath, content);
+      const lockPath = logPath + '.lock';
+      writeFileSync(lockPath, '');
+      const old = new Date(Date.now() - 20000);
+      utimesSync(lockPath, old, old);
 
       await spawnAllAtOnce(logPath, 16);
 
@@ -341,11 +463,18 @@ describe('safe rotation under lock', () => {
   });
 
   it('unwritable_lock_does_not_block_the_hook', () => {
+    // A directory at lockPath still makes openSync('wx') fail with EEXIST
+    // (the path already exists, whatever its type), which takes the
+    // "lock is held" return - not the "lock cannot be created" throw this
+    // test must exercise. Force a non-EEXIST openSync error instead: a
+    // read-only parent directory makes the lock file itself uncreatable.
     writeFileSync(logPath, 'x'.repeat(5 * 1024 * 1024));
-    const lockPath = logPath + '.lock';
-    mkdirSync(lockPath);
-
-    expect(() => logDecision(makeConfig(), makeInput(), makeResult('ask'), 5, false)).not.toThrow();
+    chmodSync(tmpDir, 0o555);
+    try {
+      expect(() => logDecision(makeConfig(), makeInput(), makeResult('ask'), 5, false)).not.toThrow();
+    } finally {
+      chmodSync(tmpDir, 0o755);
+    }
     const content = readFileSync(logPath, 'utf-8');
     expect(content.length).toBeGreaterThan(5 * 1024 * 1024);
   });
