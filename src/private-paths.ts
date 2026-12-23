@@ -193,6 +193,18 @@ function classifyPathUncached(
 const PATH_LIKE = /^(\/|~|\$HOME|\$\{HOME\}|file:\/\/)/;
 // src/private-paths.ts
 const RELATIVE_PATH_LIKE = /^(?!\w[\w+.-]*:\/\/).*\//;
+const SCHEME_URL = /^\w[\w+.-]*:\/\//;
+
+// Commands whose operands are file names: on the unknown-base arm, a bare
+// operand (no slash, not path-like, not a URL) still counts as a hit for
+// these, because the operand is a file read even without a `/`.
+const FILE_READING_COMMANDS = [
+  'cat', 'tac', 'head', 'tail', 'less', 'more', 'bat', 'nl', 'wc', 'sort',
+  'uniq', 'cut', 'grep', 'egrep', 'fgrep', 'awk', 'sed', 'jq', 'yq', 'diff',
+  'cmp', 'file', 'stat', 'strings', 'xxd', 'od', 'hexdump', 'base64', 'cp',
+  'mv', 'scp', 'source', '.', 'tar', 'unzip', 'zip', 'ls', 'open', 'tee',
+];
+const FILE_READING_COMMANDS_SET = new Set(FILE_READING_COMMANDS);
 
 const MCP_WALK_MAX_DEPTH = 64;
 const MCP_WALK_MAX_NODES = 10_000; // total stack pushes across the whole walk
@@ -341,6 +353,9 @@ function singleCommandHit(
     // without a slash; any other operand must look like a relative path.
     if (redirects.some(p => !PATH_LIKE.test(p))) return true;
     if (operands.some(p => !PATH_LIKE.test(p) && RELATIVE_PATH_LIKE.test(p))) return true;
+    if (FILE_READING_COMMANDS_SET.has(basename(cmd.command))) {
+      if (cmd.args.some(a => !a.startsWith('-') && !PATH_LIKE.test(a) && !SCHEME_URL.test(a))) return true;
+    }
   }
   if (operands.some(p => cls(p) === 'inside')) return true;
 
