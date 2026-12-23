@@ -13596,6 +13596,7 @@ function writeScopeBreach(commands, roots, cwd, env = process.env, assignments =
 // src/private-paths.ts
 var MAX_DANGLING_HOPS = 40;
 var HOME_PREFIX = /^(~|\$HOME|\$\{HOME\})\//;
+var MAX_BASES = 64;
 function expandHome2(root, home) {
   if (!home) return root;
   if (root === "~") return home;
@@ -13642,13 +13643,13 @@ function joinLiteral(cwd, p) {
   if ((0, import_path4.isAbsolute)(p)) return p;
   return cwd.endsWith("/") ? cwd + p : `${cwd}/${p}`;
 }
-function longestExistingAncestorRealpath(litAbsPath, hops = 0) {
+function longestExistingAncestorRealpath(litAbsPath, existsCache, hops = 0) {
   const parts = litAbsPath.split("/");
   let i = parts.length;
   let existing = null;
   for (; i > 0; i--) {
     const candidate = parts.slice(0, i).join("/") || "/";
-    if (exists(candidate)) {
+    if (exists(candidate, existsCache)) {
       existing = candidate;
       break;
     }
@@ -13666,7 +13667,11 @@ function longestExistingAncestorRealpath(litAbsPath, hops = 0) {
       if (!isMissingComponentError(err, missingTail[0])) throw err;
     }
     if (target !== null) {
-      return longestExistingAncestorRealpath([target, ...missingTail.slice(1)].join("/"), hops + 1);
+      return longestExistingAncestorRealpath(
+        [target, ...missingTail.slice(1)].join("/"),
+        existsCache,
+        hops + 1
+      );
     }
   }
   return (0, import_path4.join)(real, ...missingTail);
@@ -13677,8 +13682,16 @@ function isMissingComponentError(err, component) {
   if (code === "ENAMETOOLONG") return component !== void 0 && Buffer.byteLength(component) > 255;
   return false;
 }
-function classifyPath(candidate, cwd, config, env) {
+function classifyPath(candidate, cwd, config, env, classifyCache, existsCache) {
   if (config.roots.length === 0) return "outside";
+  const key = `${cwd}\0${candidate}`;
+  const cached = classifyCache?.get(key);
+  if (cached !== void 0) return cached;
+  const result = classifyPathUncached(candidate, cwd, config, env, existsCache);
+  classifyCache?.set(key, result);
+  return result;
+}
+function classifyPathUncached(candidate, cwd, config, env, existsCache) {
   const expanded = expandHome2(candidate, env.HOME);
   if (expanded.startsWith("~")) return "inside";
   const abs = (0, import_path4.resolve)(cwd, expanded);
@@ -13687,7 +13700,7 @@ function classifyPath(candidate, cwd, config, env) {
   try {
     real = import_fs2.realpathSync.native(litAbs);
   } catch {
-    real = longestExistingAncestorRealpath(litAbs);
+    real = longestExistingAncestorRealpath(litAbs, existsCache);
   }
   const forms = [abs, real];
   const roots = [...config.roots, ...config.rootsReal];
@@ -13712,18 +13725,23 @@ function listingOperands(name, args) {
   const end = args.findIndex((a) => a.startsWith("-"));
   return end === -1 ? args : args.slice(0, end);
 }
-function exists(p) {
+function exists(p, cache) {
+  const cached = cache?.get(p);
+  if (cached !== void 0) return cached;
+  let result;
   try {
     (0, import_fs2.statSync)(p);
-    return true;
+    result = true;
   } catch {
-    return false;
+    result = false;
   }
+  cache?.set(p, result);
+  return result;
 }
-function singleCommandHit(cmd, base, config, env) {
+function singleCommandHit(cmd, base, config, env, classifyCache, existsCache) {
   const unknownBase = base === null && config.roots.length > 0;
   const cwd = base ?? "/";
-  const cls = (p) => classifyPath(p, cwd, config, env);
+  const cls = (p) => classifyPath(p, cwd, config, env, classifyCache, existsCache);
   if (cmd.originalPath?.includes("/") && cls(cmd.originalPath) === "inside") return true;
   const flagValues = cmd.args.filter((a) => a.startsWith("-") && a.includes("=")).map((a) => a.slice(a.indexOf("=") + 1));
   const redirects = [...cmd.writeRedirects ?? [], ...cmd.readRedirects ?? []];
@@ -13743,10 +13761,10 @@ function singleCommandHit(cmd, base, config, env) {
       const { roots, base: searchBase, certain } = parseSearchOperands(name, cmd.args);
       if (searchBase !== void 0 && cls(searchBase) !== "outside") return true;
       const rootCwd = searchBase === void 0 ? cwd : joinLiteral(cwd, expandHome2(searchBase, env.HOME));
-      if (roots.some((r) => classifyPath(r, rootCwd, config, env) !== "outside")) return true;
+      if (roots.some((r) => classifyPath(r, rootCwd, config, env, classifyCache, existsCache) !== "outside")) return true;
       hasPathArg = certain && (roots.length > 0 || searchBase !== void 0);
     } else {
-      hasPathArg = listingOperands(name, cmd.args).some((a) => exists((0, import_path4.resolve)(cwd, expandHome2(a, env.HOME))));
+      hasPathArg = listingOperands(name, cmd.args).some((a) => exists((0, import_path4.resolve)(cwd, expandHome2(a, env.HOME)), existsCache));
     }
     if (!hasPathArg && cls(cwd) !== "outside") return true;
   }
@@ -13762,11 +13780,17 @@ function commandPrivateHit(parsed, cwd, config, env) {
   if (config.roots.length === 0 && config.commands.length === 0) return false;
   if (parsed.parseError) return true;
   const bases = cdChainBases(parsed.commands, cwd, env, parsed.chainAssignments);
+  const classifyCache = /* @__PURE__ */ new Map();
+  const existsCache = /* @__PURE__ */ new Map();
   const seenBases = /* @__PURE__ */ new Set();
   const hitFromAnyBase = (cmd, i) => {
-    seenBases.add(bases[i]);
+    const base = bases[i];
+    if (!seenBases.has(base)) {
+      if (config.roots.length > 0 && seenBases.size >= MAX_BASES) return true;
+      seenBases.add(base);
+    }
     for (const b of seenBases) {
-      if (singleCommandHit(cmd, b, config, env)) return true;
+      if (singleCommandHit(cmd, b, config, env, classifyCache, existsCache)) return true;
     }
     return false;
   };
