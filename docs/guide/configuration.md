@@ -452,7 +452,7 @@ rules:
 Warden silently ignores config keys it does not recognize. A typo like `alwaysAlow` or `defualt` is dropped without a sound, so the rule you wrote never takes effect - for a safety tool, a dropped `alwaysDeny` is a hole and a dropped `alwaysAllow` is unexplained prompt noise. `warden validate` catches these before they bite:
 
 ```bash
-npx @buvis/claude-warden validate
+npx -p @buvis/claude-warden warden validate
 ```
 
 If the plugin's `warden` binary is on your `PATH`, `warden validate` works too.

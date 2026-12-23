@@ -146,10 +146,10 @@ The same `~/.claude/warden.yaml` and `.claude/warden.yaml` config files are used
 Warden also provides a standalone CLI for use with any tool or shell script:
 
 ```bash
-npx @buvis/claude-warden eval "ls -la"                    # -> allow
-npx @buvis/claude-warden eval "shutdown -h now"            # -> deny (exit code 2)
-npx @buvis/claude-warden eval --json "git push --force"    # -> JSON output
-npx @buvis/claude-warden eval --cwd /path/to/project "rm -rf dist"
+npx -p @buvis/claude-warden warden eval "ls -la"                    # -> allow
+npx -p @buvis/claude-warden warden eval "shutdown -h now"            # -> deny (exit code 2)
+npx -p @buvis/claude-warden warden eval --json "git push --force"    # -> JSON output
+npx -p @buvis/claude-warden warden eval --cwd /path/to/project "rm -rf dist"
 ```
 
 Exit codes: `0` = allow, `1` = ask, `2` = deny.
