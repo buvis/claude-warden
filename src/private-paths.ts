@@ -421,6 +421,9 @@ export function commandPrivateHit(
       if (config.roots.length > 0 && seenBases.size >= MAX_BASES) return true;
       seenBases.add(base);
     }
+    // cmd.args.length is a cheap proxy for singleCommandHit's real operand
+    // count (args + flagValues + redirects): undercounting by that small
+    // constant factor only makes the bound a little looser, never wrong.
     if (config.roots.length > 0 && seenBases.size * cmd.args.length > MAX_WORK) return true;
     for (const b of seenBases) {
       if (singleCommandHit(cmd, b, config, env, classifyCache, existsCache)) return true;
