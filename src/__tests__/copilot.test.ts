@@ -70,7 +70,7 @@ describe('Copilot CLI adapter', () => {
     expect(output.permissionDecision).toBe('allow');
   });
 
-  it('ignores non-bash tools', () => {
+  it('copilot_ignores_non_bash_tools', () => {
     const { stdout, exitCode } = copilot('edit', 'anything');
     expect(exitCode).toBe(0);
     expect(stdout).toBe('');
@@ -299,5 +299,90 @@ describe('Copilot CLI adapter: project-authored reason redaction', () => {
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
+  });
+});
+
+describe('Copilot CLI adapter: ask on bad input', () => {
+  function copilotRaw(
+    rawStdin: string,
+    env: NodeJS.ProcessEnv = {},
+  ): { stdout: string; exitCode: number } {
+    try {
+      const stdout = execFileSync(process.execPath, [COPILOT_BIN], {
+        input: rawStdin,
+        encoding: 'utf-8',
+        timeout: 5000,
+        env: { ...process.env, WARDEN_UNATTENDED: '', ...env },
+      });
+      return { stdout, exitCode: 0 };
+    } catch (err: any) {
+      return { stdout: err.stdout ?? '', exitCode: err.status ?? 1 };
+    }
+  }
+
+  function copilotWithRawToolArgs(
+    toolName: string,
+    toolArgs: unknown,
+  ): { stdout: string; exitCode: number } {
+    const rawStdin = JSON.stringify({
+      timestamp: Date.now(),
+      cwd: process.cwd(),
+      toolName,
+      toolArgs,
+    });
+    return copilotRaw(rawStdin);
+  }
+
+  it('copilot_asks_on_non_json_input', () => {
+    const { stdout, exitCode } = copilotRaw('not json at all');
+    expect(exitCode).toBe(0);
+    const output = parseCopilotOutput(stdout);
+    expect(output.permissionDecision).toBe('ask');
+    expect(output.permissionDecisionReason).toContain('could not read hook input');
+  });
+
+  it('copilot_matches_bash_in_any_case', () => {
+    const { stdout, exitCode } = copilotWithRawToolArgs(
+      'Bash',
+      JSON.stringify({ command: 'sudo ls' }),
+    );
+    expect(exitCode).toBe(0);
+    const output = parseCopilotOutput(stdout);
+    expect(output.permissionDecision).toBe('deny');
+  });
+
+  it('copilot_reads_object_tool_args', () => {
+    const { stdout, exitCode } = copilotWithRawToolArgs('bash', { command: 'sudo ls' });
+    expect(exitCode).toBe(0);
+    const output = parseCopilotOutput(stdout);
+    expect(output.permissionDecision).toBe('deny');
+  });
+
+  it('copilot_asks_on_unreadable_tool_args', () => {
+    for (const toolArgs of ['not json', null, [], 'null']) {
+      const { stdout, exitCode } = copilotWithRawToolArgs('bash', toolArgs);
+      expect(exitCode, JSON.stringify(toolArgs)).toBe(0);
+      const output = parseCopilotOutput(stdout);
+      expect(output.permissionDecision, JSON.stringify(toolArgs)).toBe('ask');
+      expect(output.permissionDecisionReason, JSON.stringify(toolArgs)).toContain(
+        'could not read tool arguments',
+      );
+    }
+  });
+
+  it('copilot_asks_on_bash_without_command', () => {
+    const { stdout, exitCode } = copilotWithRawToolArgs('bash', JSON.stringify({}));
+    expect(exitCode).toBe(0);
+    const output = parseCopilotOutput(stdout);
+    expect(output.permissionDecision).toBe('ask');
+    expect(output.permissionDecisionReason).toContain('bash call without a command');
+  });
+
+  it('copilot_asks_on_uncaught_error', () => {
+    const { stdout, exitCode } = copilotRaw('null');
+    expect(exitCode).toBe(0);
+    const output = parseCopilotOutput(stdout);
+    expect(output.permissionDecision).toBe('ask');
+    expect(output.permissionDecisionReason).toContain('[warden] fatal:');
   });
 });

@@ -1,6 +1,6 @@
 {
-  "phase": "review",
-  "next_phase": "review",
+  "phase": "build",
+  "next_phase": "build",
   "schema_version": 1,
   "batch": {
     "id": "202612132258",
@@ -215,7 +215,14 @@
       "00166-triage-r1-a-leftover-lock-takeover-file-has-no-v1.md",
       "00167-triage-r2-stale-lock-takeover-is-atomic-under-p-v1.md",
       "00168-triage-r3-a-single-audit-line-can-still-be-hund-v1.md",
-      "00169-triage-r4-the-100-kb-line-bound-is-still-not-to-v1.md"
+      "00169-triage-r4-the-100-kb-line-bound-is-still-not-to-v1.md",
+      "00170-triage-cycle-2-of-cap-2-with-4-unresolved-criti-v1.md",
+      "00171-triage-prd-requirement-not-built-a-too-deep-com-v1.md",
+      "00172-triage-session-yolo-bypasspermissions-short-cir-v1.md",
+      "00173-triage-r1-inner-parse-error-in-the-xargs-runner-v1.md",
+      "00174-triage-r2-toodeep-is-copied-only-when-the-direc-v1.md",
+      "00175-triage-r3-the-bypass-guard-reads-only-the-top-l-v1.md",
+      "00176-triage-r4-a-too-deep-fly-ssh-console-c-string-n-v1.md"
     ],
     "critical_on_master": [
       {
@@ -225,6 +232,17 @@
         "detail": "cycle 2 of cap 2 with two unresolved CRITICALs: R12 unbounded redirects and R13 per-command (not per-call) work bound both run the private-path hook past its 5 s timeout with a trailing private read (6556 ms, 17330 ms, and no answer at 20000 redirects); R2/R3 highs also unresolved (cumulative-work gap and a below-bound false-positive ask). See docs/dev/project-management/reviews/00110-bound-private-path-cd-chain-cost-v1-review-2.md",
         "commit_range": "20a1de4884d553d28cb45429786b1f6c0e888937..77d4b2d9edb25726c462e9967fdb0101e37f2450",
         "commits": 7,
+        "branch": "master",
+        "repo_root": "/Users/bob/git/src/github.com/buvis/claude-warden",
+        "git_dir": null
+      },
+      {
+        "prd": "00113-deny-fatal-errors-when-unattended-v1.md",
+        "batch": "202612132258",
+        "op_id": "0ff4c7760ef0",
+        "detail": "cycle 2 of cap 2 with 4 unresolved CRITICALs (R1 lost user deny on inner parse failure, R2 two-level tooDeep drop, R3 wrapped-body bypass guard, R4 fly ssh console allow); see reviews/00113-deny-fatal-errors-when-unattended-v1-review-2.md",
+        "commit_range": "3775cc74c73ae4c41ff53b173b8dd344f4b59d8b..86b37cd3c77379e9c3d3bdb2e7784512bba776ff",
+        "commits": 18,
         "branch": "master",
         "repo_root": "/Users/bob/git/src/github.com/buvis/claude-warden",
         "git_dir": null
@@ -240,8 +258,8 @@
   "lane": "fast-track",
   "lane_reason": "uncardable",
   "lane_effective": "full",
-  "tasks_total": 10,
-  "tasks_completed": 4,
+  "tasks_total": 0,
+  "tasks_completed": 0,
   "cycle": 1,
   "applied_review_batches": [
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00090-gate-exec-flags-on-always-allowed-tools-v1-review-1.md::decision-gate",
@@ -283,351 +301,5 @@
     "engram": "ok",
     "checked_at": "2026-12-14T05:40:23Z"
   },
-  "contract_card": "step: review cycle 1 complete for PRD 00113; decision gate closed, 6 rework tasks queued (ids 5,6,7,8,9,10 in state.rework_task_ids), handing off before any fix runs (PRD 00208) | invariants: phase/next_phase stay \"review\", state.cycle stays 1 (do NOT run phase-done); rework design at docs/dev/project-management/designs/00113-deny-fatal-errors-when-unattended-v1-rework-1-design.md passed its gate (result: ok) and its \"## Interfaces & contracts\" body is copied verbatim into tasks 5 and 6; tasks 5 and 6 carry the two \ud83d\udd34 rows, all six are sonnet tier; Carl failed both dispatches (gemini-3.8-flash unavailable, runtime failure, not batch-latched); custody entry for PRD 00110 still pending attended resolve | next: the fresh session lands in Phase 4's skip (\"Skip Phases 4 and 5 and resume at Phase 6 Dispatch rework\" - the cycle-1 review file is on disk and rework_task_ids names unfinished tasks), invokes /autopilot:work in rework mode on those ids, and does NOT hand off again",
-  "prd_budget_since": "2026-12-23T17:09:23Z",
-  "design_mode": "skip",
-  "tasks": [
-    {
-      "name": "Add failing tests for depth-cap and unattended-fatal behavior",
-      "description": "Add refuses_nesting_past_the_depth_cap, deep_nesting_denies_when_unattended and fatal_error_denies_when_unattended; watch them fail\n\nLocation: src/__tests__/parser.test.ts (refuses_nesting_past_the_depth_cap), src/__tests__/unattended.test.ts (deep_nesting_denies_when_unattended, fatal_error_denies_when_unattended)\n\nReuse: unattended.test.ts already spawns dist/index.cjs with WARDEN_UNATTENDED set in the test env - follow that existing spawn pattern for both unattended tests.\n\nContract (verbatim from PRD):\n- Brace nesting of depth 500 returns `ask` with reason `unparseable command` and no `fatal` text on `dist/index.cjs`.\n- The same command with `WARDEN_UNATTENDED=1` returns `deny`, exit code 2.\n- Depth 150 still evaluates normally (a `sudo` inside it is denied).\n- A forced fatal error (a test hook or a mock that throws) with `WARDEN_UNATTENDED=1` gives `deny` with exit code 2, and without it gives `ask` with exit code 0 (as today).\n\nDetails:\n- refuses_nesting_past_the_depth_cap: in-process test of parseCommand at depth 150 (normal evaluation, sudo denied) and depth 500 (parse-error result).\n- deep_nesting_denies_when_unattended: spawn test of dist/index.cjs; brace depth 500 (3191 bytes) gives ask/no fatal text without WARDEN_UNATTENDED; with WARDEN_UNATTENDED=1 gives deny, exit code 2.\n- fatal_error_denies_when_unattended: spawn test sending raw stdin `null` (throws at `input.hook_event_name`, reaches the fatal handler): without WARDEN_UNATTENDED gives ask, exit code 0 (today's behavior); with WARDEN_UNATTENDED=1 gives deny, exit code 2. No test hook is needed - the null-stdin case reaches the fatal handler on its own.\n\nAcceptance criteria:\n- `pnpm run test src/__tests__/unattended.test.ts -t deep_nesting_denies_when_unattended` fails on the unmodified code.\n\nVerify: run `pnpm run test src/__tests__/unattended.test.ts -t deep_nesting_denies_when_unattended` and `pnpm run test src/__tests__/parser.test.ts -t refuses_nesting_past_the_depth_cap` and `pnpm run test src/__tests__/unattended.test.ts -t fatal_error_denies_when_unattended`; confirm each fails against the current, unmodified source (the depth guard and fatal-handler change land in later tasks).",
-      "files": [
-        "src/__tests__/parser.test.ts",
-        "src/__tests__/unattended.test.ts"
-      ],
-      "estimated_tokens": 71855,
-      "est_context_peak": 91855,
-      "model": "sonnet",
-      "tier_reason": "test_port",
-      "qwen_eligible": false,
-      "qwen_excluded_reason": "files",
-      "id": "1",
-      "status": "completed",
-      "usage_at_start": 209978,
-      "calls_at_start": 36,
-      "started_at": 1798046017,
-      "attempts": [
-        {
-          "outcome": "completed",
-          "model": "sonnet",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": null,
-          "implementor": "claude",
-          "preflight_outcome": null,
-          "qwen_excluded_reason": "files"
-        }
-      ],
-      "usage_at_done": 292218,
-      "calls_at_done": 99,
-      "done_at": 1798046601
-    },
-    {
-      "name": "Add MAX_NESTING_DEPTH depth-cap scan to parseCommand",
-      "description": "Add MAX_NESTING_DEPTH and the iterative scan in parseCommand (depends on: previous task)\n\nLocation: src/parser.ts, line 735 (parseCommand, before `parse(preprocessed)`); src/write-scope.ts (writeScopeDeny); src/types.ts (result type carrying the new flag)\n\nReuse: the existing parseError result shape in src/parser.ts (parseError: true, no commands) - the depth-cap result reuses that same shape plus a new tooDeep flag; the existing yolo/skip-permissions short-circuit paths in write-scope.ts that writeScopeDeny already special-cases.\n\nPremise: `evaluate` already turns a parseError result into `ask` with reason `unparseable command`, and the unattended conversion (`ask` to `deny`, src/index.ts line 300) already runs on that normal result path. Re-verify this before wiring the depth-cap result through the same path.\n\nContract (verbatim from PRD):\n- In parseCommand (src/parser.ts, line 735), before parse(preprocessed), run an iterative scan of input that tracks the current and maximum nesting of (, { and [. No recursion. When the maximum is above MAX_NESTING_DEPTH (200), return the same result as a parse error (parseError: true, no commands). Clamp the running depth at 0 on every closer.\n- The scan can be bypassed (quoted or case closers, nested if), so parseCommand also catches RangeError around parse and walkNode and returns the same too-deep result.\n- Mark the result (tooDeep: true).\n- For it, writeScopeDeny returns a breach when armed (today it returns null on parseError); neither session yolo nor skip-permissions may turn it into allow: return deny for those.\n- Add one test for each (the depth-guard behaviors listed above).\n\nDetails:\n- MAX_NESTING_DEPTH = 200.\n- The depth scan counts brackets inside quotes and heredocs too (accepted risk, per PRD: a long JSON heredoc nested deeper than 200 also asks).\n- Wrap the parse(preprocessed) and walkNode call(s) in a try/catch for RangeError, returning the same tooDeep result on catch.\n\nAcceptance criteria:\n- `pnpm run test src/__tests__/parser.test.ts -t refuses_nesting_past_the_depth_cap` passes.\n\nVerify: run `pnpm run test src/__tests__/parser.test.ts -t refuses_nesting_past_the_depth_cap` and confirm it passes; also run the full parser test file to confirm depth-150 commands still evaluate normally (sudo denied) and no existing test regresses.",
-      "files": [
-        "src/parser.ts",
-        "src/write-scope.ts",
-        "src/types.ts"
-      ],
-      "blocked_by": [
-        1
-      ],
-      "estimated_tokens": 72211,
-      "est_context_peak": 92211,
-      "model": "sonnet",
-      "tier_reason": "default",
-      "qwen_eligible": false,
-      "qwen_excluded_reason": "files",
-      "id": "2",
-      "status": "completed",
-      "usage_at_start": 292597,
-      "calls_at_start": 100,
-      "started_at": 1798046605,
-      "attempts": [
-        {
-          "outcome": "completed",
-          "model": "sonnet",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": null,
-          "implementor": "claude",
-          "preflight_outcome": null,
-          "qwen_excluded_reason": "files"
-        }
-      ],
-      "usage_at_done": 293103,
-      "calls_at_done": 101,
-      "done_at": 1798046624
-    },
-    {
-      "name": "Deny instead of ask on fatal error when unattended",
-      "description": "Add the unattended branch to the main().catch handler in src/index.ts and the CHANGELOG line (depends on: previous task)\n\nLocation: src/index.ts, main().catch handler (same function currently always answering ask with exit code 0, line 363); CHANGELOG.md\n\nReuse: the existing normal deny path's output shape - write the deny output with permissionDecision: 'deny', write the message to stderr, and exit with code 2, exactly as that path does.\n\nContract (verbatim from PRD):\n- In the main().catch handler in src/index.ts, when WARDEN_UNATTENDED is 1 or true, answer deny instead of ask: write the deny output with permissionDecision: 'deny', write the message to stderr, and exit with code 2, as the normal deny path does.\n- The reason ends with `[unattended: ask not answerable, denied - allowlist to permit]`, the same wording the normal path adds, with a plain hyphen where that path has a dash (the difference is intended).\n- CHANGELOG [Unreleased] ### Fixed: `- **parser**: refuse command nesting deeper than 200 levels before parsing, and deny fatal errors when running unattended`.\n\nDetails:\n- Without WARDEN_UNATTENDED set, the fatal handler keeps today's behavior: ask, exit code 0.\n- This branch must fire for both the depth-cap fatal path (guarded by task 2, if the scan is ever bypassed into a genuine RangeError) and any other fatal error reaching main().catch (e.g. a forced throw from null stdin).\n\nAcceptance criteria:\n- A forced fatal error (a test hook or a mock that throws) with WARDEN_UNATTENDED=1 gives deny with exit code 2, and without it gives ask with exit code 0 (as today).\n- `pnpm run build && pnpm run test src/__tests__/unattended.test.ts src/__tests__/parser.test.ts src/__tests__/parser-completeness.test.ts` passes.\n\nVerify: run `pnpm run build && pnpm run test src/__tests__/unattended.test.ts src/__tests__/parser.test.ts src/__tests__/parser-completeness.test.ts` and confirm it passes, including the two unattended tests added in task 1.",
-      "files": [
-        "src/index.ts",
-        "CHANGELOG.md"
-      ],
-      "blocked_by": [
-        2
-      ],
-      "estimated_tokens": 72385,
-      "est_context_peak": 92385,
-      "model": "sonnet",
-      "tier_reason": "default",
-      "qwen_eligible": false,
-      "qwen_excluded_reason": "files",
-      "id": "3",
-      "status": "completed",
-      "usage_at_start": 293428,
-      "calls_at_start": 102,
-      "started_at": 1798046631,
-      "attempts": [
-        {
-          "outcome": "completed",
-          "model": "sonnet",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": null,
-          "implementor": "claude",
-          "preflight_outcome": null,
-          "qwen_excluded_reason": "files"
-        }
-      ],
-      "usage_at_done": 294284,
-      "calls_at_done": 104,
-      "done_at": 1798046645
-    },
-    {
-      "name": "Rebuild dist for depth-cap and unattended-fatal fix",
-      "description": "Rebuild dist/ in a build: commit (depends on: previous task)\n\nLocation: dist/index.cjs (output of `pnpm run build`)\n\nReuse: the repo's existing build-then-commit pattern used by every prior dist-rebuild task in this PRD series (dev/bin/release-build / pnpm run build, then a dedicated `build:` commit).\n\nContract (verbatim from PRD):\n- Rebuild dist/ in a build: commit.\n\nAcceptance criteria:\n- `pnpm run build` followed by that commit leaves `git status --porcelain -- src dist` empty.\n\nVerify: run `pnpm run build`, then `git status --porcelain -- src dist` and confirm it prints nothing after the build: commit.",
-      "files": [
-        "dist/index.cjs"
-      ],
-      "blocked_by": [
-        3
-      ],
-      "estimated_tokens": 56703,
-      "est_context_peak": 76703,
-      "model": "sonnet",
-      "tier_reason": "default",
-      "qwen_eligible": true,
-      "id": "4",
-      "status": "completed",
-      "usage_at_start": 294676,
-      "calls_at_start": 105,
-      "started_at": 1798046651,
-      "attempts": [
-        {
-          "outcome": "completed",
-          "model": "sonnet",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": null,
-          "implementor": "claude",
-          "preflight_outcome": null
-        }
-      ],
-      "usage_at_done": 296280,
-      "calls_at_done": 110,
-      "done_at": 1798046669
-    },
-    {
-      "name": "[D1] src/index.ts",
-      "description": "Design: docs/dev/project-management/designs/00113-deny-fatal-errors-when-unattended-v1-rework-1-design.md\n\n### Contract\n\nCloses: R2, R3 (\ud83d\udd34 \u2014 a too-deep command must be `deny` under session yolo and skip-permissions).\n\n`src/index.ts`, new module-level helper, exact text:\n\n```ts\n/** A too-deep command must never become easier to run than today. */\nfunction tooDeepDenyReason(command: string): string {\n  const truncated = command.length > 80 ? command.slice(0, 77) + '...' : command;\n  return `BLOCKED: '${truncated}' nests deeper than the parser's depth cap; it cannot be evaluated, so yolo and skip-permissions cannot allow it.`;\n}\n```\n\n`src/index.ts`, `main()`: the guard goes **inside the Bash branch**, directly after `const parsed = parseCommand(command);` (line 203) and **before** the `commandPrivateHit` call on the next line. It must NOT be placed after the private-paths gate: `commandPrivateHit` fails closed on any parse error (`src/private-paths.ts:402`, `if (parsed.parseError) return true;`), a too-deep result carries `parseError: true`, and `emitPrivateDecision` then writes `ask` and exits at `src/index.ts:101-102` - so for any user with `privatePaths` configured the gate terminates the chain and a guard below it never runs, leaving session yolo at `ask` instead of the required `deny`. The guard is a deny and fires only when a bypass is active, so sitting above the private gate cannot weaken it. Final order: write-scope fence -> too-deep bypass guard -> private-paths gate. Exactly:\n\n```ts\n  // A too-deep command cannot be evaluated, so the three auto-allow\n  // short-circuits below would hand it to the host unchecked. Deny instead:\n  // PRD 00113 - \"neither session yolo nor skip-permissions may turn it into\n  // allow\". The attended, non-yolo path keeps today's ask -> unattended deny.\n  // Above the private-paths gate on purpose: that gate fails closed to `ask`\n  // on a parse error and exits, which would leave this guard unreachable.\n  if (\n    parsed.tooDeep === true\n    && (\n      input.permission_mode === 'bypassPermissions'\n      || process.env.WARDEN_YOLO === 'true'\n      || process.env.WARDEN_YOLO === '1'\n      || getYoloState(input.session_id) !== null\n    )\n  ) {\n    const reason = tooDeepDenyReason(command);\n    emitDeny(reason, {\n      hookSpecificOutput: {\n        hookEventName: 'PreToolUse',\n        permissionDecision: 'deny',\n        permissionDecisionReason: reason,\n      },\n    });\n  }\n```\n\nContract notes that bind the implementor:\n\n- The guard is **conditional on a bypass being active**. An attended session with no yolo state keeps the PRD's required behaviour: depth 500 returns `ask` with reason `unparseable command`, and `WARDEN_UNATTENDED=1` converts that to `deny` exit 2. Do not deny unconditionally - that breaks PRD must-have 1.\n- `getYoloState(input.session_id)` is already imported at `src/index.ts:7`; calling it here is one extra read of the same state the later block reads, and it must stay a plain truthiness test (`!== null`), independent of `yoloState.bypassDeny`, because a command that cannot be parsed cannot be classified as `deny` for `bypassDeny` to override.\n- Placement is after the write-scope fence (which keeps precedence) and **before** the private-paths gate and `bypassPermissions`, for the reachability reason above. Inside the Bash branch, `command` is already narrowed to a non-empty string, so no cast is needed.\n- `tooDeepDenyReason` is a near-clone of `write-scope.ts:350` and that is deliberate: the two reason strings are the only way a test can tell which code path denied (see the Test strategy note on `CLAUDE_UNATTENDED`). Do not merge them into one shared string this cycle.\n\nCloses: R5 (\ud83d\udfe0 \u2014 `tooDeep` is lost on nested parses).\n\n`src/parser.ts`: add `tooDeep?: boolean;` to the internal `WalkResult` type. At the `<shell> -c` recursion (line 495-497) replace\n\n```ts\n        if (innerResult.parseError) {\n          result.commands.push(parsed);\n```\n\nwith\n\n```ts\n        if (innerResult.parseError) {\n          if (innerResult.tooDeep) result.tooDeep = true;\n          result.commands.push(parsed);\n```\n\nand include the flag when `parseCommand` assembles its returned `ParseResult` from `result`: `...(result.tooDeep ? { tooDeep: true } : {})`. The outer result keeps `parseError: false` and keeps the wrapper command, so evaluation is unchanged; only the `tooDeep` marker now reaches `writeScopeDeny` and the `src/index.ts` guard above.\n\n**Reachability of this branch, and the matching invariant edit.** The top-level scan counts brackets inside quotes too, so a `sh -c '<500 brackets>'` is already caught by the pre-check at `src/parser.ts:781` and never reaches the recursion. The branch is reachable only when the inner body overflows **without** carrying 200+ brackets - the bypasses the PRD names, \"quoted or `case` closers, nested `if`\" - so the R5 test must use a deeply nested `if ... then ... fi` body, not a bracket pile. `src/types.ts:44` documents `tooDeep` as \"Always paired with `parseError: true`\"; this branch breaks that pairing, so `src/types.ts` joins Module placement and the comment becomes \"Paired with `parseError: true`, or with `parseError: false` when only a nested `-c` body was too deep.\"\n\nCloses: R7 (\ud83d\udfe0 \u2014 brackets inside shell comments downgrade a hard deny).\n\n`src/parser.ts`, `maxNestingDepth`: skip an unquoted comment. Inside the existing loop, before the bracket tests:\n\n```ts\n    if (ch === '#' && (i === 0 || input[i - 1] === ' ' || input[i - 1] === '\\t' || input[i - 1] === '\\n')) {\n      while (i < input.length && input[i] !== '\\n') i++;\n      continue;\n    }\n```\n\nQuotes and heredocs keep counting, exactly as the PRD's Risk section states; only `#`-comment text stops counting. The function keeps its name and signature (`function maxNestingDepth(input: string): number`).\n\n### Findings (verbatim)\n- \ud83d\udd34 src/index.ts:232: PRD requirement not built: a too-deep command must be `deny` under session yolo and skip-permissions, but only the armed write fence checks `tooDeep`. Probed on dist: `sudo id; echo '(((...'` with 201 parens was `deny` before the diff under session yolo and is now `allow`, so 201 quoted brackets defeat alwaysDeny. Under `bypassPermissions` and `WARDEN_YOLO` it exits 0 with no decision, not `deny`. Fix: deny `parsed.tooDeep` before the bypass, env-yolo and state-yolo short-circuits, and test all three. Attended deny becoming ask for depth 201-450 follows the PRD text (found by: ALICE, BLAKE)\n",
-      "model": "sonnet",
-      "id": "5",
-      "status": "pending"
-    },
-    {
-      "name": "[D1] src/index.ts",
-      "description": "Design: docs/dev/project-management/designs/00113-deny-fatal-errors-when-unattended-v1-rework-1-design.md\n\n### Contract\n\nCloses: R2, R3 (\ud83d\udd34 \u2014 a too-deep command must be `deny` under session yolo and skip-permissions).\n\n`src/index.ts`, new module-level helper, exact text:\n\n```ts\n/** A too-deep command must never become easier to run than today. */\nfunction tooDeepDenyReason(command: string): string {\n  const truncated = command.length > 80 ? command.slice(0, 77) + '...' : command;\n  return `BLOCKED: '${truncated}' nests deeper than the parser's depth cap; it cannot be evaluated, so yolo and skip-permissions cannot allow it.`;\n}\n```\n\n`src/index.ts`, `main()`: the guard goes **inside the Bash branch**, directly after `const parsed = parseCommand(command);` (line 203) and **before** the `commandPrivateHit` call on the next line. It must NOT be placed after the private-paths gate: `commandPrivateHit` fails closed on any parse error (`src/private-paths.ts:402`, `if (parsed.parseError) return true;`), a too-deep result carries `parseError: true`, and `emitPrivateDecision` then writes `ask` and exits at `src/index.ts:101-102` - so for any user with `privatePaths` configured the gate terminates the chain and a guard below it never runs, leaving session yolo at `ask` instead of the required `deny`. The guard is a deny and fires only when a bypass is active, so sitting above the private gate cannot weaken it. Final order: write-scope fence -> too-deep bypass guard -> private-paths gate. Exactly:\n\n```ts\n  // A too-deep command cannot be evaluated, so the three auto-allow\n  // short-circuits below would hand it to the host unchecked. Deny instead:\n  // PRD 00113 - \"neither session yolo nor skip-permissions may turn it into\n  // allow\". The attended, non-yolo path keeps today's ask -> unattended deny.\n  // Above the private-paths gate on purpose: that gate fails closed to `ask`\n  // on a parse error and exits, which would leave this guard unreachable.\n  if (\n    parsed.tooDeep === true\n    && (\n      input.permission_mode === 'bypassPermissions'\n      || process.env.WARDEN_YOLO === 'true'\n      || process.env.WARDEN_YOLO === '1'\n      || getYoloState(input.session_id) !== null\n    )\n  ) {\n    const reason = tooDeepDenyReason(command);\n    emitDeny(reason, {\n      hookSpecificOutput: {\n        hookEventName: 'PreToolUse',\n        permissionDecision: 'deny',\n        permissionDecisionReason: reason,\n      },\n    });\n  }\n```\n\nContract notes that bind the implementor:\n\n- The guard is **conditional on a bypass being active**. An attended session with no yolo state keeps the PRD's required behaviour: depth 500 returns `ask` with reason `unparseable command`, and `WARDEN_UNATTENDED=1` converts that to `deny` exit 2. Do not deny unconditionally - that breaks PRD must-have 1.\n- `getYoloState(input.session_id)` is already imported at `src/index.ts:7`; calling it here is one extra read of the same state the later block reads, and it must stay a plain truthiness test (`!== null`), independent of `yoloState.bypassDeny`, because a command that cannot be parsed cannot be classified as `deny` for `bypassDeny` to override.\n- Placement is after the write-scope fence (which keeps precedence) and **before** the private-paths gate and `bypassPermissions`, for the reachability reason above. Inside the Bash branch, `command` is already narrowed to a non-empty string, so no cast is needed.\n- `tooDeepDenyReason` is a near-clone of `write-scope.ts:350` and that is deliberate: the two reason strings are the only way a test can tell which code path denied (see the Test strategy note on `CLAUDE_UNATTENDED`). Do not merge them into one shared string this cycle.\n\nCloses: R5 (\ud83d\udfe0 \u2014 `tooDeep` is lost on nested parses).\n\n`src/parser.ts`: add `tooDeep?: boolean;` to the internal `WalkResult` type. At the `<shell> -c` recursion (line 495-497) replace\n\n```ts\n        if (innerResult.parseError) {\n          result.commands.push(parsed);\n```\n\nwith\n\n```ts\n        if (innerResult.parseError) {\n          if (innerResult.tooDeep) result.tooDeep = true;\n          result.commands.push(parsed);\n```\n\nand include the flag when `parseCommand` assembles its returned `ParseResult` from `result`: `...(result.tooDeep ? { tooDeep: true } : {})`. The outer result keeps `parseError: false` and keeps the wrapper command, so evaluation is unchanged; only the `tooDeep` marker now reaches `writeScopeDeny` and the `src/index.ts` guard above.\n\n**Reachability of this branch, and the matching invariant edit.** The top-level scan counts brackets inside quotes too, so a `sh -c '<500 brackets>'` is already caught by the pre-check at `src/parser.ts:781` and never reaches the recursion. The branch is reachable only when the inner body overflows **without** carrying 200+ brackets - the bypasses the PRD names, \"quoted or `case` closers, nested `if`\" - so the R5 test must use a deeply nested `if ... then ... fi` body, not a bracket pile. `src/types.ts:44` documents `tooDeep` as \"Always paired with `parseError: true`\"; this branch breaks that pairing, so `src/types.ts` joins Module placement and the comment becomes \"Paired with `parseError: true`, or with `parseError: false` when only a nested `-c` body was too deep.\"\n\nCloses: R7 (\ud83d\udfe0 \u2014 brackets inside shell comments downgrade a hard deny).\n\n`src/parser.ts`, `maxNestingDepth`: skip an unquoted comment. Inside the existing loop, before the bracket tests:\n\n```ts\n    if (ch === '#' && (i === 0 || input[i - 1] === ' ' || input[i - 1] === '\\t' || input[i - 1] === '\\n')) {\n      while (i < input.length && input[i] !== '\\n') i++;\n      continue;\n    }\n```\n\nQuotes and heredocs keep counting, exactly as the PRD's Risk section states; only `#`-comment text stops counting. The function keeps its name and signature (`function maxNestingDepth(input: string): number`).\n\n### Findings (verbatim)\n- \ud83d\udd34 src/index.ts:382: Simplify: the `WARDEN_UNATTENDED` `'true'`/`'1'` test is now written twice (also src/index.ts:315). Extract `isUnattended()` and use it in both places (found by: ALICE, BLAKE)\n\n**Merge note.** This row's severity comes from Blake's \ud83d\udd34 session-yolo finding, while its text is Alice's \ud83d\udfe1 `isUnattended()` dedupe - `consolidate_findings.py` merged two unrelated findings after citation-suffix stripping. The critical half is fixed by task 5 under the contract above. What is left for this task is the \ud83d\udfe1 half: extract one `isUnattended()` helper and use it at both `src/index.ts:315` and `:382`.\n",
-      "model": "sonnet",
-      "id": "6",
-      "status": "pending"
-    },
-    {
-      "name": "[D1] src/__tests__/",
-      "description": "### Findings (verbatim)\n- \ud83d\udfe0 src/__tests__/parser.test.ts:1211: The depth-150 test puts `sudo` after the braces, not inside them, checks only that it was parsed (not denied), and passes on the pre-change code. No test pins the 200/201 boundary, so any cap from 150 to 499 passes. Put `sudo` inside the nesting, assert `deny`, and add 200 and 201 cases (found by: ALICE, BLAKE, BOB)\n- \ud83d\udfe1 src/__tests__/unattended.test.ts:805: The dist spawn tests use depth 50000 instead of the PRD's depth 500, and do not assert reason `unparseable command`. The fatal-handler test does not assert the required `[unattended: ask not answerable, denied - allowlist to permit]` suffix. The `RangeError` mock test reaches only the `parse` catch, never the `walkNode` catch (found by: ALICE, BOB)\n- \ud83d\udfe0 src/__tests__/unattended.test.ts:118: The spec says \"Add one test for each\" for the armed write-scope breach, session yolo and skip-permissions on a too-deep result. None of the three exists (no test outside `parser.test.ts` refers to `tooDeep` or the too-deep reason), which is why the two criticals pass the suite (found by: BLAKE)\n- \ud83d\udfe0 src/__tests__/unattended.test.ts:122: The spawn tests substitute 50,000 adjacent braces for the required depth-500 command. Use the specified nested shell fixture and assert `unparseable command`, exit status and absence of fatal text in stderr. (found by: BOB)\n",
-      "model": "sonnet",
-      "id": "7",
-      "status": "pending"
-    },
-    {
-      "name": "[D1] src/parser.ts",
-      "description": "### Findings (verbatim)\n- \ud83d\udfe0 src/parser.ts:496: `tooDeep` is lost on nested parses. `bash -c '<inner>'` whose inner parse hits `RangeError` takes the generic `parseError` branch, pushes the wrapper and drops the flag. Probed with quoted closers at depth 1000 and `echo x > /etc/passwd`: armed fence plus `bypassPermissions` was `ask` before the diff and now gives no output, rc 0, so the out-of-scope write runs. Fix: propagate `tooDeep` to the outer result, check the other inner-parse sites (src/subcommand-runner.ts:200, src/subcommand-runner.ts:443, src/subcommand-runner.ts:494), and add a regression test (found by: ALICE)\n- \ud83d\udfe0 src/parser.ts:755: A 216-character command downgrades a hard deny. The depth scan counts brackets in shell comments, so `sudo rm -rf / #` plus 201 `(` gives ask (previous dist: deny) and, under session yolo, allow (previous dist: deny). This breaks \"A too-deep command must never become easier to run than today\". The spec accepts counting inside quotes and heredocs, but not this downgrade. The yolo fix above closes the allow path; the attended deny-to-ask needs comment handling or a spec decision (found by: BLAKE)\n",
-      "model": "sonnet",
-      "id": "8",
-      "status": "pending"
-    },
-    {
-      "name": "[D1] src/write-scope.ts",
-      "description": "### Findings (verbatim)\n- \ud83d\udfe0 src/write-scope.ts:498: No test covers `writeScopeDeny` returning a breach for a too-deep command, although the PRD says to add one test for each such behavior. Removing the `if (parsed.tooDeep)` line would fail no test in the diff (found by: ALICE)\n- \ud83d\udfe0 src/write-scope.ts:498: The PRD requires separate denial tests for armed write scope, session yolo and skip-permissions. None was added. Add one regression test per mode. (found by: BOB)\n",
-      "model": "sonnet",
-      "id": "9",
-      "status": "pending"
-    },
-    {
-      "name": "[D1] dist/index.cjs",
-      "description": "### Findings (verbatim)\n- \ud83d\udfe0 dist/index.cjs:13660: The new `tooDeep` decision sits behind the armed-state check. Verify the hook returns `deny`, exit 2, separately with session yolo and skip-permissions active while write scope is disarmed. (found by: BOB)\n",
-      "model": "sonnet",
-      "id": "10",
-      "status": "pending"
-    }
-  ],
-  "work_start_sha": "3775cc74c73ae4c41ff53b173b8dd344f4b59d8b",
-  "review_lenses": {
-    "consensus": "done",
-    "blind": "done",
-    "doubt": "done",
-    "ui": "failed"
-  },
-  "doubts_rubric_verdicts": [
-    {
-      "rule_id": "D1",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D2",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D3",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D4",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D5",
-      "verdict": "pass"
-    }
-  ],
-  "deferred_decisions": [
-    {
-      "cycle": 1,
-      "type": "critical-audit",
-      "issue": "PRD requirement not built: a too-deep command must be deny under session yolo and skip-permissions, but only the armed write fence checks tooDeep (src/index.ts:232)",
-      "severity": "critical",
-      "consensus": "2/3",
-      "action": "fixed in cycle 1 rework",
-      "reason": "Critical severity, always recorded; a CRITICAL blocks until it is fixed"
-    },
-    {
-      "cycle": 1,
-      "type": "critical-audit",
-      "issue": "Session yolo / bypassPermissions short-circuit precedes the tooDeep check (merged row R3, src/index.ts:382)",
-      "severity": "critical",
-      "consensus": "2/3",
-      "action": "fixed in cycle 1 rework",
-      "reason": "Critical severity, always recorded; same defect as R2, fixed together"
-    }
-  ],
-  "autonomous_decisions": [
-    {
-      "issue": "Thirteen single-voice medium/low findings (R12-R24) discarded per the single-voice rule; recorded in the settled-decisions ledger",
-      "severity": "medium",
-      "cycle": 1,
-      "action": "discarded",
-      "reason": "single-voice [1/3] medium or low never becomes a task"
-    },
-    {
-      "issue": "Thirteen single-voice medium/low findings (R12-R24) discarded per the single-voice rule; recorded in the settled-decisions ledger",
-      "severity": "medium",
-      "cycle": 1,
-      "action": "discarded",
-      "reason": "single-voice 1/3 medium or low never becomes a task"
-    },
-    {
-      "issue": "Carl (gemini via copilot) failed both dispatches: model gemini-3.8-flash unavailable",
-      "severity": "low",
-      "cycle": 1,
-      "action": "continued with three reviewers",
-      "reason": "graceful degradation; exit 1 is a runtime failure, not a permanent exit-4 latch, and the diff is CLI-only"
-    },
-    {
-      "cycle": 1,
-      "issue": "The depth-150 test puts `sudo` after the braces, not inside them, checks only that it was parsed (not denied), and passes on the pre-change code. No test pins the 200/201 boundary, so any cap from 150 to 499 passes. Put `sudo` inside the nesting, assert `deny`, and add 200 and 201 cases",
-      "severity": "high",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 1,
-      "issue": "PRD requirement not built: a too-deep command must be `deny` under session yolo and skip-permissions, but only the armed write fence checks `tooDeep`. Probed on dist: `sudo id; echo '(((...'` with 201 parens was `deny` before the diff under session yolo and is now `allow`, so 201 quoted brackets defeat alwaysDeny. Under `bypassPermissions` and `WARDEN_YOLO` it exits 0 with no decision, not `deny`. Fix: deny `parsed.tooDeep` before the bypass, env-yolo and state-yolo short-circuits, and test all three. Attended deny becoming ask for depth 201-450 follows the PRD text",
-      "severity": "critical",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 1,
-      "issue": "Simplify: the `WARDEN_UNATTENDED` `'true'`/`'1'` test is now written twice (also src/index.ts:315). Extract `isUnattended()` and use it in both places",
-      "severity": "critical",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 1,
-      "issue": "The dist spawn tests use depth 50000 instead of the PRD's depth 500, and do not assert reason `unparseable command`. The fatal-handler test does not assert the required `[unattended: ask not answerable, denied - allowlist to permit]` suffix. The `RangeError` mock test reaches only the `parse` catch, never the `walkNode` catch",
-      "severity": "medium",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 1,
-      "issue": "`tooDeep` is lost on nested parses. `bash -c '<inner>'` whose inner parse hits `RangeError` takes the generic `parseError` branch, pushes the wrapper and drops the flag. Probed with quoted closers at depth 1000 and `echo x > /etc/passwd`: armed fence plus `bypassPermissions` was `ask` before the diff and now gives no output, rc 0, so the out-of-scope write runs. Fix: propagate `tooDeep` to the outer result, check the other inner-parse sites (src/subcommand-runner.ts:200, src/subcommand-runner.ts:443, src/subcommand-runner.ts:494), and add a regression test",
-      "severity": "high",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 1,
-      "issue": "No test covers `writeScopeDeny` returning a breach for a too-deep command, although the PRD says to add one test for each such behavior. Removing the `if (parsed.tooDeep)` line would fail no test in the diff",
-      "severity": "high",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 1,
-      "issue": "A 216-character command downgrades a hard deny. The depth scan counts brackets in shell comments, so `sudo rm -rf / #` plus 201 `(` gives ask (previous dist: deny) and, under session yolo, allow (previous dist: deny). This breaks \"A too-deep command must never become easier to run than today\". The spec accepts counting inside quotes and heredocs, but not this downgrade. The yolo fix above closes the allow path; the attended deny-to-ask needs comment handling or a spec decision",
-      "severity": "high",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 1,
-      "issue": "The spec says \"Add one test for each\" for the armed write-scope breach, session yolo and skip-permissions on a too-deep result. None of the three exists (no test outside `parser.test.ts` refers to `tooDeep` or the too-deep reason), which is why the two criticals pass the suite",
-      "severity": "high",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 1,
-      "issue": "The PRD requires separate denial tests for armed write scope, session yolo and skip-permissions. None was added. Add one regression test per mode.",
-      "severity": "high",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 1,
-      "issue": "The spawn tests substitute 50,000 adjacent braces for the required depth-500 command. Use the specified nested shell fixture and assert `unparseable command`, exit status and absence of fatal text in stderr.",
-      "severity": "high",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 1,
-      "issue": "The new `tooDeep` decision sits behind the armed-state check. Verify the hook returns `deny`, exit 2, separately with session yolo and skip-permissions active while write scope is disarmed.",
-      "severity": "high",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    }
-  ],
-  "rework_task_ids": [
-    "5",
-    "6",
-    "7",
-    "8",
-    "9",
-    "10"
-  ]
+  "contract_card": "step: PRD 00113 stalled at the review cap (cycle 2 of cap 2, 4 unresolved CRITICALs) and moved to prds/hold/; custody recorded (op_id 0ff4c7760ef0, range 3775cc7..86b37cd, critical-on-master marker set); 7 triage hold stubs minted (00170-00176) | invariants: phase/next_phase \"build\" written by `autopilot stall`'s own reset - do NOT re-run phase-done; the batch keeps draining; a push from this checkout is blocked by guard_push_on_critical.py until an attended `autopilot custody resolve --prd 00113-deny-fatal-errors-when-unattended-v1 --choice <revert|branch-and-revert|accept>` closes the custody | next: fresh session enters the build gate at Phase 0, which handles the pending custody (attended only; loop mode leaves the commits local) and then selects the next PRD from backlog/"
 }
