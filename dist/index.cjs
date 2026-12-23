@@ -16993,6 +16993,9 @@ function emitDeny(reason, output) {
     }
   }
 }
+function isUnattended() {
+  return process.env.WARDEN_UNATTENDED === "true" || process.env.WARDEN_UNATTENDED === "1";
+}
 function tooDeepDenyReason(command) {
   const truncated = command.length > 80 ? command.slice(0, 77) + "..." : command;
   return `BLOCKED: '${truncated}' nests deeper than the parser's depth cap; it cannot be evaluated, so yolo and skip-permissions cannot allow it.`;
@@ -17200,7 +17203,7 @@ async function main() {
       process.exit(0);
     }
   }
-  if (result.decision === "ask" && (process.env.WARDEN_UNATTENDED === "true" || process.env.WARDEN_UNATTENDED === "1")) {
+  if (result.decision === "ask" && isUnattended()) {
     result = {
       ...result,
       decision: "deny",
@@ -17258,7 +17261,7 @@ ${systemMessage}` : systemMessage;
 }
 main().catch((err) => {
   const msg = `[warden] fatal: ${err?.message ?? err}`;
-  if (process.env.WARDEN_UNATTENDED === "true" || process.env.WARDEN_UNATTENDED === "1") {
+  if (isUnattended()) {
     const reason = `${msg} [unattended: ask not answerable, denied - allowlist to permit]`;
     const output2 = {
       hookSpecificOutput: {
