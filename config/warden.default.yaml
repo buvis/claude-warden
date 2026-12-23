@@ -165,13 +165,16 @@ notifyOnDeny: true
 # built-in argument checks for that command). A project rule can only narrow,
 # never widen, what user or default config allows.
 #
-# A `default:` you write here for a command that also has a built-in rule
-# caps every one of that command's built-in allow argPatterns at your
-# default - not just the arguments you're writing the rule for. For example,
-# a rule for "npm" with `default: ask` and no `override: true` turns
-# "npm install" and "npm test" from allow into ask too, because they match
-# only the built-in rule's own argPatterns. To add one exception without
-# capping the rest, write an argPattern for it and leave `default` out.
+# A `default: deny` or `default: ask` you write here for a command that also
+# has a built-in rule caps every one of that command's built-in allow
+# argPatterns at your default - not just the arguments you're writing the
+# rule for. For example, a rule for "npm" with `default: ask` and no
+# `override: true` turns "npm install" and "npm test" from allow into ask
+# too, because they match only the built-in rule's own argPatterns. The same
+# default also raises a built-in `ask` argPattern up to `deny`. A
+# `default: allow` caps nothing - it can only widen with `override: true`.
+# To add one exception without capping the rest, write an argPattern for it
+# and leave `default` out.
 #
 # IMPORTANT: Rules are matched by the command being executed, not by arguments.
 # For example, when Claude runs `python -c "import foo"`, warden looks up rules
