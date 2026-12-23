@@ -12164,6 +12164,7 @@ var DEFAULT_CONFIG = {
   trustedRemotes: [],
   targetPolicies: [],
   layers: [{
+    builtin: true,
     alwaysAllow: [
       // Read-only file operations
       "cat",
@@ -16237,7 +16238,7 @@ function collectMergedRule(cmd, config) {
   for (const layer of config.layers) {
     const rule = layer.rules.find((r) => commandMatchesName(cmd, r.command));
     if (rule) {
-      matching.push({ rule, fromProject: !!layer.fromProject });
+      matching.push({ rule, fromProject: !!layer.fromProject, fromBuiltin: !!layer.builtin });
       if (rule.override) break;
     }
   }
@@ -16245,14 +16246,16 @@ function collectMergedRule(cmd, config) {
   const mergedPatterns = [];
   let mergedDefault;
   let mergedDefaultFromProject = false;
-  for (const { rule, fromProject } of matching) {
+  let mergedDefaultFromBuiltin = false;
+  for (const { rule, fromProject, fromBuiltin } of matching) {
     for (const p of rule.argPatterns ?? []) {
-      mergedPatterns.push(fromProject ? { ...p, fromProject: true } : p);
+      mergedPatterns.push(fromProject ? { ...p, fromProject: true } : fromBuiltin ? { ...p, fromBuiltin: true } : p);
     }
     if (rule.default !== void 0) {
       if (mergedDefault === void 0 || DECISION_RANK[rule.default] > DECISION_RANK[mergedDefault]) {
         mergedDefault = rule.default;
         mergedDefaultFromProject = fromProject || !!rule.defaultFromProject;
+        mergedDefaultFromBuiltin = fromBuiltin || !!rule.defaultFromBuiltin;
       }
     }
   }
@@ -16260,6 +16263,7 @@ function collectMergedRule(cmd, config) {
     command: matching[0].rule.command,
     default: mergedDefault,
     defaultFromProject: mergedDefaultFromProject,
+    defaultFromBuiltin: mergedDefaultFromBuiltin,
     argPatterns: mergedPatterns
   };
 }
@@ -16280,11 +16284,11 @@ function matchesPattern(pattern, args, argsJoined) {
 function resolveUserDecision(rule, args, argsJoined) {
   let winner = null;
   for (const pattern of rule.argPatterns ?? []) {
-    if (pattern.fromProject || !matchesPattern(pattern, args, argsJoined)) continue;
+    if (pattern.fromProject || pattern.fromBuiltin || !matchesPattern(pattern, args, argsJoined)) continue;
     if (!winner || DECISION_RANK[pattern.decision] > DECISION_RANK[winner.decision]) winner = pattern;
   }
   if (winner) return winner.decision;
-  if (rule.default !== void 0 && !rule.defaultFromProject) return rule.default;
+  if (rule.default !== void 0 && !rule.defaultFromProject && !rule.defaultFromBuiltin) return rule.default;
   return void 0;
 }
 function evaluateRule(cmd, rule) {
@@ -16294,6 +16298,16 @@ function evaluateRule(cmd, rule) {
   for (const pattern of rule.argPatterns ?? []) {
     if (!matchesPattern(pattern, args, argsJoined)) continue;
     if (!winner || DECISION_RANK[pattern.decision] > DECISION_RANK[winner.decision]) winner = pattern;
+  }
+  if (winner?.fromBuiltin && rule.default !== void 0 && !rule.defaultFromBuiltin && DECISION_RANK[rule.default] > DECISION_RANK[winner.decision]) {
+    return {
+      command,
+      args,
+      decision: rule.default,
+      reason: "needs review",
+      matchedRule: `${command}:default`,
+      ...rule.defaultFromProject && { fromProjectConfig: true }
+    };
   }
   if (winner?.fromProject) {
     const userDecision = resolveUserDecision(rule, args, argsJoined);
