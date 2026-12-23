@@ -9,6 +9,7 @@
 
 ### Fixed
 
+- **review-decisions**: include yolo runs and ignore nested allow details when looking for dangerous allows
 - **package**: ship the slash commands in the npm package
 - **parser**: refuse command nesting deeper than 200 levels before parsing, and deny fatal errors when running unattended
 - **parser**: a too-deep command is now denied, not allowed or passed through, under session yolo, `bypassPermissions`, and `WARDEN_YOLO`; the depth cap now survives a nested `<shell> -c "..."` body and a wrapped-runner (xargs, timeout, and similar) shell body, and an unquoted `#` comment's brackets no longer count toward the depth cap
