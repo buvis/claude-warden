@@ -135,7 +135,41 @@ describe('yolo', () => {
     });
 
     it('returns null for invalid duration', () => {
-      expect(parseYoloCommand('echo __WARDEN_YOLO_ACTIVATE__:abc')).toBeNull();
+      const cmd = parseYoloCommand('echo __WARDEN_YOLO_ACTIVATE__:abc');
+      expect(cmd!.action).toBe('invalid');
+    });
+
+    it('rejects_zero_duration', () => {
+      for (const param of [':0m', ':0']) {
+        const cmd = parseYoloCommand(`echo __WARDEN_YOLO_ACTIVATE__${param}`);
+        expect(cmd).toEqual({ action: 'invalid', durationMinutes: null, error: expect.any(String) });
+      }
+    });
+
+    it('rejects_unparseable_durations_with_a_reason', () => {
+      for (const param of [':abc', ':5h', ':-5m', ':1.5m', ':1441m', ':999999999999m']) {
+        const cmd = parseYoloCommand(`echo __WARDEN_YOLO_ACTIVATE__${param}`);
+        expect(cmd).toEqual({ action: 'invalid', durationMinutes: null, error: expect.any(String) });
+      }
+    });
+
+    it('accepts_bounded_durations_and_session', () => {
+      const cases: [string, number | null][] = [
+        [':1m', 1],
+        [':30', 30],
+        [':30m', 30],
+        [':1440m', 1440],
+        [':session', null],
+      ];
+      for (const [param, expected] of cases) {
+        const cmd = parseYoloCommand(`echo __WARDEN_YOLO_ACTIVATE__${param}`);
+        expect(cmd).toEqual({ action: 'activate', durationMinutes: expected });
+      }
+    });
+
+    it('rejects shell metacharacters in parameter as non-yolo command', () => {
+      expect(parseYoloCommand('echo __WARDEN_YOLO_ACTIVATE__:;reboot')).toBeNull();
+      expect(parseYoloCommand('echo __WARDEN_YOLO_ACTIVATE__:$(reboot)')).toBeNull();
     });
 
     it('handles extra whitespace', () => {
