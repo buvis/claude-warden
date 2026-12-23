@@ -7,6 +7,8 @@ const MAX_DETAILS = 50;
 const MAX_DETAIL_ARGS = 10;
 const MAX_DETAIL_ARG_LENGTH = 100;
 const MAX_REASON_LENGTH = 2000;
+const MAX_DETAIL_COMMAND_LENGTH = 500;
+const MAX_DETAIL_MATCHED_RULE_LENGTH = 200;
 const STALE_LOCK_MS = 10 * 1000;
 const EEXIST = 'EEXIST';
 
@@ -89,20 +91,33 @@ function boundDetails(details: CommandEvalDetail[]): { details: CommandEvalDetai
   const ordered = [...deny, ...ask];
   const kept = ordered.slice(0, MAX_DETAILS).map(d => ({
     ...d,
+    command: d.command.slice(0, MAX_DETAIL_COMMAND_LENGTH),
     args: d.args.slice(0, MAX_DETAIL_ARGS).map(a => a.slice(0, MAX_DETAIL_ARG_LENGTH)),
     reason: typeof d.reason === 'string' ? d.reason.slice(0, MAX_REASON_LENGTH) : d.reason,
+    ...(typeof d.matchedRule === 'string' ? { matchedRule: d.matchedRule.slice(0, MAX_DETAIL_MATCHED_RULE_LENGTH) } : {}),
   }));
   return { details: kept, truncated: ordered.length - kept.length };
 }
 
 export function rotateIfNeeded(logPath: string): void {
   const lockPath = logPath + '.lock';
+  const takeoverPath = lockPath + '.takeover';
   let lockFd: number | null = null;
+  let takeoverFd: number | null = null;
   try {
     try {
       lockFd = openSync(lockPath, 'wx');
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== EEXIST) throw err;
+      // Stale-lock takeover must be atomic: two hooks can both see the same
+      // stale lock, so only the one that wins this second `wx` file may
+      // unlink and recreate it - the loser returns without rotating.
+      try {
+        takeoverFd = openSync(takeoverPath, 'wx');
+      } catch (takeoverErr) {
+        if ((takeoverErr as NodeJS.ErrnoException).code === EEXIST) return;
+        throw takeoverErr;
+      }
       if (Date.now() - statSync(lockPath).mtimeMs > STALE_LOCK_MS) {
         unlinkSync(lockPath);
         lockFd = openSync(lockPath, 'wx');
@@ -118,6 +133,14 @@ export function rotateIfNeeded(logPath: string): void {
   } catch {
     // Audit rotation must never fail the hook, never wait on the lock.
   } finally {
+    if (takeoverFd !== null) {
+      try {
+        closeSync(takeoverFd);
+        unlinkSync(takeoverPath);
+      } catch {
+        // Best-effort cleanup only.
+      }
+    }
     if (lockFd !== null) {
       try {
         closeSync(lockFd);
