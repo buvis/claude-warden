@@ -16510,6 +16510,8 @@ init_parser2();
 // src/audit.ts
 var import_fs7 = require("fs");
 var MAX_LOG_SIZE = 5 * 1024 * 1024;
+var STALE_LOCK_MS = 10 * 1e3;
+var EEXIST = "EEXIST";
 function logPrivateDecision(config, entry) {
   if (!config.audit) return;
   const line = {
@@ -16528,12 +16530,33 @@ function logPrivateDecision(config, entry) {
   }
 }
 function rotateIfNeeded(logPath) {
+  const lockPath = logPath + ".lock";
+  let lockFd = null;
   try {
+    try {
+      lockFd = (0, import_fs7.openSync)(lockPath, "wx");
+    } catch (err) {
+      if (err.code !== EEXIST) throw err;
+      if (Date.now() - (0, import_fs7.statSync)(lockPath).mtimeMs > STALE_LOCK_MS) {
+        (0, import_fs7.unlinkSync)(lockPath);
+        lockFd = (0, import_fs7.openSync)(lockPath, "wx");
+      } else {
+        return;
+      }
+    }
     const stat = (0, import_fs7.statSync)(logPath);
     if (stat.size >= MAX_LOG_SIZE) {
       (0, import_fs7.renameSync)(logPath, logPath + ".1");
     }
   } catch {
+  } finally {
+    if (lockFd !== null) {
+      try {
+        (0, import_fs7.closeSync)(lockFd);
+        (0, import_fs7.unlinkSync)(lockPath);
+      } catch {
+      }
+    }
   }
 }
 

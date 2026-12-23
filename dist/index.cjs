@@ -16704,20 +16704,28 @@ function sendNotification(title, message, config) {
 var import_fs6 = require("fs");
 var MAX_LOG_SIZE = 5 * 1024 * 1024;
 var MAX_CMD_LENGTH = 500;
+var MAX_DETAILS = 50;
+var MAX_DETAIL_ARGS = 10;
+var MAX_DETAIL_ARG_LENGTH = 100;
+var MAX_REASON_LENGTH = 2e3;
+var STALE_LOCK_MS = 10 * 1e3;
+var EEXIST = "EEXIST";
 function logDecision(config, input, result, elapsedMs, yoloActive) {
   if (!config.audit) return;
   if (!config.auditAllowDecisions && result.decision === "allow") return;
   const cmd = input.tool_input?.command;
   const projectCliDetail = result.details.find((d) => d.matchedRule === "project-cli");
+  const bounded = result.decision !== "allow" ? boundDetails(result.details) : { details: [], truncated: 0 };
   const entry = {
     ts: (/* @__PURE__ */ new Date()).toISOString(),
     sid: input.session_id.slice(0, 12),
     cmd: typeof cmd === "string" ? cmd.slice(0, MAX_CMD_LENGTH) : "",
     decision: result.decision,
-    reason: result.reason,
-    details: result.decision !== "allow" ? result.details : [],
+    reason: typeof result.reason === "string" ? result.reason.slice(0, MAX_REASON_LENGTH) : result.reason,
+    details: bounded.details,
     yolo: yoloActive,
     elapsed_ms: elapsedMs,
+    ...bounded.truncated > 0 ? { details_truncated: bounded.truncated } : {},
     ...projectCliDetail ? { classification: "project-cli", path: projectCliDetail.realPath } : {}
   };
   try {
@@ -16743,13 +16751,46 @@ function logPrivateDecision(config, entry) {
   } catch {
   }
 }
+function boundDetails(details) {
+  const nonAllow = details.filter((d) => d.decision !== "allow");
+  const deny = nonAllow.filter((d) => d.decision === "deny");
+  const ask = nonAllow.filter((d) => d.decision !== "deny");
+  const ordered = [...deny, ...ask];
+  const kept = ordered.slice(0, MAX_DETAILS).map((d) => ({
+    ...d,
+    args: d.args.slice(0, MAX_DETAIL_ARGS).map((a) => a.slice(0, MAX_DETAIL_ARG_LENGTH)),
+    reason: typeof d.reason === "string" ? d.reason.slice(0, MAX_REASON_LENGTH) : d.reason
+  }));
+  return { details: kept, truncated: ordered.length - kept.length };
+}
 function rotateIfNeeded(logPath) {
+  const lockPath = logPath + ".lock";
+  let lockFd = null;
   try {
+    try {
+      lockFd = (0, import_fs6.openSync)(lockPath, "wx");
+    } catch (err) {
+      if (err.code !== EEXIST) throw err;
+      if (Date.now() - (0, import_fs6.statSync)(lockPath).mtimeMs > STALE_LOCK_MS) {
+        (0, import_fs6.unlinkSync)(lockPath);
+        lockFd = (0, import_fs6.openSync)(lockPath, "wx");
+      } else {
+        return;
+      }
+    }
     const stat = (0, import_fs6.statSync)(logPath);
     if (stat.size >= MAX_LOG_SIZE) {
       (0, import_fs6.renameSync)(logPath, logPath + ".1");
     }
   } catch {
+  } finally {
+    if (lockFd !== null) {
+      try {
+        (0, import_fs6.closeSync)(lockFd);
+        (0, import_fs6.unlinkSync)(lockPath);
+      } catch {
+      }
+    }
   }
 }
 
