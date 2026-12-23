@@ -585,10 +585,21 @@ function evaluateRule(cmd: ParsedCommand, rule: CommandRule): CommandEvalDetail 
     if (!winner || DECISION_RANK[pattern.decision] > DECISION_RANK[winner.decision]) winner = pattern;
   }
 
+  // A user `ask` pattern tied with a built-in `ask` pattern wins the strict
+  // `>` tie-break above by array order, but it carries no override intent -
+  // it resolves to the same decision the built-in pattern already had. Treat
+  // that tie as built-in-sourced for capping purposes, without `override:
+  // true`, so `default: deny` still caps it. Restricted to `ask`: a user
+  // `allow` pattern tied with a built-in `allow` pattern IS the user's
+  // intentional exception (the standard "default: deny except for X" shape)
+  // and must stay exempt from the cap.
+  const winnerTiedWithBuiltinAsk = !!winner && !winner.fromBuiltin && winner.decision === 'ask' &&
+    (rule.argPatterns ?? []).some(p => p !== winner && p.fromBuiltin && p.decision === 'ask' && matchesPattern(p, args, argsJoined));
+
   // A user or project default caps a winning built-in pattern. Patterns the
-  // user or project wrote are never capped here.
+  // user or project wrote are never capped here - except the tied-ask case above.
   if (
-    winner?.fromBuiltin && rule.default !== undefined && !rule.defaultFromBuiltin &&
+    (winner?.fromBuiltin || winnerTiedWithBuiltinAsk) && rule.default !== undefined && !rule.defaultFromBuiltin &&
     DECISION_RANK[rule.default] > DECISION_RANK[winner.decision]
   ) {
     return {

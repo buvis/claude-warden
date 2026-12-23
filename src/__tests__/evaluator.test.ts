@@ -605,6 +605,63 @@ describe('evaluator', () => {
       expect(evaluate(parseCommand('npm install'), config).decision).toBe('ask');
       expect(evaluate(parseCommand('npm some-unknown-cmd'), config).decision).toBe('ask');
     });
+
+    it('a user ask argPattern tied with the built-in ask pattern is still capped by default: deny (no override: true)', () => {
+      const userLayer: ConfigLayer = {
+        alwaysAllow: [],
+        alwaysDeny: [],
+        rules: [{
+          command: 'git',
+          default: 'deny',
+          argPatterns: [{ match: { argsMatch: ['push\\s+--force'] }, decision: 'ask' }],
+        }],
+      };
+      const config: WardenConfig = {
+        ...structuredClone(DEFAULT_CONFIG),
+        layers: [userLayer, DEFAULT_CONFIG.layers[0]],
+      };
+      // Without override: true, the tie with the built-in's own ask pattern for
+      // "push --force" carries no override intent, so default: deny still caps it.
+      expect(evaluate(parseCommand('git push --force'), config).decision).toBe('deny');
+    });
+
+    it('override: true on the tied ask pattern keeps ask (merging from the built-in layer stops entirely)', () => {
+      const userLayer: ConfigLayer = {
+        alwaysAllow: [],
+        alwaysDeny: [],
+        rules: [{
+          command: 'git',
+          default: 'deny',
+          override: true,
+          argPatterns: [{ match: { argsMatch: ['push\\s+--force'] }, decision: 'ask' }],
+        }],
+      };
+      const config: WardenConfig = {
+        ...structuredClone(DEFAULT_CONFIG),
+        layers: [userLayer, DEFAULT_CONFIG.layers[0]],
+      };
+      expect(evaluate(parseCommand('git push --force'), config).decision).toBe('ask');
+    });
+
+    it('a user allow argPattern tied with a built-in allow pattern is preserved as an exception under default: deny', () => {
+      const userLayer: ConfigLayer = {
+        alwaysAllow: [],
+        alwaysDeny: [],
+        rules: [{
+          command: 'terraform',
+          default: 'deny',
+          argPatterns: [{ match: { anyArgMatches: ['^plan$'] }, decision: 'allow' }],
+        }],
+      };
+      const config: WardenConfig = {
+        ...structuredClone(DEFAULT_CONFIG),
+        layers: [userLayer, DEFAULT_CONFIG.layers[0]],
+      };
+      // terraform's built-in rule also allows "plan" (read-only); the tie must
+      // not strip the user's own allow exception under their stricter default.
+      expect(evaluate(parseCommand('terraform plan'), config).decision).toBe('allow');
+      expect(evaluate(parseCommand('terraform apply'), config).decision).toBe('deny');
+    });
   });
 
   describe('user rules versus built-in alwaysAllow', () => {
