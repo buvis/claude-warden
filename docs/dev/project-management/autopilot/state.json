@@ -1,6 +1,6 @@
 {
-  "phase": "done",
-  "next_phase": "done",
+  "phase": "build",
+  "next_phase": "build",
   "schema_version": 1,
   "batch": {
     "id": "202612132258",
@@ -307,9 +307,7 @@
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00114-copilot-hook-ask-on-bad-input-v1-review-1.md::decision-gate",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00114-copilot-hook-ask-on-bad-input-v1-review-1.md::tail-sweep"
   ],
-  "phases_completed": [
-    "review"
-  ],
+  "phases_completed": [],
   "replan_count": 0,
   "catchup_probe": {
     "batch_id": "202612132258",
@@ -317,87 +315,5 @@
     "engram": "ok",
     "checked_at": "2026-12-14T05:40:23Z"
   },
-  "contract_card": "step: PRD 00114 review cycle 1 CONVERGED (no critical/high; constraint gate exit 0). Tail sweep queued tasks 5 and 6 (3 medium findings swept: R1 test gap, R2/R4 main() over 50 lines). Handing off before any sweep fix runs.\ninvariants: do NOT run phase-done and do NOT increment state.cycle - phase/next_phase stay \"review\", cycle stays 1; the next session lands in Phase 4's skip (\"resume at Tail sweep step 3\"), invokes /autopilot:work in rework mode on tasks 5 and 6, and NEVER hands off again; after work returns go straight to the finalize hand-off (phase-done --outcome converged), never another review cycle; Carl was unavailable this cycle (copilot exit 1, model gemini-3.8-flash not available) - a one-off runtime failure, not latched; two pending cap_critical custody entries (PRD 00110, PRD 00113) still await an attended `autopilot custody resolve`.\nnext: Tail sweep step 3 -> /autopilot:work rework mode on tasks 5, 6 -> Tail sweep step 4 -> finalize hand-off to the done gate.",
-  "prd_budget_since": "2026-12-23T18:56:56Z",
-  "design_mode": "skip",
-  "tasks": [],
-  "work_start_sha": "86b37cd3c77379e9c3d3bdb2e7784512bba776ff",
-  "repo_root": "/Users/bob/git/src/github.com/buvis/claude-warden",
-  "review_lenses": {
-    "consensus": "done",
-    "blind": "done",
-    "doubt": "done",
-    "ui": "failed",
-    "fable": "lost"
-  },
-  "doubts_rubric_verdicts": [
-    {
-      "rule_id": "D1",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D2",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D3",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D4",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D5",
-      "verdict": "pass"
-    }
-  ],
-  "rework_task_ids": [
-    "5",
-    "6"
-  ],
-  "autonomous_decisions": [
-    {
-      "cycle": 1,
-      "issue": "PRD Solution item 4 covers a missing or non-string `command`, but only the missing case (`{}`) is tested; add a `{\"command\":123}` case that asserts reason \"bash call without a command\"",
-      "severity": "medium",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 1,
-      "issue": "`main()` is 70 lines (30-99), over the 50-line limit, and this diff added 15 of them by repeating the ask-then-exit pair, including 3 identical \"could not read tool arguments\" copies; add `askAndExit(reason): never` and move lines 50-74 into `readCommand(toolArgs: unknown): string` (JSON.parse only if a string, one plain-object check, then the command check), which brings `main()` under 50 lines and drops the redundant cast at line 65 with no behavior change",
-      "severity": "medium",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 1,
-      "issue": "`main()` exceeds the 50-line limit. Both argument formats repeat validation, and three branches emit the same error. Extract `parseToolArgs` to decode strings, validate once and return a record or `undefined`. Keep `command` unknown until its type check.",
-      "severity": "medium",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "issue": "R1: only the missing-command case is tested; add a non-string command case (src/__tests__/copilot.test.ts:632)",
-      "severity": "medium",
-      "cycle": 1,
-      "action": "auto-fix, swept into tail-sweep task",
-      "reason": "additive test-only fix, two-reviewer consensus (cycle 1)"
-    },
-    {
-      "issue": "R2/R4: main() exceeds the 50-line limit with duplicated ask-then-exit branches (src/copilot.ts:50)",
-      "severity": "medium",
-      "cycle": 1,
-      "action": "auto-fix, swept into tail-sweep task",
-      "reason": "behavior-preserving simplification; one defect raised by Alice and Bob in different words, so the consolidator's single-voice split was corrected to two-of-three consensus in the review file (cycle 1)"
-    },
-    {
-      "issue": "R3, R5, R6, R7, R8, R9, R10, R11: single-voice medium and low findings (toolName non-string gap, four test-tightness items, unguarded output() in main().catch, build-commit verification, generated bundle over 800 lines)",
-      "severity": "medium",
-      "cycle": 1,
-      "action": "discarded (single-voice), each appended to the settled-decisions ledger",
-      "reason": "single-voice medium or low findings are discarded per the Phase 5 classification rule; ledger entries auto-dismiss a re-raise next cycle (cycle 1)"
-    }
-  ]
+  "contract_card": "step: PRD 00114 DONE (cycle 1, tail sweep closed). batch 202612132258 continuing to next PRD.\ninvariants: per-PRD reset already applied by phase-done --outcome more_prds; phase/next_phase are \"build\"; next session starts fresh at Phase 0 selection for the next PRD (00115-fix-npm-package-files-list-v1.md per `autopilot select`, though selection may re-resolve). Two pending cap_critical custody entries (PRD 00110, PRD 00113) still await an attended `autopilot custody resolve`.\nnext: Phase 0 (selection/catchup) for the next PRD, per references/phase-build.md."
 }
