@@ -195,6 +195,7 @@ function unwrapCommandBuiltin(name: string, args: string[]): [string, string[]] 
 type DecisionLayer = (ctx: EvalContext) => CommandEvalDetail | null;
 
 // Explicit user policy: alwaysDeny wins over alwaysAllow, higher layers over lower.
+// The built-in alwaysAllow yields to a stricter user/project rule.
 const scopedAlwaysPolicy: DecisionLayer = ({ cmd, config }) => {
   const lastIndex = config.layers.length - 1;
   for (let i = 0; i < config.layers.length; i++) {
@@ -206,6 +207,13 @@ const scopedAlwaysPolicy: DecisionLayer = ({ cmd, config }) => {
       return { command: cmd.command, args: cmd.args, decision: 'deny', reason: 'blocked by policy', matchedRule: 'alwaysDeny', matchedLayer };
     }
     if (layer.alwaysAllow.some(pattern => commandMatchesName(cmd, pattern))) {
+      if (matchedLayer === 'default') {
+        // A user/project rule that asks or denies beats the built-in alwaysAllow:
+        // defer so target policies and commandRulesLayer decide.
+        const rule = collectMergedRule(cmd, { ...config, layers: config.layers.slice(0, i) });
+        const result = rule && evaluateRule(cmd, rule);
+        if (result && result.decision !== 'allow') return null;
+      }
       return { command: cmd.command, args: cmd.args, decision: 'allow', reason: 'safe', matchedRule: 'alwaysAllow', matchedLayer };
     }
   }
