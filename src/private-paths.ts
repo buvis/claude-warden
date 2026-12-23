@@ -122,7 +122,7 @@ function longestExistingAncestorRealpath(litAbsPath: string, hops = 0): string {
 
 function isMissingComponentError(err: unknown): boolean {
   const code = (err as NodeJS.ErrnoException)?.code;
-  return code === 'ENOENT' || code === 'ENOTDIR';
+  return code === 'ENOENT' || code === 'ENOTDIR' || code === 'ENAMETOOLONG';
 }
 
 /** 'inside' | 'above' | 'outside'. '~user' (unresolvable) counts as 'inside'. */

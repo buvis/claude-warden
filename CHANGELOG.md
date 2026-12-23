@@ -13,6 +13,7 @@
 - **copilot**: hide reason text from a project config in the Copilot hook and in warden eval, as the Claude hook already does
 - **hooks**: long or repeated commands no longer produce truncated JSON or repeated reason lines, and a deny still blocks if writing the answer fails
 - **config**: find the project warden.yaml from a subdirectory of the project, up to the repository root
+- **private-paths**: treat a name longer than the file system limit as a missing path instead of denying the command
 - **rules**: a user or project rule for a built-in always-allowed command (cat, ls) now takes effect
 - **suggest**: the "allow only <cmd> <sub>" snippet now matches the subcommand in first position only
 - **suggest**: deny advice now names the real cause, so following it unblocks argPattern denies and tells the user to remove their own alwaysDeny entry

@@ -185,16 +185,16 @@
     ],
     "critical_on_master": []
   },
-  "prd": "00108-user-default-caps-built-in-allow-patterns-v1.md",
+  "prd": "00109-treat-long-names-as-missing-in-private-paths-v1.md",
   "catchup_mode": "run",
   "doubt_reviewer": "codex",
   "consensus_engine": "legacy",
   "session_model": "sonnet",
   "rework_cap": 2,
   "lane": "fast-track",
-  "lane_reason": "card_sized",
-  "lane_effective": "fast-track",
-  "tasks_total": 0,
+  "lane_reason": "uncardable",
+  "lane_effective": "full",
+  "tasks_total": 1,
   "tasks_completed": 0,
   "cycle": 1,
   "applied_review_batches": [
@@ -229,5 +229,31 @@
     "engram": "ok",
     "checked_at": "2026-12-14T05:40:23Z"
   },
-  "contract_card": "step: PRD 00108 finalized (done/, batch.completed_prds updated, audit+report rendered, capsule updated) | invariants: batch 202612132258 preserved in full; next PRD selected is 00109-treat-long-names-as-missing-in-private-paths-v1.md (source: backlog) | next: fresh session enters Phase 0 of the build gate for PRD 00109"
+  "contract_card": "step: PRD 00108 finalized (done/, batch.completed_prds updated, audit+report rendered, capsule updated) | invariants: batch 202612132258 preserved in full; next PRD selected is 00109-treat-long-names-as-missing-in-private-paths-v1.md (source: backlog) | next: fresh session enters Phase 0 of the build gate for PRD 00109",
+  "prd_budget_since": "2026-12-23T14:36:45Z",
+  "design_mode": "skipped",
+  "tasks": [
+    {
+      "name": "Treat ENAMETOOLONG as a missing path component in classifyPath",
+      "description": "Add ENAMETOOLONG to isMissingComponentError so a file-system-name-length overflow is treated as a missing path component, not an unexpected error.\n\nLocation: src/private-paths.ts, function isMissingComponentError (near line 123); src/__tests__/private-paths-classify.test.ts for new/updated tests; CHANGELOG.md [Unreleased] -> Fixed.\n\nReuse: existing isMissingComponentError structure (ENOENT | ENOTDIR check) and longestExistingAncestorRealpath's existing fail-closed error propagation (unchanged).\n\nPremise: On macOS, lstatSync on a path component longer than the file system's name limit throws ENAMETOOLONG; isMissingComponentError currently accepts only ENOENT and ENOTDIR, so this error is rethrown to the hook's fail-closed handler, which denies the command. Re-verify this behavior (that ENAMETOOLONG is the error code thrown, and that it currently causes a deny) before changing the code; if the observed behavior differs, stop and report rather than proceeding.\n\nContract (verbatim from the PRD):\n- Add `ENAMETOOLONG` to `isMissingComponentError`.\n- A name that is too long cannot exist, so it is a missing component, and the path keeps its literal tail: `join(real, ...missingTail)` lies under a private root exactly when the argument names something below that root.\n- A long name below a root therefore still classifies as `inside` and asks.\n- A long argument that is not a path stays `outside` and is allowed.\n- `realpathLenient` in `src/write-scope.ts` uses a bare `catch` and needs no change (do not modify it).\n\nDetails:\n- Change only `isMissingComponentError`'s code check to also accept `'ENAMETOOLONG'`.\n- Do not change `longestExistingAncestorRealpath`'s control flow beyond what the wider accepted-code check already produces.\n- Add a CHANGELOG.md entry under `## [Unreleased]` / `### Fixed`: `- **private-paths**: treat a name longer than the file system limit as a missing path instead of denying the command`.\n\nAcceptance criteria (verbatim from the PRD):\n- `echo <256 x a>` with a private root elsewhere returns `allow` on `dist/index.cjs`.\n- `echo <300 x a>` returns `allow`.\n- `cat ~/vault/<300 x a>` with root `~/vault` still returns `ask` (a long name below a root is inside).\n- A long quoted commit message argument (260 characters) returns `allow`.\n- Every existing test in `src/__tests__/private-paths*.test.ts` passes.\n- CHANGELOG `[Unreleased]` `### Fixed`: `- **private-paths**: treat a name longer than the file system limit as a missing path instead of denying the command`.\n\nVerify: run `pnpm run test -- src/__tests__/private-paths-classify.test.ts` and the broader `pnpm run test -- src/__tests__/private-paths.test.ts src/__tests__/private-paths-hook.test.ts src/__tests__/private-paths-cd.test.ts src/__tests__/private-paths-parse.test.ts`; all pass. Confirm CHANGELOG.md has the new Fixed entry.",
+      "files": [
+        "src/private-paths.ts",
+        "src/__tests__/private-paths-classify.test.ts",
+        "CHANGELOG.md"
+      ],
+      "id": "1",
+      "status": "in_progress",
+      "estimated_tokens": 75671,
+      "est_context_peak": 95671,
+      "model": "sonnet",
+      "tier_reason": "default",
+      "qwen_eligible": false,
+      "qwen_excluded_reason": "files",
+      "usage_at_start": 204224,
+      "calls_at_start": 48,
+      "started_at": 1798036854
+    }
+  ],
+  "work_start_sha": "b6107e6bd3f4fb9621c42a076ecb78956d621035",
+  "repo_root": "/Users/bob/git/src/github.com/buvis/claude-warden"
 }
