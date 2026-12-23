@@ -277,19 +277,31 @@ describe('deny advice chosen by cause (matchedLayer)', () => {
 
 describe('generateSubcommandSnippet', () => {
   it('generates argPattern rule for sub-command', () => {
-    const snippet = generateSubcommandSnippet('npx', 'clawhub');
-    expect(snippet).toContain('command: "npx"');
+    const snippet = generateSubcommandSnippet('mytool', 'clawhub');
+    expect(snippet).toContain('command: "mytool"');
     expect(snippet).toContain('default: ask');
     expect(snippet).toContain("argsMatch: ['^clawhub( |$)']");
     expect(snippet).not.toContain('anyArgMatches');
     expect(snippet).toContain('decision: allow');
-    expect(snippet).toContain('description: Allow npx clawhub');
+    expect(snippet).toContain('description: Allow mytool clawhub');
   });
 
   it('escapes regex special characters in sub-command', () => {
     const snippet = generateSubcommandSnippet('npm', 'some.pkg');
     expect(snippet).toContain("argsMatch: ['^some\\.pkg( |$)']");
     expect(snippet).not.toContain('anyArgMatches');
+  });
+
+  it('omits default for a built-in-ruled command, so it does not cap the command\'s other built-in allow patterns', () => {
+    const snippet = generateSubcommandSnippet('npm', 'publish');
+    expect(snippet).toContain('command: "npm"');
+    expect(snippet).not.toContain('default:');
+    expect(snippet).toContain('decision: allow');
+  });
+
+  it('keeps default: ask for a command with no built-in rule', () => {
+    const snippet = generateSubcommandSnippet('mytool', 'clawhub');
+    expect(snippet).toContain('default: ask');
   });
 });
 
@@ -323,6 +335,17 @@ describe('generateMultiSubcommandSnippet', () => {
     expect(snippet).toContain("argsMatch: ['^other( |$)']");
     expect(snippet).not.toContain('anyArgMatches');
   });
+
+  it('omits default for a built-in-ruled command (docker), so it does not cap docker\'s other built-in allow patterns', () => {
+    const snippet = generateMultiSubcommandSnippet('docker', ['ps', 'logs']);
+    expect(snippet).toContain('command: "docker"');
+    expect(snippet).not.toContain('default:');
+  });
+
+  it('keeps default: ask for a command with no built-in rule (poetry)', () => {
+    const snippet = generateMultiSubcommandSnippet('poetry', ['install', 'build']);
+    expect(snippet).toContain('default: ask');
+  });
 });
 
 describe('generateSubcommandSnippet pasted into config (regression for anchored matching)', () => {
@@ -342,6 +365,20 @@ describe('generateSubcommandSnippet pasted into config (regression for anchored 
     expect(evaluate(parseCommand('terraform apply -auto-approve'), structuredClone(config)).decision).toBe('allow');
     expect(evaluate(parseCommand('terraform destroy -auto-approve apply'), structuredClone(config)).decision).toBe('ask');
     expect(evaluate(parseCommand('terraform destroy -out apply'), structuredClone(config)).decision).toBe('ask');
+  });
+
+  it('adding a subcommand-allow snippet for npm (built-in-ruled) does not cap npm\'s other built-in allow patterns to ask', () => {
+    // "frobnicate" matches no built-in npm argPattern, so the snippet's own
+    // allow pattern is what decides it.
+    const config = userConfigFromSnippet(generateSubcommandSnippet('npm', 'frobnicate'));
+
+    // The new exception itself.
+    expect(evaluate(parseCommand('npm frobnicate'), structuredClone(config)).decision).toBe('allow');
+    // Pre-existing built-in allow patterns for other npm subcommands must survive -
+    // this is the regression the missing `default:` line in the generated
+    // snippet exists to prevent (a user default caps a tied built-in pattern).
+    expect(evaluate(parseCommand('npm install'), structuredClone(config)).decision).toBe('allow');
+    expect(evaluate(parseCommand('npm test'), structuredClone(config)).decision).toBe('allow');
   });
 });
 

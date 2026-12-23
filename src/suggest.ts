@@ -97,7 +97,10 @@ export function generateSubcommandSnippet(command: string, subcommand: string): 
   const lines = [
     'rules:',
     `  - command: "${command}"`,
-    '    default: ask',
+    // A user default is capped against a matching built-in argPattern of the
+    // same command, so a built-in-ruled command must not get one here - it
+    // would cap every other built-in allow pattern of that command down to ask.
+    ...(BUILT_IN_RULE_COMMANDS.has(command) ? [] : ['    default: ask']),
     '    argPatterns:',
     '      - match:',
     `          argsMatch: ['^${escapeRegex(subcommand)}( |$)']`,
@@ -115,7 +118,7 @@ export function generateMultiSubcommandSnippet(command: string, subs: string[]):
   const lines = [
     'rules:',
     `  - command: "${command}"`,
-    '    default: ask',
+    ...(BUILT_IN_RULE_COMMANDS.has(command) ? [] : ['    default: ask']),
     '    argPatterns:',
   ];
   for (const sub of subs) {
