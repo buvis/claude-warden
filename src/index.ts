@@ -30,6 +30,19 @@ function buildConfigHealthNote(warnings: ConfigWarning[]): string {
     + `First: ${first.message} [${first.path}]. Run \`warden validate\` for details.`;
 }
 
+// Emits a deny decision: write stdout, then always (even if that write
+// throws, e.g. EPIPE from a closed reader) write the reason to stderr and
+// exit 2. Without the finally, a thrown write reaches main().catch, which
+// exits 0/1 and silently drops the deny.
+function emitDeny(reason: string, output: HookOutput): never {
+  try {
+    writeStdout(JSON.stringify(output));
+  } finally {
+    writeSync(2, `${reason}\n`);
+    process.exit(2);
+  }
+}
+
 // Emits the ask/deny decision for a private-path hit and exits. Pulled out
 // of main() to keep it under the line-count limit - main() had grown ~75
 // lines with this inline. A forcedReason (the check itself failed) skips
@@ -70,9 +83,7 @@ function emitPrivateDecision(
         permissionDecisionReason: reason,
       },
     };
-    writeStdout(JSON.stringify(output));
-    writeSync(2, `${reason}\n`);
-    process.exit(2);
+    emitDeny(reason, output);
   }
   if (config.notifyOnAsk) {
     sendNotification('Claude Warden', `Private path: ${input.tool_name}`, config);
@@ -176,9 +187,7 @@ async function main() {
           permissionDecisionReason: breach,
         },
       };
-      writeStdout(JSON.stringify(output));
-      writeSync(2, `${breach}\n`);
-      process.exit(2);
+      emitDeny(breach, output);
     }
 
     // Private-paths gate, after write-scope and before bypassPermissions /
@@ -337,9 +346,7 @@ async function main() {
       },
       systemMessage,
     };
-    writeStdout(JSON.stringify(output));
-    process.stderr.write(`${reason}\n`);
-    process.exit(2);
+    emitDeny(reason, output);
   }
 
   // decision === 'ask' - provide feedback via systemMessage
