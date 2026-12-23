@@ -14,7 +14,7 @@ interface CopilotHookInput {
   timestamp: number;
   cwd: string;
   toolName: string;
-  toolArgs: string;
+  toolArgs: string | Record<string, unknown>;
 }
 
 const MAX_STDIN_SIZE = 1024 * 1024; // 1MB
@@ -39,22 +39,37 @@ async function main() {
   try {
     input = JSON.parse(raw);
   } catch {
+    output('ask', '[warden] could not read hook input');
     process.exit(0);
   }
 
-  if (input.toolName !== 'bash') {
+  if (String(input.toolName).toLowerCase() !== 'bash') {
     process.exit(0);
   }
 
   let command: string | undefined;
-  try {
-    const args = JSON.parse(input.toolArgs);
-    command = args.command;
-  } catch {
+  const toolArgs = input.toolArgs;
+  if (typeof toolArgs === 'string') {
+    try {
+      const args = JSON.parse(toolArgs);
+      if (args === null || typeof args !== 'object' || Array.isArray(args)) {
+        output('ask', '[warden] could not read tool arguments');
+        process.exit(0);
+      }
+      command = args.command;
+    } catch {
+      output('ask', '[warden] could not read tool arguments');
+      process.exit(0);
+    }
+  } else if (toolArgs !== null && typeof toolArgs === 'object' && !Array.isArray(toolArgs)) {
+    command = (toolArgs as Record<string, unknown>).command as string | undefined;
+  } else {
+    output('ask', '[warden] could not read tool arguments');
     process.exit(0);
   }
 
   if (!command || typeof command !== 'string') {
+    output('ask', '[warden] bash call without a command');
     process.exit(0);
   }
 
@@ -83,4 +98,8 @@ async function main() {
   process.exit(0);
 }
 
-main().catch(() => process.exit(0));
+main().catch((err: unknown) => {
+  const message = err instanceof Error ? err.message : String(err);
+  output('ask', `[warden] fatal: ${message}`);
+  process.exit(0);
+});
