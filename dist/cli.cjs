@@ -15791,6 +15791,11 @@ var scopedAlwaysPolicy = ({ cmd, config }) => {
       return { command: cmd.command, args: cmd.args, decision: "deny", reason: "blocked by policy", matchedRule: "alwaysDeny", matchedLayer };
     }
     if (layer.alwaysAllow.some((pattern) => commandMatchesName(cmd, pattern))) {
+      if (matchedLayer === "default") {
+        const rule = collectMergedRule(cmd, { ...config, layers: config.layers.slice(0, i) });
+        const result = rule && evaluateRule(cmd, rule);
+        if (result && result.decision !== "allow") return null;
+      }
       return { command: cmd.command, args: cmd.args, decision: "allow", reason: "safe", matchedRule: "alwaysAllow", matchedLayer };
     }
   }
