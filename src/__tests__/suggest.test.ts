@@ -280,14 +280,16 @@ describe('generateSubcommandSnippet', () => {
     const snippet = generateSubcommandSnippet('npx', 'clawhub');
     expect(snippet).toContain('command: "npx"');
     expect(snippet).toContain('default: ask');
-    expect(snippet).toContain("anyArgMatches: ['^clawhub$']");
+    expect(snippet).toContain("argsMatch: ['^clawhub( |$)']");
+    expect(snippet).not.toContain('anyArgMatches');
     expect(snippet).toContain('decision: allow');
     expect(snippet).toContain('description: Allow npx clawhub');
   });
 
   it('escapes regex special characters in sub-command', () => {
     const snippet = generateSubcommandSnippet('npm', 'some.pkg');
-    expect(snippet).toContain("anyArgMatches: ['^some\\.pkg$']");
+    expect(snippet).toContain("argsMatch: ['^some\\.pkg( |$)']");
+    expect(snippet).not.toContain('anyArgMatches');
   });
 });
 
@@ -296,11 +298,12 @@ describe('generateMultiSubcommandSnippet', () => {
     const snippet = generateMultiSubcommandSnippet('poetry', ['install', 'build']);
     expect(snippet).toContain('command: "poetry"');
     expect(snippet).toContain('default: ask');
-    const installIdx = snippet.indexOf("anyArgMatches: ['^install$']");
-    const buildIdx = snippet.indexOf("anyArgMatches: ['^build$']");
+    const installIdx = snippet.indexOf("argsMatch: ['^install( |$)']");
+    const buildIdx = snippet.indexOf("argsMatch: ['^build( |$)']");
     expect(installIdx).toBeGreaterThan(-1);
     expect(buildIdx).toBeGreaterThan(-1);
     expect(installIdx).toBeLessThan(buildIdx);
+    expect(snippet).not.toContain('anyArgMatches');
   });
 
   it('emits exactly one command entry even with 3 subcommands', () => {
@@ -311,13 +314,34 @@ describe('generateMultiSubcommandSnippet', () => {
 
   it('only includes patterns for the given subcommands, not unrelated ones', () => {
     const snippet = generateMultiSubcommandSnippet('npm', ['install', 'build']);
-    expect(snippet).not.toContain("anyArgMatches: ['^test$']");
+    expect(snippet).not.toContain("argsMatch: ['^test( |$)']");
   });
 
   it('escapes regex special characters per subcommand', () => {
     const snippet = generateMultiSubcommandSnippet('npm', ['some.pkg', 'other']);
-    expect(snippet).toContain("anyArgMatches: ['^some\\.pkg$']");
-    expect(snippet).toContain("anyArgMatches: ['^other$']");
+    expect(snippet).toContain("argsMatch: ['^some\\.pkg( |$)']");
+    expect(snippet).toContain("argsMatch: ['^other( |$)']");
+    expect(snippet).not.toContain('anyArgMatches');
+  });
+});
+
+describe('generateSubcommandSnippet pasted into config (regression for anchored matching)', () => {
+  function userConfigFromSnippet(snippet: string): WardenConfig {
+    const userLayer: ConfigLayer = {
+      alwaysAllow: [],
+      alwaysDeny: [],
+      rules: (parse(snippet) as { rules: CommandRule[] }).rules,
+    };
+    return { ...structuredClone(DEFAULT_CONFIG), layers: [userLayer, ...structuredClone(DEFAULT_CONFIG.layers)] };
+  }
+
+  it('allows the exact subcommand and a trailing flag, but not the subcommand appearing later in the args', () => {
+    const config = userConfigFromSnippet(generateSubcommandSnippet('terraform', 'apply'));
+
+    expect(evaluate(parseCommand('terraform apply'), structuredClone(config)).decision).toBe('allow');
+    expect(evaluate(parseCommand('terraform apply -auto-approve'), structuredClone(config)).decision).toBe('allow');
+    expect(evaluate(parseCommand('terraform destroy -auto-approve apply'), structuredClone(config)).decision).toBe('ask');
+    expect(evaluate(parseCommand('terraform destroy -out apply'), structuredClone(config)).decision).toBe('ask');
   });
 });
 
@@ -479,7 +503,7 @@ describe('formatSuggestionReport', () => {
     expect(data.top[0].command).toBe('mkdocs');
     expect(data.top[0].count).toBe(12);
     expect(data.snippet).toContain('command: "mkdocs"');
-    expect(data.snippet).toContain("anyArgMatches: ['^build$']");
+    expect(data.snippet).toContain("argsMatch: ['^build( |$)']");
     expect(data.snippet).toContain('decision: allow');
     // Must NOT be a blanket default: allow
     expect(data.snippet).not.toMatch(/command: "mkdocs"[\s\S]*?default: allow(?!\s*\n\s*argPatterns)/);
@@ -493,7 +517,7 @@ describe('formatSuggestionReport', () => {
     const result = formatSuggestionReport(groups, { json: true });
     const data = JSON.parse(result);
     expect(data.snippet).toContain('command: "poetry"');
-    expect(data.snippet).toContain("anyArgMatches: ['^install$']");
+    expect(data.snippet).toContain("argsMatch: ['^install( |$)']");
     expect(data.snippet).toContain('decision: allow');
     // Single non-empty subcommand -> should NOT produce blanket default: allow
     // Blanket would appear as default: allow without argPatterns following it
@@ -555,7 +579,7 @@ describe('formatSuggestionReport', () => {
     const result = formatSuggestionReport(groups, { json: true });
     const data = JSON.parse(result);
     expect(data.snippet).toContain('command: "mytool"');
-    expect(data.snippet).toContain("anyArgMatches: ['^build$']");
+    expect(data.snippet).toContain("argsMatch: ['^build( |$)']");
     expect(data.snippet).toContain('decision: allow');
     // Must NOT be a blanket allow
     expect(data.snippet).toContain('default: ask');
@@ -708,7 +732,7 @@ describe('formatSuggestionReport', () => {
     const data = JSON.parse(result);
     expect(data.snippet).toContain('# review manually: rgtool asked bare but is rule-gated');
     expect(data.snippet).toContain('command: "rgtool"');
-    expect(data.snippet).toContain("anyArgMatches: ['^build$']");
+    expect(data.snippet).toContain("argsMatch: ['^build( |$)']");
     expect(data.snippet).toContain('decision: allow');
   });
 
@@ -723,7 +747,7 @@ describe('formatSuggestionReport', () => {
     const data = JSON.parse(result);
     expect(data.snippet).toMatch(/# review manually: mixedtool asked bare AND with subcommands/);
     expect(data.snippet).toContain('command: "mixedtool"');
-    expect(data.snippet).toContain("anyArgMatches: ['^deploy$']");
+    expect(data.snippet).toContain("argsMatch: ['^deploy( |$)']");
     // Never the row-3 blanket default: allow shape for mixedtool.
     expect(data.snippet).not.toContain('default: allow');
   });
@@ -742,8 +766,8 @@ describe('formatSuggestionReport', () => {
     expect(data.snippet).toMatch(/# review manually: git asked bare AND with subcommands \(status, log\)/);
     const commandOccurrences = data.snippet.match(/- command: "git"/g);
     expect(commandOccurrences).toHaveLength(1);
-    expect(data.snippet).toContain("anyArgMatches: ['^status$']");
-    expect(data.snippet).toContain("anyArgMatches: ['^log$']");
+    expect(data.snippet).toContain("argsMatch: ['^status( |$)']");
+    expect(data.snippet).toContain("argsMatch: ['^log( |$)']");
     expect(data.snippet).not.toContain('default: allow');
   });
 
@@ -758,8 +782,8 @@ describe('formatSuggestionReport', () => {
     const data = JSON.parse(result);
     const commandOccurrences = data.snippet.match(/- command: "multisub"/g);
     expect(commandOccurrences).toHaveLength(1);
-    expect(data.snippet).toContain("anyArgMatches: ['^build$']");
-    expect(data.snippet).toContain("anyArgMatches: ['^test$']");
+    expect(data.snippet).toContain("argsMatch: ['^build( |$)']");
+    expect(data.snippet).toContain("argsMatch: ['^test( |$)']");
     expect(data.snippet).not.toContain('default: allow');
   });
 
@@ -869,7 +893,7 @@ describe('formatSuggestionReport - project-cli grouping', () => {
     expect(data.snippet).toContain('classified project-cli (ccli)');
     expect(data.snippet).not.toContain('command: "ccli"');
     expect(data.snippet).toContain('command: "mkdocs"');
-    expect(data.snippet).toContain("anyArgMatches: ['^build$']");
+    expect(data.snippet).toContain("argsMatch: ['^build( |$)']");
   });
 
   // The hint is collected independently of the topN cut and reflects the
