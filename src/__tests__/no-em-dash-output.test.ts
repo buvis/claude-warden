@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { execFileSync } from 'child_process';
+import { spawnSync } from 'child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync, readFileSync, statSync } from 'fs';
 import { tmpdir } from 'os';
 import { resolve, join } from 'path';
+import * as ts from 'typescript';
 
 const CLI_BIN = resolve(__dirname, '../../dist/cli.cjs');
 const HOOK_BIN = resolve(__dirname, '../../dist/index.cjs');
@@ -10,40 +11,24 @@ const HOOK_BIN = resolve(__dirname, '../../dist/index.cjs');
 const EM_DASH = '\u2014';
 
 function cliWithEnv(env: Record<string, string>, ...args: string[]): { stdout: string; stderr: string; exitCode: number } {
-  try {
-    const stdout = execFileSync(process.execPath, [CLI_BIN, ...args], {
-      encoding: 'utf-8',
-      timeout: 5000,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, ...env },
-    });
-    return { stdout, stderr: '', exitCode: 0 };
-  } catch (err: any) {
-    return {
-      stdout: err.stdout ?? '',
-      stderr: err.stderr ?? '',
-      exitCode: err.status ?? 1,
-    };
-  }
+  const result = spawnSync(process.execPath, [CLI_BIN, ...args], {
+    encoding: 'utf-8',
+    timeout: 5000,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, ...env },
+  });
+  return { stdout: result.stdout ?? '', stderr: result.stderr ?? '', exitCode: result.status ?? 1 };
 }
 
 function hookWithEnv(env: Record<string, string>, input: unknown): { stdout: string; stderr: string; exitCode: number } {
-  try {
-    const stdout = execFileSync(process.execPath, [HOOK_BIN], {
-      encoding: 'utf-8',
-      timeout: 5000,
-      input: JSON.stringify(input),
-      stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, ...env },
-    });
-    return { stdout, stderr: '', exitCode: 0 };
-  } catch (err: any) {
-    return {
-      stdout: err.stdout ?? '',
-      stderr: err.stderr ?? '',
-      exitCode: err.status ?? 1,
-    };
-  }
+  const result = spawnSync(process.execPath, [HOOK_BIN], {
+    encoding: 'utf-8',
+    timeout: 5000,
+    input: JSON.stringify(input),
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, ...env },
+  });
+  return { stdout: result.stdout ?? '', stderr: result.stderr ?? '', exitCode: result.status ?? 1 };
 }
 
 function makeAuditEntry(ts: string, cmd: string, command: string, args: string[], decision: 'ask' | 'deny'): string {
@@ -59,7 +44,7 @@ function makeAuditEntry(ts: string, cmd: string, command: string, args: string[]
   });
 }
 
-describe('CLI and hook built output: no em dash', () => {
+describe('cli_and_hook_output_has_no_em_dash', () => {
   let tmpDir: string;
   let fakeHome: string;
 
@@ -160,47 +145,32 @@ describe('CLI and hook built output: no em dash', () => {
   });
 });
 
-// Strips `//` line comments and `/* ... */` block comments (including
-// `/** ... */` JSDoc) from a line of source, tracking block-comment state
-// across lines. A line that mixes code with a trailing `//` comment keeps
-// its code portion. Comment-marker detection is literal (it does not
-// understand string literals), which is an accepted simplification for
-// this scan.
-function stripCommentCode(lines: string[]): string[] {
-  const codeLines: string[] = [];
-  let inBlockComment = false;
+// Scans only string-literal and template-literal node text in the parsed
+// AST for the em dash. Comments are excluded by construction: the AST
+// walk never visits comment trivia, so a `/*` or `//` inside a string
+// literal (e.g. the `scripts/*.pl` path string in script-eval.ts) cannot
+// be mistaken for a comment delimiter.
+function findEmDashViolations(file: string, content: string): string[] {
+  const violations: string[] = [];
+  const sourceFile = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true);
 
-  for (const line of lines) {
-    let code = '';
-    let i = 0;
-    while (i < line.length) {
-      if (inBlockComment) {
-        const end = line.indexOf('*/', i);
-        if (end === -1) {
-          i = line.length;
-        } else {
-          inBlockComment = false;
-          i = end + 2;
-        }
-        continue;
-      }
-      const lineCommentIdx = line.indexOf('//', i);
-      const blockCommentIdx = line.indexOf('/*', i);
-      if (lineCommentIdx === -1 && blockCommentIdx === -1) {
-        code += line.slice(i);
-        break;
-      }
-      if (blockCommentIdx === -1 || (lineCommentIdx !== -1 && lineCommentIdx < blockCommentIdx)) {
-        code += line.slice(i, lineCommentIdx);
-        break;
-      }
-      code += line.slice(i, blockCommentIdx);
-      inBlockComment = true;
-      i = blockCommentIdx + 2;
+  function visit(node: ts.Node): void {
+    if (
+      (ts.isStringLiteral(node) ||
+        ts.isNoSubstitutionTemplateLiteral(node) ||
+        ts.isTemplateHead(node) ||
+        ts.isTemplateMiddle(node) ||
+        ts.isTemplateTail(node)) &&
+      node.text.includes(EM_DASH)
+    ) {
+      const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+      violations.push(`${file}:${line + 1}: ${node.text.trim()}`);
     }
-    codeLines.push(code);
+    ts.forEachChild(node, visit);
   }
-  return codeLines;
+
+  visit(sourceFile);
+  return violations;
 }
 
 describe('Source files: no em dash in non-comment lines', () => {
@@ -216,13 +186,7 @@ describe('Source files: no em dash in non-comment lines', () => {
     const violations: string[] = [];
     for (const file of files) {
       const content = readFileSync(join(srcDir, file), 'utf-8');
-      const lines = content.split('\n');
-      const codeLines = stripCommentCode(lines);
-      codeLines.forEach((code, idx) => {
-        if (code.includes(EM_DASH)) {
-          violations.push(`${file}:${idx + 1}: ${code.trim()}`);
-        }
-      });
+      violations.push(...findEmDashViolations(file, content));
     }
 
     expect(violations).toEqual([]);
