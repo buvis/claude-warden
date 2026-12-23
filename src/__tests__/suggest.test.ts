@@ -396,7 +396,7 @@ describe('formatSystemMessage', () => {
     expect(allowLines[0]).toContain('/warden:allow my-tool');
   });
 
-  it('repeated_identical_command_gets_advice_once', () => {
+  it('system_message_repeats_no_advice_for_identical_details', () => {
     const detail: CommandEvalDetail = { command: 'terraform', args: ['apply'], decision: 'ask', reason: 'modifies infrastructure', matchedRule: 'terraform:argPattern' };
     const { systemMessage } = formatSystemMessage('ask', 'terraform apply && terraform apply && terraform apply', [detail, { ...detail }, { ...detail }]);
     const allowLines = systemMessage!.split('\n').filter(l => l.startsWith('- Allow'));
