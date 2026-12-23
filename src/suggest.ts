@@ -178,7 +178,14 @@ export function formatSystemMessage(
   }
 
   // Deny
-  const parts = relevant.map(d => `${d.command}: ${displayReason(d)}`);
+  const seenDenyReasons = new Set<string>();
+  const parts: string[] = [];
+  for (const d of relevant) {
+    const key = JSON.stringify([d.command, displayReason(d)]);
+    if (seenDenyReasons.has(key)) continue;
+    seenDenyReasons.add(key);
+    parts.push(`${d.command}: ${displayReason(d)}`);
+  }
   const body = parts.length > 0 ? parts.join('; ') : (fallbackReason || '');
   const reason = `[warden] blocked ${body}`;
 
