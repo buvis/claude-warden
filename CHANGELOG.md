@@ -10,6 +10,7 @@
 ### Fixed
 
 - **parser**: refuse command nesting deeper than 200 levels before parsing, and deny fatal errors when running unattended
+- **parser**: a too-deep command is now denied, not allowed or passed through, under session yolo, `bypassPermissions`, and `WARDEN_YOLO`; the depth cap now survives a nested `<shell> -c "..."` body and a wrapped-runner (xargs, timeout, and similar) shell body, and an unquoted `#` comment's brackets no longer count toward the depth cap
 - **private-paths**: after a directory change warden cannot follow, a bare file name given to a file-reading command (cat, head, grep and others) now asks
 - **private-paths**: bound the cost of long cd chains so the hook answers inside its timeout; chains with more than 64 distinct directories ask
 - **private-paths**: stop resolving cd targets once a chain passes the 64-base bound, and cap the bases-times-operands work a single command can cost, so a long chain or a long operand list can no longer outrun the hook timeout
