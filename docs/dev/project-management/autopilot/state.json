@@ -1,6 +1,6 @@
 {
-  "phase": "build",
-  "next_phase": "build",
+  "phase": "review",
+  "next_phase": "review",
   "schema_version": 1,
   "batch": {
     "id": "202612132258",
@@ -348,7 +348,7 @@
       }
     ]
   },
-  "prd": "00122-share-post-decision-step-with-copilot-v1.md",
+  "prd": "00123-report-unreadable-audit-path-in-suggest-v1.md",
   "catchup_mode": "run",
   "doubt_reviewer": "codex",
   "consensus_engine": "legacy",
@@ -357,8 +357,8 @@
   "lane": "fast-track",
   "lane_reason": "uncardable",
   "lane_effective": "full",
-  "tasks_total": 0,
-  "tasks_completed": 0,
+  "tasks_total": 6,
+  "tasks_completed": 4,
   "cycle": 1,
   "applied_review_batches": [
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00090-gate-exec-flags-on-always-allowed-tools-v1-review-1.md::decision-gate",
@@ -402,7 +402,9 @@
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00120-group-suggest-by-decision-v1-review-1.md::tail-sweep",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00121-pick-live-plugin-registry-entry-v1-review-1.md::decision-gate",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00121-pick-live-plugin-registry-entry-v1-review-1.md::tail-sweep",
-    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00122-share-post-decision-step-with-copilot-v1-review-1.md::decision-gate"
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00122-share-post-decision-step-with-copilot-v1-review-1.md::decision-gate",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00123-report-unreadable-audit-path-in-suggest-v1-review-1.md::decision-gate",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00123-report-unreadable-audit-path-in-suggest-v1-review-1.md::tail-sweep"
   ],
   "phases_completed": [],
   "replan_count": 0,
@@ -412,5 +414,256 @@
     "engram": "ok",
     "checked_at": "2026-12-14T05:40:23Z"
   },
-  "contract_card": "step: PRD 00122 done, per-PRD reset applied -> build gate Phase 0 for next PRD\ninvariants: batch 202612132258 preserved in full (catchup_completed_at/head_sha carry over); wip/ is empty, backlog/ holds 9 PRDs (00123-00131); tasks cleared\nnext: Phase 0 selection in references/phase-build.md - pick next PRD from backlog (00123 first by number)"
+  "contract_card": "step: PRD 00123 review cycle 1 converged (no CRITICAL/HIGH); tail sweep queued, handing off at phase-review.md Tail sweep step 3\ninvariants: phase/next_phase stay review, cycle stays 1, phases_completed stays [] - do NOT run phase-done here and do NOT start a new review cycle; rework_task_ids = [\"5\",\"6\"] ([D1] Tail sweep tasks, sonnet tier); no rework design (no \ud83d\udd34 row); checks-1.json holds one queued verify check (pnpm run build && git status --porcelain -- src dist) that work step 7 must run\nnext: fresh session enters Phase 4's rotation-resume skip (\"[D1] Tail sweep\" unfinished) -> resume at Tail sweep step 3, invoke /autopilot:work in rework mode on tasks 5 and 6, then step 4 finalize hand-off (review -> done, outcome converged); never hand off again",
+  "prd_budget_since": "2026-12-23T22:22:33Z",
+  "design_mode": "skip",
+  "loop_entry": {
+    "entered_by": "loop",
+    "prd": "00123-report-unreadable-audit-path-in-suggest-v1.md",
+    "result": {
+      "stop": "lane",
+      "detail": "lane: fast-track (card_sized)",
+      "prd": "00123-report-unreadable-audit-path-in-suggest-v1.md",
+      "source": "backlog",
+      "parked": null,
+      "custody_pending": 2,
+      "lane_effective": "fast-track",
+      "catchup": null,
+      "design": null,
+      "resume_target": "build: catchup then planning",
+      "batch": "open"
+    }
+  },
+  "tasks": [
+    {
+      "name": "Add failing test for suggest on unreadable audit path",
+      "description": "Add a new spawn test that asserts `warden suggest` fails cleanly when `auditPath` is a directory, and watch it fail against the unmodified code.\n\nLocation: new file `src/__tests__/cli-suggest.test.ts`\n\nReuse: existing spawn-test patterns for `dist/cli.cjs` subcommands elsewhere in `src/__tests__/` (same temp-HOME/temp-config style used by other CLI spawn tests).\n\nContract (verbatim from the PRD):\n- `warden suggest: cannot read the audit log at <path> (<code>). Run \"warden diagnose\" to check the audit settings.`\n- `<path>` is `config.auditPath` and `<code>` is `err.code` when present, else the message.\n- New symbols: `EISDIR` (unverified library claim), `suggest_reports_an_audit_path_that_is_a_directory`.\n\nDetails:\n- Spawn `dist/cli.cjs suggest` with a temp HOME/config whose `auditPath` is a temp directory (never the real log).\n- Assert stderr equals the one-line message above (with the temp directory path and `EISDIR` substituted), stdout is empty, exit code is 1, and no stack trace appears in stderr.\n- Also add the mode-000 case as a second test (an unreadable audit file giving the same line with `EACCES`); skip it when running as root (`process.getuid && process.getuid() === 0`).\n- Do not modify `readAuditLog` in this task - it is expected to keep throwing; this task only proves the current `src/cli.ts` does not catch it.\n\nAcceptance criteria:\n- `pnpm run test src/__tests__/cli-suggest.test.ts -t suggest_reports_an_audit_path_that_is_a_directory` fails on the unmodified code.\n\nVerify: run the named test command above and confirm it fails (red) before any `src/cli.ts` change.",
+      "files": [
+        "src/__tests__/cli-suggest.test.ts"
+      ],
+      "estimated_tokens": 68000,
+      "est_context_peak": 88000,
+      "model": "sonnet",
+      "tier_reason": "test_port",
+      "qwen_eligible": true,
+      "id": "1",
+      "status": "completed",
+      "usage_at_start": 172974,
+      "calls_at_start": 32,
+      "started_at": 1798064744,
+      "attempts": [
+        {
+          "attempt": 1,
+          "model": "sonnet",
+          "outcome": "completed",
+          "pipeline": "lean",
+          "cause": null,
+          "review_cycle": null,
+          "implementor": "claude",
+          "preflight_outcome": null,
+          "red_check": "n/a:test-only-task",
+          "self_deslop": "skipped:test-only",
+          "style_gate": "clean",
+          "review": "skipped:test-only"
+        }
+      ],
+      "usage_at_done": 222913,
+      "calls_at_done": 54,
+      "done_at": 1798064901
+    },
+    {
+      "name": "Wrap readAuditLog call in src/cli.ts with try/catch",
+      "description": "Wrap the `readAuditLog` call in `runSuggest` (src/cli.ts, around line 263) in a try/catch. On error, print one line to stderr and exit 1 with no stack trace.\n\nLocation: `src/cli.ts`, `runSuggest` function, the `const entries = readAuditLog(config.auditPath, { sinceMs });` line (around line 263).\n\nReuse: none beyond the existing `config.auditPath` and error object already in scope. Do not change `readAuditLog` in `src/audit-analyze.ts` - a library function that throws is correct.\n\nContract (verbatim from the PRD):\n- Message: `warden suggest: cannot read the audit log at <path> (<code>). Run \"warden diagnose\" to check the audit settings.`\n- `<path>` is `config.auditPath` and `<code>` is `err.code` when present, else the message.\n- Print one line to stderr, nothing on stdout, exit 1, no stack trace.\n\nDetails:\n- An `auditPath` set to a directory: prints the one line above, nothing on stdout, exit 1, no stack trace.\n- An unreadable audit file (mode 000): same line with `EACCES`.\n- A missing audit file keeps today's behavior (readAuditLog already returns an empty list for a missing file via its `existsSync` check - do not alter that path).\n- Existing `warden suggest` tests must keep passing.\n\nAcceptance criteria:\n- `pnpm run build && pnpm run test src/__tests__/cli-suggest.test.ts` passes, including the test added in the previous task.\n\nVerify: run the build then the named test command and confirm both the directory-path and mode-000 cases pass, plus the full existing suggest test suite.",
+      "files": [
+        "src/cli.ts"
+      ],
+      "blocked_by": [
+        1
+      ],
+      "estimated_tokens": 70000,
+      "est_context_peak": 90000,
+      "model": "sonnet",
+      "tier_reason": "default",
+      "qwen_eligible": true,
+      "id": "2",
+      "status": "completed",
+      "usage_at_start": 223643,
+      "calls_at_start": 56,
+      "started_at": 1798064910,
+      "attempts": [
+        {
+          "attempt": 1,
+          "model": "sonnet",
+          "outcome": "completed",
+          "pipeline": "lean",
+          "cause": null,
+          "review_cycle": null,
+          "implementor": "claude",
+          "preflight_outcome": null,
+          "self_deslop": "skipped:trivial",
+          "style_gate": "clean",
+          "review": "failed:sandboxed_oauth_refresh"
+        }
+      ],
+      "usage_at_done": 239454,
+      "calls_at_done": 77,
+      "done_at": 1798065068
+    },
+    {
+      "name": "Add CHANGELOG entry for the suggest audit-path fix",
+      "description": "Add a CHANGELOG `[Unreleased]` `### Fixed` entry for this fix.\n\nLocation: `CHANGELOG.md`, under the `[Unreleased]` heading's `### Fixed` section (create the section if `[Unreleased]` has none yet).\n\nReuse: existing CHANGELOG entry format/style in this file.\n\nContract (verbatim from the PRD):\n- `- **suggest**: report an unreadable audit log path in one line instead of a stack trace`\n\nDetails:\n- Add exactly that line under `[Unreleased]` / `### Fixed`.\n\nAcceptance criteria:\n- `rg -n \"unreadable audit log path\" CHANGELOG.md` returns a match.\n\nVerify: run the rg command above and confirm it matches the new line under `[Unreleased]` / `### Fixed`.",
+      "files": [
+        "CHANGELOG.md"
+      ],
+      "blocked_by": [
+        2
+      ],
+      "estimated_tokens": 60000,
+      "est_context_peak": 80000,
+      "model": "sonnet",
+      "tier_reason": "default",
+      "qwen_eligible": true,
+      "id": "3",
+      "status": "completed",
+      "usage_at_start": 240489,
+      "calls_at_start": 79,
+      "started_at": 1798065075,
+      "attempts": [
+        {
+          "attempt": 1,
+          "model": "sonnet",
+          "outcome": "completed",
+          "pipeline": "lean",
+          "cause": null,
+          "review_cycle": null,
+          "implementor": "claude",
+          "preflight_outcome": null,
+          "red_check": "n/a:docs-only-task",
+          "self_deslop": "skipped:trivial",
+          "style_gate": "clean"
+        }
+      ],
+      "usage_at_done": 246930,
+      "calls_at_done": 88,
+      "done_at": 1798065117
+    },
+    {
+      "name": "Rebuild dist in a dedicated build: commit",
+      "description": "Rebuild `dist/` so the compiled CLI picks up the `src/cli.ts` fix, committed separately from the source change.\n\nLocation: project root; `pnpm run build` output under `dist/`.\n\nReuse: the existing `pnpm run build` script; the project's existing `build:` commit convention for dist rebuilds.\n\nContract: none beyond the PRD's own acceptance criterion.\n\nDetails:\n- Run `pnpm run build`.\n- Commit the resulting `dist/` changes in their own `build:` commit, separate from the `fix:`/`test:` commits for the source and test changes.\n\nAcceptance criteria:\n- `pnpm run build` followed by that commit leaves `git status --porcelain -- src dist` empty.\n\nVerify: run `git status --porcelain -- src dist` after the build and commit and confirm it prints nothing.",
+      "files": [
+        "dist/cli.cjs"
+      ],
+      "blocked_by": [
+        2,
+        3
+      ],
+      "estimated_tokens": 55000,
+      "est_context_peak": 75000,
+      "model": "sonnet",
+      "tier_reason": "default",
+      "qwen_eligible": true,
+      "id": "4",
+      "status": "completed",
+      "usage_at_start": 247616,
+      "calls_at_start": 90,
+      "started_at": 1798065124,
+      "attempts": [
+        {
+          "attempt": 1,
+          "model": "sonnet",
+          "outcome": "completed",
+          "pipeline": "lean",
+          "cause": null,
+          "review_cycle": null,
+          "implementor": "claude",
+          "preflight_outcome": null,
+          "red_check": "n/a:config-only-task",
+          "self_deslop": "skipped:trivial",
+          "style_gate": "clean"
+        }
+      ],
+      "usage_at_done": 249576,
+      "calls_at_done": 97,
+      "done_at": 1798065152
+    },
+    {
+      "name": "[D1] Tail sweep: src/__tests__/cli-suggest.test.ts",
+      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/__tests__/cli-suggest.test.ts:204: The mode-000 test skips under root with a bare `return`, so it reports as passed without asserting anything. The repo convention is `it.skipIf(process.getuid?.() === 0)(...)` (for example src/__tests__/diagnose.test.ts:582). Use it and delete the early return. (found by: ALICE, BLAKE)\n",
+      "model": "sonnet",
+      "id": "5",
+      "status": "pending"
+    },
+    {
+      "name": "[D1] Tail sweep: src/cli.ts",
+      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/cli.ts:267: PRD says `<code>` is `err.code` when present, else the message, and any read error prints one line and exits 1. The code prints only when `err.code` is truthy and otherwise rethrows, so an error without a code still shows a stack trace. Fix: `const code = (err as NodeJS.ErrnoException).code ?? (err as Error).message;`, then write the line and exit unconditionally, dropping the `if` and `throw err`. Then rebuild `dist/`. (found by: ALICE, BLAKE, BOB)\n",
+      "model": "sonnet",
+      "id": "6",
+      "status": "pending"
+    }
+  ],
+  "work_start_sha": "6a35fb36cc142ab25be43db9b2149fb2acb2733c",
+  "repo_root": "/Users/bob/git/src/github.com/buvis/claude-warden",
+  "review_lenses": {
+    "consensus": "done",
+    "blind": "done",
+    "doubt": "done",
+    "ui": "failed",
+    "fable": "lost"
+  },
+  "doubts_rubric_verdicts": [
+    {
+      "rule_id": "D1",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D2",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D3",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D4",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D5",
+      "verdict": "pass"
+    }
+  ],
+  "autonomous_decisions": [
+    {
+      "issue": "R11 (Bob, VERIFY): confirm the dedicated build commit and that pnpm run build leaves src/dist clean",
+      "severity": "low",
+      "cycle": 1,
+      "action": "routed to verification",
+      "reason": "queued in 00123-...-checks-1.json as 'pnpm run build && git status --porcelain -- src dist'; it runs in the tail sweep's work-phase step 7 rather than becoming a task"
+    },
+    {
+      "issue": "R1 [3/3] rethrow of a code-less read error prints a stack; R2 [2/3] mode-000 test uses a bare return instead of it.skipIf",
+      "severity": "medium",
+      "cycle": 1,
+      "action": "auto-fix via tail sweep",
+      "reason": "cycle 1 converged with no CRITICAL/HIGH; both rows are multi-voice, bounded and mechanical, so they are swept rather than deferred. Eight single-voice medium/low rows were discarded to the ledger."
+    },
+    {
+      "cycle": 1,
+      "issue": "PRD says `<code>` is `err.code` when present, else the message, and any read error prints one line and exits 1. The code prints only when `err.code` is truthy and otherwise rethrows, so an error without a code still shows a stack trace. Fix: `const code = (err as NodeJS.ErrnoException).code ?? (err as Error).message;`, then write the line and exit unconditionally, dropping the `if` and `throw err`. Then rebuild `dist/`.",
+      "severity": "medium",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "cycle": 1,
+      "issue": "The mode-000 test skips under root with a bare `return`, so it reports as passed without asserting anything. The repo convention is `it.skipIf(process.getuid?.() === 0)(...)` (for example src/__tests__/diagnose.test.ts:582). Use it and delete the early return.",
+      "severity": "medium",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    }
+  ],
+  "rework_task_ids": [
+    "5",
+    "6"
+  ]
 }

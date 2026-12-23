@@ -200,8 +200,7 @@ describe('CLI: warden suggest', () => {
     );
   });
 
-  it('suggest_reports_an_unreadable_audit_file', () => {
-    if (process.getuid && process.getuid() === 0) return;
+  it.skipIf(process.getuid?.() === 0)('suggest_reports_an_unreadable_audit_file', () => {
     const unreadableFile = join(tmpDir, 'unreadable-audit.jsonl');
     writeFileSync(unreadableFile, 'some content\n');
     chmodSync(unreadableFile, 0o000);
