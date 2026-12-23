@@ -528,6 +528,18 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
     expect(output.hookSpecificOutput.permissionDecision).toBe('ask');
   });
 
+  it('allows Bash echo of a 300-character argument outside any private root', () => {
+    const longArg = 'a'.repeat(300);
+    const { stdout, exitCode } = runHook({
+      tool_name: 'Bash',
+      tool_input: { command: `echo ${longArg}` },
+    });
+
+    expect(exitCode).toBe(0);
+    const output = parseOutput(stdout);
+    expect(output.hookSpecificOutput.permissionDecision).toBe('allow');
+  });
+
   it('gives no opinion on a home-relative cd when HOME holds no private root', () => {
     // The shared fixture's root (vaultDir) sits outside HOME, so following
     // the cd must not invent a hit. Paired with the two rows below, this is
