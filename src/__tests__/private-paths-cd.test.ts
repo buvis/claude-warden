@@ -243,6 +243,14 @@ describe('privatePaths: a cd inside the chain moves the base', () => {
       expect(hit('wc -l "unterminated', fx.project, fx.env, fx.unconfigured)).toBe(false);
     });
 
+    it('small_cd_chains_keep_their_decision', () => {
+      // Below the MAX_BASES (64) bound nothing changes: a chain of 10
+      // distinct cd commands still resolves on its own merits.
+      const chain = Array.from({ length: 10 }, (_, i) => `cd sub${i}`).join(' && ');
+      expect(hit(`${chain} && cat notes.txt`)).toBe(false);
+      expect(hit(`${chain} && cd ${fx.bim} && cat secret.md`)).toBe(true);
+    });
+
     it('fails closed when the command cannot be parsed', () => {
       expect(hit('wc -l "unterminated')).toBe(true);
       expect(hit('wc -l notes/x.md')).toBe(false);

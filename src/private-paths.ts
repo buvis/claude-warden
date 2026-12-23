@@ -21,6 +21,15 @@ export interface PrivatePathsConfig {
 const MAX_DANGLING_HOPS = 40;
 const HOME_PREFIX = /^(~|\$HOME|\$\{HOME\})\//;
 
+// Bound on the number of distinct cd-chain bases judged within one
+// commandPrivateHit call. Past this, the chain fails closed rather than pay
+// cubic statSync cost (see PRD 00110).
+const MAX_BASES = 64;
+
+type ClassifyResult = 'inside' | 'above' | 'outside';
+type ClassifyCache = Map<string, ClassifyResult>;
+type ExistsCache = Map<string, boolean>;
+
 function expandHome(root: string, home: string | undefined): string {
   if (!home) return root;
   if (root === '~') return home;
@@ -89,13 +98,17 @@ function joinLiteral(cwd: string, p: string): string {
 // then appended literally onto the ancestor's realpath.
 // A missing component that is a dangling symlink is followed (readlink) and
 // the walk restarts on its target, so a link into a root stays inside.
-function longestExistingAncestorRealpath(litAbsPath: string, hops = 0): string {
+function longestExistingAncestorRealpath(
+  litAbsPath: string,
+  existsCache?: ExistsCache,
+  hops = 0,
+): string {
   const parts = litAbsPath.split('/');
   let i = parts.length;
   let existing: string | null = null;
   for (; i > 0; i--) {
     const candidate = parts.slice(0, i).join('/') || '/';
-    if (exists(candidate)) { existing = candidate; break; }
+    if (exists(candidate, existsCache)) { existing = candidate; break; }
   }
   if (existing === null) return resolve(litAbsPath);
   const real = realpathSync.native(existing);
@@ -114,7 +127,9 @@ function longestExistingAncestorRealpath(litAbsPath: string, hops = 0): string {
       if (!isMissingComponentError(err, missingTail[0])) throw err;
     }
     if (target !== null) {
-      return longestExistingAncestorRealpath([target, ...missingTail.slice(1)].join('/'), hops + 1);
+      return longestExistingAncestorRealpath(
+        [target, ...missingTail.slice(1)].join('/'), existsCache, hops + 1,
+      );
     }
   }
   return join(real, ...missingTail);
@@ -136,8 +151,25 @@ export function classifyPath(
   cwd: string,
   config: PrivatePathsConfig,
   env: NodeJS.ProcessEnv,
-): 'inside' | 'above' | 'outside' {
+  classifyCache?: ClassifyCache,
+  existsCache?: ExistsCache,
+): ClassifyResult {
   if (config.roots.length === 0) return 'outside';
+  const key = `${cwd}\0${candidate}`;
+  const cached = classifyCache?.get(key);
+  if (cached !== undefined) return cached;
+  const result = classifyPathUncached(candidate, cwd, config, env, existsCache);
+  classifyCache?.set(key, result);
+  return result;
+}
+
+function classifyPathUncached(
+  candidate: string,
+  cwd: string,
+  config: PrivatePathsConfig,
+  env: NodeJS.ProcessEnv,
+  existsCache?: ExistsCache,
+): ClassifyResult {
   const expanded = expandHome(candidate, env.HOME);
   if (expanded.startsWith('~')) return 'inside';
   const abs = resolve(cwd, expanded);
@@ -149,7 +181,7 @@ export function classifyPath(
     // `resolve()` above would have collapsed it away lexically first.
     real = realpathSync.native(litAbs);
   } catch {
-    real = longestExistingAncestorRealpath(litAbs);
+    real = longestExistingAncestorRealpath(litAbs, existsCache);
   }
   const forms = [abs, real];
   const roots = [...config.roots, ...config.rootsReal];
@@ -263,13 +295,18 @@ function listingOperands(name: string, args: string[]): string[] {
   return end === -1 ? args : args.slice(0, end);
 }
 
-function exists(p: string): boolean {
+function exists(p: string, cache?: ExistsCache): boolean {
+  const cached = cache?.get(p);
+  if (cached !== undefined) return cached;
+  let result: boolean;
   try {
     statSync(p);
-    return true;
+    result = true;
   } catch {
-    return false;
+    result = false;
   }
+  cache?.set(p, result);
+  return result;
 }
 
 function singleCommandHit(
@@ -277,6 +314,8 @@ function singleCommandHit(
   base: string | null,
   config: PrivatePathsConfig,
   env: NodeJS.ProcessEnv,
+  classifyCache?: ClassifyCache,
+  existsCache?: ExistsCache,
 ): boolean {
   // An unfollowable cd leaves the directory unknown, so anything resolved
   // against it fails closed. With no root configured there is no directory to
@@ -285,7 +324,7 @@ function singleCommandHit(
   // On the unknown-base arm only absolute/`~` candidates are classified, and
   // for those classifyPath never uses its cwd argument.
   const cwd = base ?? '/';
-  const cls = (p: string) => classifyPath(p, cwd, config, env);
+  const cls = (p: string) => classifyPath(p, cwd, config, env, classifyCache, existsCache);
   // A bare command name is a PATH lookup, not a cwd-relative file.
   if (cmd.originalPath?.includes('/') && cls(cmd.originalPath) === 'inside') return true;
   const flagValues = cmd.args
@@ -316,7 +355,7 @@ function singleCommandHit(
       if (searchBase !== undefined && cls(searchBase) !== 'outside') return true;
       // fd resolves its other roots against `-C`, not against the cwd.
       const rootCwd = searchBase === undefined ? cwd : joinLiteral(cwd, expandHome(searchBase, env.HOME));
-      if (roots.some(r => classifyPath(r, rootCwd, config, env) !== 'outside')) return true;
+      if (roots.some(r => classifyPath(r, rootCwd, config, env, classifyCache, existsCache) !== 'outside')) return true;
       // On an uncertain read a "root" may be the pattern, so it proves nothing.
       hasPathArg = certain && (roots.length > 0 || searchBase !== undefined);
     } else {
@@ -324,7 +363,7 @@ function singleCommandHit(
       // (tree's `-L 2`) survives too - keep the existence check there until
       // their own walker catches up.
       hasPathArg = listingOperands(name, cmd.args)
-        .some(a => exists(resolve(cwd, expandHome(a, env.HOME))));
+        .some(a => exists(resolve(cwd, expandHome(a, env.HOME)), existsCache));
     }
     if (!hasPathArg && cls(cwd) !== 'outside') return true;
   }
@@ -353,11 +392,22 @@ export function commandPrivateHit(
   // The running set is built once while walking the chain (linear in the
   // number of commands) instead of re-slicing and re-deduping `bases` for
   // every command, which cost n(n+1)/2 work on an n-command chain.
+  // classifyCache/existsCache are scoped to this one call and discarded on
+  // return, so a symlink change between hook calls is always seen.
+  const classifyCache: ClassifyCache = new Map();
+  const existsCache: ExistsCache = new Map();
   const seenBases = new Set<string | null>();
   const hitFromAnyBase = (cmd: ParsedCommand, i: number) => {
-    seenBases.add(bases[i]);
+    const base = bases[i];
+    if (!seenBases.has(base)) {
+      // Bound the distinct bases a chain can make us judge from: past this,
+      // fail closed rather than pay the growing classifyPath/statSync cost of
+      // an ever-longer cd chain.
+      if (config.roots.length > 0 && seenBases.size >= MAX_BASES) return true;
+      seenBases.add(base);
+    }
     for (const b of seenBases) {
-      if (singleCommandHit(cmd, b, config, env)) return true;
+      if (singleCommandHit(cmd, b, config, env, classifyCache, existsCache)) return true;
     }
     return false;
   };

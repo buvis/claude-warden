@@ -1,6 +1,6 @@
 {
-  "phase": "review",
-  "next_phase": "review",
+  "phase": "build",
+  "next_phase": "build",
   "schema_version": 1,
   "batch": {
     "id": "202612132258",
@@ -148,6 +148,18 @@
         "lane_reason": "card_sized",
         "lane_effective": "fast-track",
         "lane_escalated": null
+      },
+      {
+        "filename": "00109-treat-long-names-as-missing-in-private-paths-v1.md",
+        "cycles": 2,
+        "autonomous_decisions": 12,
+        "escalated_decisions": 0,
+        "tasks_completed": 5,
+        "tasks_total": 5,
+        "lane": "fast-track",
+        "lane_reason": "card_sized",
+        "lane_effective": "fast-track",
+        "lane_escalated": null
       }
     ],
     "catchup_completed_at": "2026-12-23T09:05:57Z",
@@ -194,9 +206,9 @@
   "lane": "fast-track",
   "lane_reason": "card_sized",
   "lane_effective": "fast-track",
-  "tasks_total": 5,
-  "tasks_completed": 4,
-  "cycle": 2,
+  "tasks_total": 0,
+  "tasks_completed": 0,
+  "cycle": 1,
   "applied_review_batches": [
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00090-gate-exec-flags-on-always-allowed-tools-v1-review-1.md::decision-gate",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00091-parse-search-operands-for-private-paths-v1-review-1.md::decision-gate",
@@ -232,251 +244,5 @@
     "engram": "ok",
     "checked_at": "2026-12-14T05:40:23Z"
   },
-  "contract_card": "step: PRD 00109 cycle 2 converged (no CRITICAL/HIGH); tail sweep queued task id 5 ([D2] Tail sweep), resume at Tail sweep step 3 | invariants: phase/next_phase=\"review\", cycle stays 2, rework_task_ids=[\"5\"], do NOT re-review and do NOT increment the cycle; the next session invokes /autopilot:work in rework mode on task 5 only, then goes straight to Tail sweep step 4 (finalize hand-off, phase-done --outcome converged) | next: Phase 4 skip -> Tail sweep step 3 -> /autopilot:work (sonnet) -> finalize hand-off to the done gate",
-  "prd_budget_since": "2026-12-23T14:36:45Z",
-  "design_mode": "skip",
-  "tasks": [
-    {
-      "name": "Treat ENAMETOOLONG as a missing path component in classifyPath",
-      "description": "Add ENAMETOOLONG to isMissingComponentError so a file-system-name-length overflow is treated as a missing path component, not an unexpected error.\n\nLocation: src/private-paths.ts, function isMissingComponentError (near line 123); src/__tests__/private-paths-classify.test.ts for new/updated tests; CHANGELOG.md [Unreleased] -> Fixed.\n\nReuse: existing isMissingComponentError structure (ENOENT | ENOTDIR check) and longestExistingAncestorRealpath's existing fail-closed error propagation (unchanged).\n\nPremise: On macOS, lstatSync on a path component longer than the file system's name limit throws ENAMETOOLONG; isMissingComponentError currently accepts only ENOENT and ENOTDIR, so this error is rethrown to the hook's fail-closed handler, which denies the command. Re-verify this behavior (that ENAMETOOLONG is the error code thrown, and that it currently causes a deny) before changing the code; if the observed behavior differs, stop and report rather than proceeding.\n\nContract (verbatim from the PRD):\n- Add `ENAMETOOLONG` to `isMissingComponentError`.\n- A name that is too long cannot exist, so it is a missing component, and the path keeps its literal tail: `join(real, ...missingTail)` lies under a private root exactly when the argument names something below that root.\n- A long name below a root therefore still classifies as `inside` and asks.\n- A long argument that is not a path stays `outside` and is allowed.\n- `realpathLenient` in `src/write-scope.ts` uses a bare `catch` and needs no change (do not modify it).\n\nDetails:\n- Change only `isMissingComponentError`'s code check to also accept `'ENAMETOOLONG'`.\n- Do not change `longestExistingAncestorRealpath`'s control flow beyond what the wider accepted-code check already produces.\n- Add a CHANGELOG.md entry under `## [Unreleased]` / `### Fixed`: `- **private-paths**: treat a name longer than the file system limit as a missing path instead of denying the command`.\n\nAcceptance criteria (verbatim from the PRD):\n- `echo <256 x a>` with a private root elsewhere returns `allow` on `dist/index.cjs`.\n- `echo <300 x a>` returns `allow`.\n- `cat ~/vault/<300 x a>` with root `~/vault` still returns `ask` (a long name below a root is inside).\n- A long quoted commit message argument (260 characters) returns `allow`.\n- Every existing test in `src/__tests__/private-paths*.test.ts` passes.\n- CHANGELOG `[Unreleased]` `### Fixed`: `- **private-paths**: treat a name longer than the file system limit as a missing path instead of denying the command`.\n\nVerify: run `pnpm run test -- src/__tests__/private-paths-classify.test.ts` and the broader `pnpm run test -- src/__tests__/private-paths.test.ts src/__tests__/private-paths-hook.test.ts src/__tests__/private-paths-cd.test.ts src/__tests__/private-paths-parse.test.ts`; all pass. Confirm CHANGELOG.md has the new Fixed entry.",
-      "files": [
-        "src/private-paths.ts",
-        "src/__tests__/private-paths-classify.test.ts",
-        "CHANGELOG.md"
-      ],
-      "id": "1",
-      "status": "completed",
-      "estimated_tokens": 75671,
-      "est_context_peak": 95671,
-      "model": "sonnet",
-      "tier_reason": "default",
-      "qwen_eligible": false,
-      "qwen_excluded_reason": "files",
-      "usage_at_start": 204224,
-      "calls_at_start": 48,
-      "started_at": 1798036854,
-      "attempts": [
-        {
-          "outcome": "completed",
-          "model": "sonnet",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": null,
-          "implementor": "claude",
-          "preflight_outcome": null,
-          "qwen_excluded_reason": "files",
-          "self_deslop": "skipped:trivial",
-          "style_gate": "clean"
-        }
-      ],
-      "usage_at_done": 204224,
-      "calls_at_done": 83,
-      "done_at": 1798037109
-    },
-    {
-      "name": "[D1] src/private-paths.ts",
-      "description": "### Findings (verbatim)\n- \ud83d\udfe0 src/private-paths.ts:125: Fail-open regression: ENAMETOOLONG also means the whole path exceeds PATH_MAX, not only that a name is too long. Reproduced on dist/index.cjs: a symlink into a private root inside a ~920-char-deep directory, then `cd <short link to that dir> && cat <200-char link name>` (or the same `cat` with that directory as cwd) returns allow, the old dist returns deny, and a real shell reads the private file. The precondition is contrived (the deep symlink must already exist). Fix: at the lstat catch, accept ENAMETOOLONG only when `Buffer.byteLength(missingTail[0]) > 255`, otherwise rethrow, and add a regression test for the deep-directory case (found by: ALICE, BLAKE)\n",
-      "model": "sonnet",
-      "id": "2",
-      "status": "completed",
-      "usage_at_start": 159254,
-      "calls_at_start": 6,
-      "started_at": 1798037652,
-      "attempts": [
-        {
-          "outcome": "completed",
-          "model": "sonnet",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": 1,
-          "implementor": "orchestrator",
-          "red_check": "n/a:micro-lane",
-          "micro_lane": "ok",
-          "style_gate": "clean"
-        }
-      ],
-      "usage_at_done": 190852,
-      "calls_at_done": 28,
-      "done_at": 1798037867
-    },
-    {
-      "name": "[D1] src/__tests__/private-paths-classify.test.ts",
-      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/__tests__/private-paths-classify.test.ts:173: The new tests do not use the PRD names `long_name_outside_every_root_is_no_hit` and `long_name_below_a_root_is_still_inside`. The PRD acceptance command `-t long_name_outside_every_root_is_no_hit` therefore skips all 31 tests and exits 0 (run and confirmed), so it proves nothing. Rename the two tests (found by: ALICE, BLAKE, BOB)\n- \ud83d\udfe1 src/__tests__/private-paths-classify.test.ts:183: The test name \"asks for a long quoted commit message argument, not a path (allowed)\" says the opposite of its assertion (`false`, no ask). Rename it, for example to \"allows a long quoted commit message argument\" (found by: ALICE, BLAKE, BOB)\n",
-      "model": "sonnet",
-      "id": "3",
-      "status": "completed",
-      "usage_at_start": 191448,
-      "calls_at_start": 30,
-      "started_at": 1798037877,
-      "attempts": [
-        {
-          "outcome": "completed",
-          "model": "sonnet",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": 1,
-          "implementor": "orchestrator",
-          "red_check": "n/a:micro-lane",
-          "micro_lane": "ok",
-          "style_gate": "clean"
-        }
-      ],
-      "usage_at_done": 196707,
-      "calls_at_done": 40,
-      "done_at": 1798037924
-    },
-    {
-      "name": "[D1] src/__tests__/private-paths-hook.test.ts",
-      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/__tests__/private-paths-hook.test.ts:91: The PRD Test Strategy requires one spawn test of the hook with a 300-character argument, and none was added. The must-haves are stated against dist/index.cjs, but no test covers allow (outside a root) or ask (`cat` below a root) on the built hook. Both behaved correctly in my manual probe (found by: ALICE, BLAKE)\n",
-      "model": "sonnet",
-      "id": "4",
-      "status": "completed",
-      "usage_at_start": 197303,
-      "calls_at_start": 42,
-      "started_at": 1798037932,
-      "attempts": [
-        {
-          "outcome": "completed",
-          "model": "sonnet",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": 1,
-          "implementor": "orchestrator",
-          "red_check": "n/a:micro-lane",
-          "micro_lane": "ok",
-          "style_gate": "clean"
-        }
-      ],
-      "usage_at_done": 204628,
-      "calls_at_done": 53,
-      "done_at": 1798037981
-    },
-    {
-      "name": "[D2] Tail sweep: src/__tests__/private-paths-hook.test.ts",
-      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/__tests__/private-paths-hook.test.ts:508: Prior R4 is only partly fixed. The spawned-hook allow case uses `Read` with `file_path`, so no test covers a long Bash argument returning `allow` on `dist/index.cjs`, which is the reported bug and the first PRD must-have (`echo <256 x a>`). Add a `runHook` case for `echo` with a 300-character argument and assert `permissionDecision` is `allow` (found by: ALICE, BLAKE, BOB)\n",
-      "model": "sonnet",
-      "id": "5",
-      "status": "pending"
-    }
-  ],
-  "work_start_sha": "b6107e6bd3f4fb9621c42a076ecb78956d621035",
-  "repo_root": "/Users/bob/git/src/github.com/buvis/claude-warden",
-  "autonomous_decisions": [
-    {
-      "issue": "work-phase subagent dispatch deviation",
-      "action": "implemented task 1 directly (tests+code) instead of isolated Tess/Ivan dispatch; step 5.7 Pat review never ran",
-      "reason": "delegated work-phase agent was a fork and cannot spawn further subagents; tests still verified red-before-green and full suite/typecheck/build passed; accepted since the upcoming full review phase independently reviews the diff",
-      "cycle": 1,
-      "severity": "low"
-    },
-    {
-      "issue": "R3 fail-open: ENAMETOOLONG also signals PATH_MAX overflow, so a short missing component below a private root now classifies outside and is allowed (cycle 1)",
-      "severity": "high",
-      "cycle": 1,
-      "action": "auto-fix in rework",
-      "reason": "bounded mechanical fix named by two reviewers: accept ENAMETOOLONG only when the missing component itself exceeds 255 bytes, else rethrow; plus a regression test"
-    },
-    {
-      "issue": "R1, R2 and R4: PRD-named tests missing, one test title contradicts its assertion, and the required spawned-hook test is absent (cycle 1)",
-      "severity": "medium",
-      "cycle": 1,
-      "action": "auto-fix in rework",
-      "reason": "mechanical renames plus an additive spawn test; all three are PRD acceptance requirements"
-    },
-    {
-      "issue": "R5 (work-phase isolation note) and R6 (describe-block placement) raised by one reviewer each (cycle 1)",
-      "severity": "low",
-      "cycle": 1,
-      "action": "discarded",
-      "reason": "single-voice medium/low; recorded in the settled-decisions ledger so a re-raise is auto-dismissed"
-    },
-    {
-      "issue": "Carl (Gemini via copilot) failed both dispatches: model gemini-3.8-flash not available (exit 1), cycle 1",
-      "severity": "low",
-      "cycle": 1,
-      "action": "graceful degradation, reviewed with alice/blake/bob",
-      "reason": "transient-class exit 1, not the permanent exit 4, so Carl is not latched for the batch; three lenses produced parseable output"
-    },
-    {
-      "cycle": 1,
-      "issue": "The new tests do not use the PRD names `long_name_outside_every_root_is_no_hit` and `long_name_below_a_root_is_still_inside`. The PRD acceptance command `-t long_name_outside_every_root_is_no_hit` therefore skips all 31 tests and exits 0 (run and confirmed), so it proves nothing. Rename the two tests",
-      "severity": "medium",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 1,
-      "issue": "The test name \"asks for a long quoted commit message argument, not a path (allowed)\" says the opposite of its assertion (`false`, no ask). Rename it, for example to \"allows a long quoted commit message argument\"",
-      "severity": "medium",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 1,
-      "issue": "Fail-open regression: ENAMETOOLONG also means the whole path exceeds PATH_MAX, not only that a name is too long. Reproduced on dist/index.cjs: a symlink into a private root inside a ~920-char-deep directory, then `cd <short link to that dir> && cat <200-char link name>` (or the same `cat` with that directory as cwd) returns allow, the old dist returns deny, and a real shell reads the private file. The precondition is contrived (the deep symlink must already exist). Fix: at the lstat catch, accept ENAMETOOLONG only when `Buffer.byteLength(missingTail[0]) > 255`, otherwise rethrow, and add a regression test for the deep-directory case",
-      "severity": "high",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 1,
-      "issue": "The PRD Test Strategy requires one spawn test of the hook with a 300-character argument, and none was added. The must-haves are stated against dist/index.cjs, but no test covers allow (outside a root) or ask (`cat` below a root) on the built hook. Both behaved correctly in my manual probe",
-      "severity": "medium",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "issue": "Cycle 2: six single-voice \ud83d\udfe1/\u26aa findings (R2-R7) discarded per the single-voice rule and appended to the settled-decisions ledger",
-      "severity": "medium",
-      "cycle": 2,
-      "action": "discard (single-voice)",
-      "reason": "Consensus cell [1/3]; the Classification table discards single-voice Medium/Low findings and the ledger stops a re-raise next cycle"
-    },
-    {
-      "issue": "Cycle 2 converged (no CRITICAL/HIGH); R1 [3/3] \ud83d\udfe1 (missing spawned-hook echo allow test) routed to the tail sweep",
-      "severity": "medium",
-      "cycle": 2,
-      "action": "tail sweep",
-      "reason": "Medium/Low tail is swept, not dropped: one rework task adds the echo-allow spawn test before finalize"
-    },
-    {
-      "cycle": 2,
-      "issue": "Prior R4 is only partly fixed. The spawned-hook allow case uses `Read` with `file_path`, so no test covers a long Bash argument returning `allow` on `dist/index.cjs`, which is the reported bug and the first PRD must-have (`echo <256 x a>`). Add a `runHook` case for `echo` with a 300-character argument and assert `permissionDecision` is `allow`",
-      "severity": "medium",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    }
-  ],
-  "review_lenses": {
-    "consensus": "done",
-    "blind": "done",
-    "doubt": "done",
-    "ui": "failed",
-    "fable": "lost"
-  },
-  "doubts_rubric_verdicts": [
-    {
-      "rule_id": "D1",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D2",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D3",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D4",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D5",
-      "verdict": "pass"
-    }
-  ],
-  "rework_task_ids": [
-    "5"
-  ]
+  "contract_card": "step: PRD 00109 finalized (done->done), more_prds transition applied, phase/next_phase=\"build\" | invariants: batch.completed_prds now holds 13 PRDs; per-PRD reset fields cleared; batch id/catchup state preserved | next: Phase 0 (phase-build.md) select next PRD from backlog/ (21 remain)"
 }

@@ -325,6 +325,40 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
     });
   });
 
+  describe('a cd chain stays inside the hook timeout', () => {
+    it('answers_a_200_cd_chain_in_under_two_seconds', () => {
+      const chain = `${Array(200).fill('cd sub').join(' && ')} && cat ~/.ssh/id_rsa`;
+      const start = Date.now();
+      const { stdout, exitCode } = runHook({
+        tool_name: 'Bash',
+        tool_input: { command: chain },
+      });
+      const elapsedMs = Date.now() - start;
+
+      expect(elapsedMs).toBeLessThan(2000);
+      expect(exitCode).toBe(0);
+      const output = parseOutput(stdout);
+      expect(output.hookSpecificOutput.permissionDecision).toBe('ask');
+    });
+
+    it('asks_past_the_distinct_base_bound', () => {
+      // 400 distinct cd bases exceed MAX_BASES (64): the chain fails closed
+      // (asks) well before the unbounded cost would blow the timeout.
+      const chain = `${Array(400).fill('cd sub').join(' && ')} && echo ok`;
+      const start = Date.now();
+      const { stdout, exitCode } = runHook({
+        tool_name: 'Bash',
+        tool_input: { command: chain },
+      });
+      const elapsedMs = Date.now() - start;
+
+      expect(elapsedMs).toBeLessThan(2000);
+      expect(exitCode).toBe(0);
+      const output = parseOutput(stdout);
+      expect(output.hookSpecificOutput.permissionDecision).toBe('ask');
+    });
+  });
+
   describe('a thrown error inside the private-path check', () => {
     const FORCED_REASON = '[warden] private-path: check failed, denying fail-closed';
 
