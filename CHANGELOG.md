@@ -37,6 +37,7 @@
 - **evaluator**: a write-redirect into a shell startup or auth file (`~/.bashrc`, `~/.zshrc`, `~/.profile`, `~/.bash_profile`, `~/.zprofile`, `~/.ssh/authorized_keys`, `~/.config/fish/config.fish`) now asks regardless of which command writes it, including alwaysAllow commands like `echo`
 - **defaults**: `tar` moved off alwaysAllow; it now asks before `--to-command=`, `-I`/`--use-compress-program=` (external filter program, including a bundled short-flag cluster containing `I`), and `--checkpoint-action=exec=`
 - **defaults**: `zip`, `sort`, `nmap`, `dc` moved off alwaysAllow; each now asks before its program-launching flag (`zip -TT`, `sort --compress-program=`, `nmap --script=`, `dc !`)
+- **copilot**: answer ask when the hook cannot read a bash call, and accept object toolArgs and any case of the bash tool name
 - **defaults**: `rg` and `fzf` moved off alwaysAllow; `rg` asks before `--pre`, `fzf` asks before `--preview` or a `KEY:ACTION(` bind (deliberately over-broad: catches every bind form, not only `execute(`)
 - **defaults**: `xcrun` and `xcodebuild` moved off alwaysAllow to default `ask` (they launch arbitrary developer tools / build-phase scripts), keeping only a narrow set of read-only query flags allowed
 - **defaults**: `nvm`/`fnm`/`rbenv`/`pyenv` now ask on `exec`/`run`; `hash` asks on `-p`; `alias` and `set` now ask when defining/assigning rather than merely listing, instead of being fully alwaysAllow'd
