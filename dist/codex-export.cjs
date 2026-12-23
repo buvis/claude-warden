@@ -14433,15 +14433,15 @@ function configWithContextOverrides(config, target) {
 }
 function evaluateRemoteCommand(remoteArgs, config, target, depth = 0) {
   if (target?.allowAll) {
-    return { decision: "allow", reason: "allowAll target", details: [] };
+    return { decision: "allow", reason: "allowAll target", rawReason: "allowAll target", details: [] };
   }
   const overriddenConfig = configWithContextOverrides(config, target);
   if (remoteArgs.length === 0) {
-    return { decision: "allow", reason: "interactive", details: [] };
+    return { decision: "allow", reason: "interactive", rawReason: "interactive", details: [] };
   }
   const remoteCmd = remoteArgs[0];
   if (SHELL_INTERPRETERS.has(remoteCmd) && remoteArgs.length === 1) {
-    return { decision: "allow", reason: "interactive shell", details: [] };
+    return { decision: "allow", reason: "interactive shell", rawReason: "interactive shell", details: [] };
   }
   if (SHELL_INTERPRETERS.has(remoteCmd) && remoteArgs[1] === "-c" && remoteArgs.length >= 3) {
     const innerCommand = remoteArgs.slice(2).join(" ");
@@ -14561,7 +14561,8 @@ function evaluateSSHCommand(cmd, config, targets, depth = 0) {
     command,
     args,
     decision: result.decision,
-    reason: `Trusted SSH host "${host}": ${result.reason}`,
+    reason: `Trusted SSH host "${host}": ${result.rawReason}`,
+    displayReason: `Trusted SSH host "${host}": ${result.reason}`,
     matchedRule: "trustedRemotes:ssh",
     ...result.fromProjectConfig && { fromProjectConfig: true }
   };
@@ -14597,7 +14598,8 @@ function evaluateDockerExec(cmd, config, targets, depth = 0) {
     command,
     args,
     decision: result.decision,
-    reason: `Trusted Docker container "${containerName}" (${result.reason})`,
+    reason: `Trusted Docker container "${containerName}" (${result.rawReason})`,
+    displayReason: `Trusted Docker container "${containerName}" (${result.reason})`,
     matchedRule: "trustedRemotes:docker",
     ...result.fromProjectConfig && { fromProjectConfig: true }
   };
@@ -14654,7 +14656,8 @@ function evaluateKubectlExec(cmd, config, targets, depth = 0) {
     command,
     args,
     decision: result.decision,
-    reason: `Trusted kubectl context "${context}"${pod ? `, pod "${pod}"` : ""} (${result.reason})`,
+    reason: `Trusted kubectl context "${context}"${pod ? `, pod "${pod}"` : ""} (${result.rawReason})`,
+    displayReason: `Trusted kubectl context "${context}"${pod ? `, pod "${pod}"` : ""} (${result.reason})`,
     matchedRule: "trustedRemotes:kubectl",
     ...result.fromProjectConfig && { fromProjectConfig: true }
   };
@@ -14692,7 +14695,8 @@ function evaluateSpriteExec(cmd, config, targets, depth = 0) {
     command,
     args,
     decision: result.decision,
-    reason: `Trusted sprite "${spriteName}" (${result.reason})`,
+    reason: `Trusted sprite "${spriteName}" (${result.rawReason})`,
+    displayReason: `Trusted sprite "${spriteName}" (${result.reason})`,
     matchedRule: "trustedRemotes:sprite",
     ...result.fromProjectConfig && { fromProjectConfig: true }
   };
@@ -14735,14 +14739,14 @@ function parseFlySSHArgs(args) {
 function evaluateFlyRemoteCommand(cmdValue, config, target, depth) {
   const parsed = parseCommand(cmdValue);
   if (parsed.parseError || parsed.commands.length === 0) {
-    return { decision: "allow", reason: "interactive", details: [] };
+    return { decision: "allow", reason: "interactive", rawReason: "interactive", details: [] };
   }
   if (parsed.commands.length === 1) {
     const inner = parsed.commands[0];
     return evaluateRemoteCommand([inner.command, ...inner.args], config, target, depth);
   }
   if (target.allowAll) {
-    return { decision: "allow", reason: "allowAll target", details: [] };
+    return { decision: "allow", reason: "allowAll target", rawReason: "allowAll target", details: [] };
   }
   return evaluate(parsed, configWithContextOverrides(config, target), depth + 1);
 }
@@ -14758,7 +14762,8 @@ function evaluateFlyCommand(cmd, config, targets, depth = 0) {
     command,
     args,
     decision: result.decision,
-    reason: `Trusted Fly app "${app}" (${result.reason})`,
+    reason: `Trusted Fly app "${app}" (${result.rawReason})`,
+    displayReason: `Trusted Fly app "${app}" (${result.reason})`,
     matchedRule: "trustedRemotes:fly",
     ...result.fromProjectConfig && { fromProjectConfig: true }
   };
@@ -14866,7 +14871,8 @@ function evaluateUvCommand(cmd, config, depth = 0, cwd, pathTampered = false) {
     command,
     args,
     decision: result.decision,
-    reason: `uv run: ${result.reason}`,
+    reason: `uv run: ${result.rawReason}`,
+    displayReason: `uv run: ${result.reason}`,
     matchedRule: "uv:run",
     ...result.fromProjectConfig && { fromProjectConfig: true }
   };
@@ -14972,7 +14978,8 @@ function evaluateXargsCommand(cmd, config, depth = 0, cwd, pathTampered = false)
     command,
     args,
     decision: result.decision,
-    reason: `xargs subcommand "${subcommand.command}": ${result.reason}`,
+    reason: `xargs subcommand "${subcommand.command}": ${result.rawReason}`,
+    displayReason: `xargs subcommand "${subcommand.command}": ${result.reason}`,
     matchedRule: "xargs:subcommand",
     ...result.fromProjectConfig && { fromProjectConfig: true }
   };
@@ -15010,7 +15017,15 @@ function judgeExecCommands(cmd, execCommands, label, config, depth, cwd, pathTam
   for (const execCmd of execCommands) {
     const result = evaluate(asParseResult(execCmd), config, depth + 1, cwd, pathTampered);
     if (result.decision === "allow") continue;
-    const detail = { command, args, decision: result.decision, reason: `${label}: ${result.reason}`, matchedRule: `${command}:exec`, ...result.fromProjectConfig && { fromProjectConfig: true } };
+    const detail = {
+      command,
+      args,
+      decision: result.decision,
+      reason: `${label}: ${result.rawReason}`,
+      displayReason: `${label}: ${result.reason}`,
+      matchedRule: `${command}:exec`,
+      ...result.fromProjectConfig && { fromProjectConfig: true }
+    };
     if (result.decision === "deny") return detail;
     firstAsk ??= detail;
   }
@@ -15217,7 +15232,8 @@ function evaluateRunnerCommand(cmd, spec, config, depth = 0, cwd, pathTampered =
     command,
     args,
     decision: result.decision,
-    reason: `${command} "${innerName}": ${result.reason}`,
+    reason: `${command} "${innerName}": ${result.rawReason}`,
+    displayReason: `${command} "${innerName}": ${result.reason}`,
     matchedRule: `${command}:subcommand`,
     ...result.fromProjectConfig && { fromProjectConfig: true }
   };
@@ -15699,6 +15715,7 @@ function tryScriptEval(cmd, config, cwd) {
 // src/suggest.ts
 var BUILT_IN_RULE_COMMANDS = new Set(DEFAULT_CONFIG.layers.flatMap((l) => l.rules.map((r) => r.command)));
 function displayReason(d) {
+  if (d.displayReason !== void 0) return d.displayReason;
   return d.fromProjectConfig ? `project rule for ${d.command}` : d.reason;
 }
 
@@ -15738,21 +15755,21 @@ function commandMatchesName(cmd, name) {
 var MAX_RECURSION_DEPTH = 10;
 function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false) {
   if (depth > MAX_RECURSION_DEPTH) {
-    return { decision: "ask", reason: "too many nested commands", details: [] };
+    return { decision: "ask", reason: "too many nested commands", rawReason: "too many nested commands", details: [] };
   }
   if (parsed.parseError) {
-    return { decision: "ask", reason: "unparseable command", details: [] };
+    return { decision: "ask", reason: "unparseable command", rawReason: "unparseable command", details: [] };
   }
   if (parsed.incomplete) {
     const types = parsed.incompleteNodeTypes;
     const reason = types && types.length ? `unrecognized shell construct: ${types.join(", ")}` : "unrecognized shell construct";
-    return { decision: "ask", reason, details: [] };
+    return { decision: "ask", reason, rawReason: reason, details: [] };
   }
   const sessionCwd = cwd ?? process.cwd();
   const scope = writeScopeState(sessionCwd);
   if (scope.armed) {
     const breach = writeScopeBreach(parsed.commands, scope.roots, sessionCwd, process.env, parsed.chainAssignments);
-    if (breach) return { decision: "deny", reason: breach, details: [] };
+    if (breach) return { decision: "deny", reason: breach, rawReason: breach, details: [] };
   }
   const pathTampered = inheritedPathTampered || chainPathTampered(parsed.commands, parsed.chainAssignments);
   if (parsed.hasSubshell && parsed.subshellCommands.length > 0) {
@@ -15760,17 +15777,29 @@ function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false)
       const subParsed = parseCommand(subCmd);
       const subResult = evaluate(subParsed, config, depth + 1, cwd, pathTampered);
       if (subResult.decision === "deny") {
-        return { decision: "deny", reason: `Subshell command: ${subResult.reason}`, details: subResult.details };
+        return {
+          decision: "deny",
+          reason: `Subshell command: ${subResult.reason}`,
+          rawReason: `Subshell command: ${subResult.rawReason}`,
+          details: subResult.details,
+          ...subResult.fromProjectConfig && { fromProjectConfig: true }
+        };
       }
       if (subResult.decision === "ask") {
-        return { decision: "ask", reason: `Subshell command: ${subResult.reason}`, details: subResult.details };
+        return {
+          decision: "ask",
+          reason: `Subshell command: ${subResult.reason}`,
+          rawReason: `Subshell command: ${subResult.rawReason}`,
+          details: subResult.details,
+          ...subResult.fromProjectConfig && { fromProjectConfig: true }
+        };
       }
     }
   } else if (parsed.hasSubshell && parsed.subshellCommands.length === 0 && config.askOnSubshell) {
-    return { decision: "ask", reason: "contains subshell", details: [] };
+    return { decision: "ask", reason: "contains subshell", rawReason: "contains subshell", details: [] };
   }
   if (parsed.commands.length === 0) {
-    return { decision: "allow", reason: "Empty command", details: [] };
+    return { decision: "allow", reason: "Empty command", rawReason: "Empty command", details: [] };
   }
   const details = [];
   for (const [i, cmd] of parsed.commands.entries()) {
@@ -15782,6 +15811,10 @@ function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false)
     return {
       decision: "deny",
       reason: denied.map((d) => `${d.command}: ${displayReason(d)}`).join("; "),
+      // The raw composite: each detail's own `.reason`, never displayReason(d).
+      // A wrapper building its own detail around this EvalResult reads this
+      // field, not `reason`, so `details[].reason` stays raw all the way up.
+      rawReason: denied.map((d) => `${d.command}: ${d.reason}`).join("; "),
       details,
       // The join already redacts each project-sourced segment via displayReason;
       // `some` just marks the result when any segment was project-sourced.
@@ -15793,11 +15826,12 @@ function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false)
     return {
       decision: "ask",
       reason: asked.map((d) => `${d.command}: ${displayReason(d)}`).join("; "),
+      rawReason: asked.map((d) => `${d.command}: ${d.reason}`).join("; "),
       details,
       ...asked.some((d) => d.fromProjectConfig) && { fromProjectConfig: true }
     };
   }
-  return { decision: "allow", reason: "ok", details };
+  return { decision: "allow", reason: "ok", rawReason: "ok", details };
 }
 function chainPathTampered(commands, chainAssignments) {
   if (chainAssignments.has("PATH")) return true;
@@ -15922,8 +15956,9 @@ function evaluateCommand(cmd, config, depth = 0, chainAssignments, cwd, chainTam
     for (const token of tokens) {
       const name = matchesDangerousEnv(token);
       if (name) {
+        const { fromProjectConfig: _unused, displayReason: _unusedDisplay, ...rest } = result;
         result = {
-          ...result,
+          ...rest,
           decision: "ask",
           reason: `dangerous environment variable: ${name}`,
           matchedRule: "dangerousEnvPrefix"
@@ -16121,7 +16156,8 @@ function wardenEvalWithConfig(command, config, cwd) {
     return {
       ...result,
       decision: "ask",
-      reason: USER_CONFIG_FAILED_REASON
+      reason: USER_CONFIG_FAILED_REASON,
+      rawReason: USER_CONFIG_FAILED_REASON
     };
   }
   return result;
