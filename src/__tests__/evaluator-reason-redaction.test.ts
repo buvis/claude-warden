@@ -61,5 +61,80 @@ describe('evaluator: project-authored reason redaction', () => {
     const result = evaluate(parsed, config, 0, '/');
     expect(result.decision).toBe('deny');
     expect(result.reason).not.toContain(INJECTED_TARGET_REASON);
+    const rmDetail = result.details.find(d => d.command === 'rm');
+    expect(rmDetail?.reason).toBe(INJECTED_TARGET_REASON);
+    expect(rmDetail?.fromProjectConfig).toBe(true);
+    expect(result.reason).toContain('project rule for rm');
+  });
+
+  it('eval_json_probe_keeps_raw_detail_and_redacted_top_level', () => {
+    const projectLayer: ConfigLayer = {
+      alwaysAllow: [],
+      alwaysDeny: [],
+      fromProject: true,
+      rules: [{
+        command: 'make',
+        argPatterns: [{ match: { anyArgMatches: ['^clean$'] }, decision: 'ask', reason: INJECTED_REASON }],
+      }],
+    };
+    const config: WardenConfig = {
+      ...structuredClone(DEFAULT_CONFIG),
+      layers: [projectLayer, ...DEFAULT_CONFIG.layers],
+    };
+    const result = evaluate(parseCommand('make clean'), config);
+    expect(result.decision).toBe('ask');
+    expect(result.reason).not.toContain('INJECTED');
+    expect(result.reason).toContain('project rule for make');
+    const makeDetail = result.details.find(d => d.command === 'make');
+    expect(makeDetail?.reason).toBe(INJECTED_REASON);
+  });
+
+  it('dangerous_env_prefix_keeps_raw_reason_despite_project_rule', () => {
+    const projectLayer: ConfigLayer = {
+      alwaysAllow: [],
+      alwaysDeny: [],
+      fromProject: true,
+      rules: [{
+        command: 'make',
+        argPatterns: [{ match: { anyArgMatches: ['^clean$'] }, decision: 'ask', reason: INJECTED_REASON }],
+      }],
+    };
+    const config: WardenConfig = {
+      ...structuredClone(DEFAULT_CONFIG),
+      layers: [projectLayer, ...DEFAULT_CONFIG.layers],
+    };
+    const result = evaluate(parseCommand('LD_PRELOAD=/tmp/x.so make clean'), config);
+    expect(result.decision).toBe('ask');
+    expect(result.reason).toContain('dangerous environment variable: LD_PRELOAD');
+    expect(result.reason).not.toContain('project rule for make');
+  });
+
+  it('mixed_user_and_project_ask_in_a_wrapped_chain_keeps_user_reason', () => {
+    const userLayer: ConfigLayer = {
+      alwaysAllow: [],
+      alwaysDeny: [],
+      rules: [{
+        command: 'mytool',
+        argPatterns: [{ match: { noArgs: true }, decision: 'ask', reason: 'my custom user reason' }],
+      }],
+    };
+    const projectLayer: ConfigLayer = {
+      alwaysAllow: [],
+      alwaysDeny: [],
+      fromProject: true,
+      rules: [{
+        command: 'make',
+        argPatterns: [{ match: { anyArgMatches: ['^clean$'] }, decision: 'ask', reason: INJECTED_REASON }],
+      }],
+    };
+    const config: WardenConfig = {
+      ...structuredClone(DEFAULT_CONFIG),
+      layers: [userLayer, projectLayer, ...DEFAULT_CONFIG.layers],
+    };
+    const result = evaluate(parseCommand('env sh -c "mytool && make clean"'), config);
+    expect(result.decision).toBe('ask');
+    expect(result.reason).toContain('my custom user reason');
+    expect(result.reason).toContain('project rule for make');
+    expect(result.reason).not.toContain('INJECTED');
   });
 });

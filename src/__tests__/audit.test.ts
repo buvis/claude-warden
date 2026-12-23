@@ -28,6 +28,7 @@ function makeResult(decision: 'allow' | 'deny' | 'ask' = 'allow', reason: string
   return {
     decision,
     reason,
+    rawReason: reason,
     details: decision !== 'allow' ? [{ command: 'test', args: [], decision, reason, matchedRule: 'test:rule' }] : [],
   };
 }
@@ -105,6 +106,7 @@ describe('logDecision', () => {
     const result: EvalResult = {
       decision: 'ask',
       reason: 'project CLI: /repo/bin/arm (repo-built tool)',
+      rawReason: 'project CLI: /repo/bin/arm (repo-built tool)',
       details: [{
         command: 'arm', args: [], decision: 'ask',
         reason: 'project CLI: /repo/bin/arm (repo-built tool)',
@@ -125,6 +127,7 @@ describe('logDecision', () => {
     const result: EvalResult = {
       decision: 'allow',
       reason: 'project-cli',
+      rawReason: 'project-cli',
       details: [{
         command: 'arm', args: [], decision: 'allow',
         reason: 'project-cli', matchedRule: 'project-cli', realPath: '/repo/bin/arm',

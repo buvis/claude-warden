@@ -184,6 +184,7 @@ describe('rules.ts user-scope home resolution', () => {
       const result: EvalResult = {
         decision: 'deny',
         reason: 'sudo is always denied',
+        rawReason: 'sudo is always denied',
         details: [{ command: 'sudo', args: ['ls'], decision: 'deny', reason: 'sudo is always denied', matchedRule: 'sudo:alwaysDeny' }],
       };
       logDecision(config, input, result, 1, false);
