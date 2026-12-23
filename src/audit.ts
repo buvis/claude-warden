@@ -1,4 +1,4 @@
-import { appendFileSync, statSync, renameSync } from 'fs';
+import { appendFileSync, statSync, renameSync, openSync, closeSync, unlinkSync } from 'fs';
 import type { WardenConfig, HookInput, EvalResult, CommandEvalDetail } from './types';
 
 const MAX_LOG_SIZE = 5 * 1024 * 1024; // 5MB
@@ -7,6 +7,8 @@ const MAX_DETAILS = 50;
 const MAX_DETAIL_ARGS = 10;
 const MAX_DETAIL_ARG_LENGTH = 100;
 const MAX_REASON_LENGTH = 2000;
+const STALE_LOCK_MS = 10 * 1000;
+const EEXIST = 'EEXIST';
 
 export interface PrivateAuditEntry {
   sid: string;
@@ -94,12 +96,35 @@ function boundDetails(details: CommandEvalDetail[]): { details: CommandEvalDetai
 }
 
 export function rotateIfNeeded(logPath: string): void {
+  const lockPath = logPath + '.lock';
+  let lockFd: number | null = null;
   try {
+    try {
+      lockFd = openSync(lockPath, 'wx');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== EEXIST) throw err;
+      if (Date.now() - statSync(lockPath).mtimeMs > STALE_LOCK_MS) {
+        unlinkSync(lockPath);
+        lockFd = openSync(lockPath, 'wx');
+      } else {
+        // Another hook holds the lock - never wait, never rotate.
+        return;
+      }
+    }
     const stat = statSync(logPath);
     if (stat.size >= MAX_LOG_SIZE) {
       renameSync(logPath, logPath + '.1');
     }
   } catch {
-    // File doesn't exist yet - nothing to rotate
+    // Audit rotation must never fail the hook, never wait on the lock.
+  } finally {
+    if (lockFd !== null) {
+      try {
+        closeSync(lockFd);
+        unlinkSync(lockPath);
+      } catch {
+        // Best-effort cleanup only.
+      }
+    }
   }
 }
