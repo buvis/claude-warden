@@ -169,6 +169,21 @@ describe('privatePaths: a dangling symlink is still followed', () => {
   it('classifies an ordinary missing file next to the links as outside (near-miss)', () => {
     expect(classifyPath(join(fx.outside, 'never-made.md'), fx.work, fx.config, fx.env)).toBe('outside');
   });
+
+  it('classifies a path with an overlong final component as outside when it is not below a root', () => {
+    const longName = 'a'.repeat(300);
+    expect(classifyPath(join(fx.outside, longName), fx.work, fx.config, fx.env)).toBe('outside');
+  });
+
+  it('classifies a path with an overlong final component as inside when it is below a root', () => {
+    const longName = 'a'.repeat(300);
+    expect(classifyPath(join(fx.priv, longName), fx.outside, fx.config, fx.env)).toBe('inside');
+  });
+
+  it('asks for a long quoted commit message argument, not a path (allowed)', () => {
+    const longArg = 'a'.repeat(260);
+    expect(bash(`git commit -m "${longArg}"`)).toBe(false);
+  });
 });
 
 describe('privatePaths: the MCP walk node cap bounds enumeration', () => {
