@@ -114,8 +114,8 @@
         "lane_escalated": null
       }
     ],
-    "catchup_completed_at": "2026-12-14T05:41:31Z",
-    "catchup_head_sha": "db53b0ea997865215833d06ef829b75a35cc2971",
+    "catchup_completed_at": "2026-12-23T09:05:57Z",
+    "catchup_head_sha": "10a8ba8fcac2eb61bd59c53095255550aae11735",
     "parks_consecutive": 0,
     "minted_stubs": [
       "00132-triage-cycle-2-cap-out-with-regressions-introdu-v1.md",
@@ -143,17 +143,17 @@
     ],
     "critical_on_master": []
   },
-  "prd": "00103-user-deny-rule-beats-built-in-always-allow-v1.md",
+  "prd": "00104-find-project-config-from-subdirectory-v1.md",
   "catchup_mode": "run",
   "doubt_reviewer": "codex",
   "consensus_engine": "legacy",
   "session_model": "sonnet",
   "rework_cap": 2,
   "lane": "fast-track",
-  "lane_reason": "card_sized",
-  "lane_effective": "fast-track",
-  "tasks_total": 0,
-  "tasks_completed": 0,
+  "lane_reason": "uncardable",
+  "lane_effective": "full",
+  "tasks_total": 4,
+  "tasks_completed": 1,
   "cycle": 1,
   "applied_review_batches": [
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00090-gate-exec-flags-on-always-allowed-tools-v1-review-1.md::decision-gate",
@@ -178,5 +178,106 @@
     "gh": "ok",
     "engram": "ok",
     "checked_at": "2026-12-14T05:40:23Z"
-  }
+  },
+  "prd_budget_since": "2026-12-23T09:03:36Z",
+  "design_mode": "skip",
+  "tasks": [
+    {
+      "name": "Add regression tests for project config lookup from a subdirectory",
+      "description": "Add four new regression tests to src/__tests__/rules-project-gate.test.ts and watch the first one fail against the unmodified code.\n\nLocation: src/__tests__/rules-project-gate.test.ts (this test file already mocks `homedir()` for home-directory cases - reuse that existing mock, setting `HOME` has no effect there).\n\nReuse: temp-directory test fixtures already used elsewhere in this file (creating a `.git` folder, `.claude/warden.yaml` at a root, `cwd` one and two levels below).\n\nPremise: `loadConfig(cwd?: string)` in src/rules.ts currently looks for the project config only at `<cwd>/.claude/warden.yaml` and `<cwd>/.claude/warden.json` (PROJECT_CONFIG_NAMES, line 93-96), via `join(cwd, n)` at line 185. `findProjectRoot` already exists in src/project-cli.ts (exported, walks up from `cwd` to the nearest `.git` ancestor, realpath-resolved, never returns `/`). `realpathLenient` is already imported in src/rules.ts from './write-scope'.\n\nContract (verbatim from the PRD):\n- `finds_project_config_from_a_subdirectory`: with a `.git` folder and `.claude/warden.yaml` at the root, and `cwd` one level below, the project config IS found (equivalent of `warden eval --cwd p2/src \"git status\"` returning `deny` when `p2/.claude/warden.yaml` sets `git: default: deny`, same as `--cwd p2`).\n- `nearest_project_config_wins`: with configs in both `p2/src/.claude/` and `p2/.claude/`, the nearer one (`p2/src`) is used, and the other is not merged.\n- `does_not_read_config_above_the_repository_root`: with no `.git` anywhere above, a project config in a parent folder is NOT read.\n- `never_loads_the_user_config_as_a_project_config`: covers two cases that fail on a naive walk: (A) `cwd` equals home - no project layer loaded from `home/.claude`; (B) home holds `.git` and `cwd` is `home/sub` - no project layer loaded from `home/.claude` even though home has a `.git`. Use the existing mocked `homedir()` for both cases.\n\nDetails:\n- Each test calls `loadConfig(cwd)` directly (the existing test file's pattern) and asserts on the resulting `config.layers` / merged rule outcome, not on the CLI.\n- Name the four tests exactly: `finds_project_config_from_a_subdirectory`, `nearest_project_config_wins`, `does_not_read_config_above_the_repository_root`, `never_loads_the_user_config_as_a_project_config`.\n\nAcceptance criteria:\n- `pnpm run test src/__tests__/rules-project-gate.test.ts -t finds_project_config_from_a_subdirectory` fails on the unmodified code.\n\nVerify: run `pnpm run test src/__tests__/rules-project-gate.test.ts -t finds_project_config_from_a_subdirectory` and confirm it fails (red) before any src change.",
+      "files": [
+        "src/__tests__/rules-project-gate.test.ts"
+      ],
+      "id": "1",
+      "status": "in_progress",
+      "model": "opus",
+      "tier_reason": "floor",
+      "qwen_eligible": false,
+      "qwen_excluded_reason": "tier",
+      "estimated_tokens": 60000,
+      "est_context_peak": 80000,
+      "usage_at_start": 247065,
+      "calls_at_start": 49,
+      "started_at": 1798016913
+    },
+    {
+      "name": "Walk up from cwd to find the nearest project config, stopping at the repo root and never above home",
+      "description": "Replace the `join(cwd, n)` project-config lookup in `loadConfig` (src/rules.ts) with a walk that starts at `cwd` and checks each ancestor directory up to and including the directory that holds `.git`, never reading a config at or above the home directory.\n\nLocation: src/rules.ts (the `projectPaths` construction at line 185, inside `loadConfig`, and the `findConfigFile` helper it feeds).\n\nReuse: `findProjectRoot` (src/project-cli.ts, already exported) for the `.git`-ancestor boundary; `realpathLenient` (src/write-scope.ts, already imported in rules.ts) for realpath comparison; `homedir()` (already imported in rules.ts from 'os', already used with the `process.env.HOME ?? homedir()` pattern at line 29).\n\nPremise: task 1's four tests exist and the first of them fails against the current `join(cwd, n)` lookup.\n\nContract (verbatim from the PRD):\n1. Start at `cwd`. For each directory, check `<dir>/.claude/warden.yaml` then `<dir>/.claude/warden.json`. The first file found wins. Nearest directory first.\n2. Stop after the first directory that holds a `.git` entry (the project root that `findProjectRoot` in `src/project-cli.ts` returns). Do not look above it.\n3. When there is no `.git` ancestor, check only `cwd` itself (today's behaviour).\n4. Never use a file in the user's home directory or above it as a project config. `~/.claude/warden.yaml` is the user config, and reading it again as a project layer would double-apply it. A directory equal to `homedir()` (realpath compared) or an ancestor of it ends the walk without a read.\n5. Compare real paths (`realpathLenient`), so a symlinked subfolder cannot escape the stop rule.\n\nThe loaded project layer is filtered as now (`filterProjectLayer`): it can only narrow.\n\nDetails:\n- Build the ordered list of candidate directories (`cwd`, then each ancestor up to and including the `.git` directory `findProjectRoot` names, or just `cwd` when `findProjectRoot` returns null), then stop the walk before any directory whose realpath equals the home directory's realpath or is an ancestor of it.\n- For each candidate directory (in nearest-first order), build `[join(dir, '.claude/warden.yaml'), join(dir, '.claude/warden.json')]` and pass the whole flattened list to the existing `findConfigFile(projectPaths, true)` call, which already returns on the first match - this preserves 'nearest wins, first file found wins' without changing `findConfigFile`'s contract.\n- Do not change `findConfigFile`'s signature or the always-allow-cannot-be-granted-by-project filtering (`filterProjectLayer`).\n\nAcceptance criteria:\n- `pnpm run test src/__tests__/rules-project-gate.test.ts src/__tests__/rule-merge-project-gate.test.ts src/__tests__/rules-user-home.test.ts` passes.\n\nVerify: run `pnpm run test src/__tests__/rules-project-gate.test.ts src/__tests__/rule-merge-project-gate.test.ts src/__tests__/rules-user-home.test.ts` and confirm all pass, including the four new tests from task 1.",
+      "files": [
+        "src/rules.ts"
+      ],
+      "blocked_by": [
+        1
+      ],
+      "id": "2",
+      "status": "completed",
+      "model": "opus",
+      "tier_reason": "floor",
+      "qwen_eligible": false,
+      "qwen_excluded_reason": "tier",
+      "estimated_tokens": 65000,
+      "est_context_peak": 85000,
+      "attempts": [
+        {
+          "outcome": "completed",
+          "model": "opus",
+          "pipeline": "full",
+          "cause": null,
+          "review_cycle": null,
+          "implementor": "claude",
+          "preflight_outcome": null,
+          "qwen_excluded_reason": "tier",
+          "self_deslop": "skipped:trivial",
+          "style_gate": "clean",
+          "split_hygiene": "skipped:no-tests",
+          "review": "medium-retry:unfixed"
+        }
+      ],
+      "usage_at_done": 319643,
+      "calls_at_done": 153
+    },
+    {
+      "name": "Document the project config lookup walk and add the CHANGELOG entry",
+      "description": "Update docs/guide/configuration.md to state where the project config file is looked for (the walk-up-to-repository-root behavior), and add the CHANGELOG entry.\n\nLocation: docs/guide/configuration.md, CHANGELOG.md.\n\nPremise: task 2's walk-up lookup is implemented and its acceptance tests pass.\n\nContract (verbatim from the PRD):\n- Docs (`docs/guide/configuration.md`) state where the project file is looked for.\n- CHANGELOG `[Unreleased]` `### Fixed`: `- **config**: find the project warden.yaml from a subdirectory of the project, up to the repository root`.\n- Risk note to carry into the docs: a project config now applies to deeper directories. That tightens only, since project config cannot allow. The `trustedProjects` hatch still matches on the session `cwd` and is not changed here, so a hatch for the project root does not apply from a subfolder. Say so in the docs.\n\nDetails:\n- Add or update the section of docs/guide/configuration.md describing project config discovery: it now walks up from `cwd` to the directory holding `.git` (inclusive), checking `.claude/warden.yaml` then `.claude/warden.json` at each level, nearest match wins, and the walk never crosses into or above the home directory.\n- Add the exact CHANGELOG line under the existing `## [Unreleased]` / `### Fixed` heading (create the `### Fixed` subheading under `[Unreleased]` if it does not already exist there).\n\nAcceptance criteria:\n- `rg -n \"repository root\" docs/guide/configuration.md` returns a match.\n- `rg -n \"from a subdirectory\" CHANGELOG.md` returns a match.\n\nVerify: run `rg -n \"repository root\" docs/guide/configuration.md` and `rg -n \"from a subdirectory\" CHANGELOG.md` and confirm both return a match.",
+      "files": [
+        "docs/guide/configuration.md",
+        "CHANGELOG.md"
+      ],
+      "blocked_by": [
+        2
+      ],
+      "id": "3",
+      "status": "pending",
+      "model": "opus",
+      "tier_reason": "floor",
+      "qwen_eligible": false,
+      "qwen_excluded_reason": "tier",
+      "estimated_tokens": 59000,
+      "est_context_peak": 79000
+    },
+    {
+      "name": "Rebuild dist and commit it separately",
+      "description": "Rebuild dist/ and commit it as a dedicated build: commit, per this repo's dist-rebuild discipline (CI runs vitest against the committed dist/ with no build step).\n\nLocation: dist/ (built output), the repo root.\n\nPremise: tasks 2 and 3 are committed; src/rules.ts has changed.\n\nContract (verbatim from the PRD):\n- Rebuild `dist/` in a `build:` commit - Acceptance: `pnpm run build` followed by that commit leaves `git status --porcelain -- src dist` empty.\n\nDetails:\n- Run `pnpm run build`.\n- Commit the resulting dist/ changes in their own commit (e.g. `build: rebuild dist for find-project-config-from-subdirectory`), separate from the src/docs/changelog commits.\n\nAcceptance criteria:\n- `pnpm run build` followed by that commit leaves `git status --porcelain -- src dist` empty.\n\nVerify: run `git status --porcelain -- src dist` after the build commit and confirm it prints nothing.",
+      "files": [
+        "dist/index.cjs",
+        "dist/copilot.cjs",
+        "dist/cli.cjs",
+        "dist/codex.cjs"
+      ],
+      "blocked_by": [
+        3
+      ],
+      "id": "4",
+      "status": "pending",
+      "model": "opus",
+      "tier_reason": "floor",
+      "qwen_eligible": false,
+      "qwen_excluded_reason": "tier",
+      "estimated_tokens": 58000,
+      "est_context_peak": 78000
+    }
+  ],
+  "work_start_sha": "10a8ba8fcac2eb61bd59c53095255550aae11735",
+  "repo_root": "/Users/bob/git/src/github.com/buvis/claude-warden",
+  "contract_card": "step: build phase / Phase 3 work, task-boundary handoff after task 2 | invariants: tasks 1-2 completed+committed (walk-up lookup implemented, tests green, Pat's one re-run surfaced a residual low-severity fixed-point-guard MEDIUM on non-POSIX roots \u2014 recorded, not re-opened); tasks 3 (docs/CHANGELOG) and 4 (dist rebuild, blocked_by 3) still pending, in that order | next: resume build gate Phase 3 (/autopilot:work) at task 3, then task 4, then hand off build\u2192review"
 }
