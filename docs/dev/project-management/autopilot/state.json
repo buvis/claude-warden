@@ -210,7 +210,12 @@
       "00161-triage-r12-src-private-paths-ts-427-max-work-co-v1.md",
       "00162-triage-r13-src-private-paths-ts-428-the-work-bo-v1.md",
       "00163-triage-r2-src-private-paths-ts-427-the-cycle-1-v1.md",
-      "00164-triage-r3-src-private-paths-ts-427-regression-t-v1.md"
+      "00164-triage-r3-src-private-paths-ts-427-regression-t-v1.md",
+      "00165-triage-r1-61ce392-r2-2ccf93d-v1.md",
+      "00166-triage-r1-a-leftover-lock-takeover-file-has-no-v1.md",
+      "00167-triage-r2-stale-lock-takeover-is-atomic-under-p-v1.md",
+      "00168-triage-r3-a-single-audit-line-can-still-be-hund-v1.md",
+      "00169-triage-r4-the-100-kb-line-bound-is-still-not-to-v1.md"
     ],
     "critical_on_master": [
       {
@@ -226,7 +231,7 @@
       }
     ]
   },
-  "prd": "00111-fail-closed-bare-names-after-unfollowable-cd-v1.md",
+  "prd": "00112-make-audit-log-rotation-safe-and-bounded-v1.md",
   "catchup_mode": "run",
   "doubt_reviewer": "codex",
   "consensus_engine": "legacy",
@@ -266,7 +271,8 @@
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00109-treat-long-names-as-missing-in-private-paths-v1-review-2.md::tail-sweep",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00110-bound-private-path-cd-chain-cost-v1-review-1.md::decision-gate",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00111-fail-closed-bare-names-after-unfollowable-cd-v1-review-1.md::decision-gate",
-    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00111-fail-closed-bare-names-after-unfollowable-cd-v1-review-1.md::tail-sweep"
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00111-fail-closed-bare-names-after-unfollowable-cd-v1-review-1.md::tail-sweep",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00112-make-audit-log-rotation-safe-and-bounded-v1-review-1.md::decision-gate"
   ],
   "phases_completed": [],
   "replan_count": 0,
@@ -275,5 +281,6 @@
     "gh": "ok",
     "engram": "ok",
     "checked_at": "2026-12-14T05:40:23Z"
-  }
+  },
+  "contract_card": "step: review gate closed for PRD 00112 at cycle 2 of cap 2; cap-check exit 1 (R1 61ce392, R2 2ccf93d regressed from the cycle-1 rework), so the PRD was stalled with site cap_regression and moved to prds/hold/, and mint-stubs minted 5 triage stubs (00165-00169)\ninvariants: no custody for a cap_regression stall (gated on cap_critical only), so no critical-on-master marker and no custody resolve applies; the 4 cap-overflow deferrals were migrated into the batch deferred JSON by the stall's reset; the batch keeps draining\nnext: build gate Phase 0 in a fresh session - select the next PRD from backlog/ (wip/ is empty), never re-select 00112 from hold/"
 }

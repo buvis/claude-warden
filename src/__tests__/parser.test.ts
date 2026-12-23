@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { parseCommand, walkNode, type WalkResult } from '../parser';
 
 describe('parseCommand', () => {
@@ -1200,5 +1200,45 @@ describe('records input redirect targets', () => {
 
   it('does not treat a herestring operand as a readRedirects target (preserved)', () => {
     expect(parseCommand('cat <<< in.txt').commands[0].readRedirects).toBeUndefined();
+  });
+});
+
+describe('refuses_nesting_past_the_depth_cap', () => {
+  function brace(depth: number): string {
+    return `${'{'.repeat(depth)}:${'}'.repeat(depth)}`;
+  }
+
+  it('depth 150 still evaluates normally (a sudo inside it is denied)', () => {
+    const result = parseCommand(`${brace(150)} && sudo rm -rf /`);
+    expect(result.parseError).toBe(false);
+    expect(result.tooDeep).toBeFalsy();
+    expect(result.commands.some(c => c.command === 'sudo')).toBe(true);
+  });
+
+  it('returns a too-deep parse-error result past MAX_NESTING_DEPTH (200)', () => {
+    const result = parseCommand(brace(500));
+    expect(result.parseError).toBe(true);
+    expect(result.tooDeep).toBe(true);
+    expect(result.commands).toEqual([]);
+  });
+
+  it('marks a RangeError thrown by parse/walkNode as too-deep too, even below the depth cap', async () => {
+    // The scan can be bypassed (quoted or case closers, nested if), so a
+    // RangeError that reaches parseCommand by any other means must still be
+    // treated as too-deep - exercised here on a short, well-under-the-cap
+    // input via a mocked unbash that throws RangeError, independent of the
+    // (){}[]-counting scan.
+    vi.resetModules();
+    vi.doMock('unbash', () => ({
+      parse: () => {
+        throw new RangeError('Maximum call stack size exceeded');
+      },
+    }));
+    const { parseCommand: parseCommandWithThrowingParse } = await import('../parser');
+    const result = parseCommandWithThrowingParse('echo hi');
+    expect(result.parseError).toBe(true);
+    expect(result.tooDeep).toBe(true);
+    vi.doUnmock('unbash');
+    vi.resetModules();
   });
 });
