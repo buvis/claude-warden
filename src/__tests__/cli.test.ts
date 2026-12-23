@@ -1,10 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { execFileSync } from 'child_process';
+import { execFileSync, spawn } from 'child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { resolve, join } from 'path';
 
 const CLI_BIN = resolve(__dirname, '../../dist/cli.cjs');
+const HOOK_BIN = resolve(__dirname, '../../dist/index.cjs');
 
 function cli(...args: string[]): { stdout: string; stderr: string; exitCode: number } {
   try {
@@ -757,5 +758,67 @@ describe('CLI: warden eval with a user config that fails to parse', () => {
     expect(ls.reason).not.toContain('failed to parse');
     // Proves the uncorrupted fixture loads: its alwaysDeny now applies.
     expect(evalIn('git status').decision).toBe('deny');
+  });
+});
+
+// --- an answer larger than the 64 KB pipe buffer must arrive whole ---
+
+describe('Claude hook: answers over 64 KB', () => {
+  let home: string;
+
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'warden-bigout-home-'));
+  });
+
+  afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  // Distinct names: identical commands would be deduplicated below 64 KB.
+  const command = Array.from({ length: 3000 }, (_, i) => `unkcmd${i + 1}`).join(' && ');
+
+  function hookInput(): string {
+    return JSON.stringify({
+      session_id: 's1',
+      hook_event_name: 'PreToolUse',
+      cwd: home,
+      tool_name: 'Bash',
+      tool_input: { command },
+    });
+  }
+
+  function hookEnv(): NodeJS.ProcessEnv {
+    return { ...process.env, HOME: home, USERPROFILE: home, WARDEN_UNATTENDED: '', WARDEN_YOLO: '', CLAUDE_UNATTENDED: '' };
+  }
+
+  function expectWholeAskAnswer(stdout: string): void {
+    expect(Buffer.byteLength(stdout)).toBeGreaterThan(65536);
+    expect(JSON.parse(stdout).hookSpecificOutput.permissionDecision).toBe('ask');
+  }
+
+  it('claude_hook_answer_over_64kb_is_complete_json', () => {
+    const stdout = execFileSync(process.execPath, [HOOK_BIN], {
+      input: hookInput(),
+      encoding: 'utf-8',
+      timeout: 5000,
+      maxBuffer: 16 * 1024 * 1024,
+      env: hookEnv(),
+    });
+    expectWholeAskAnswer(stdout);
+  });
+
+  it('claude_hook_answer_over_64kb_reaches_a_slow_reader', async () => {
+    const child = spawn(process.execPath, [HOOK_BIN], { env: hookEnv(), timeout: 5000 });
+    const closed = new Promise<number | null>((done, fail) => {
+      child.on('error', fail);
+      child.on('close', done);
+    });
+    child.stdin.end(hookInput());
+    await new Promise(done => setTimeout(done, 200));
+    let stdout = '';
+    child.stdout.setEncoding('utf-8');
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    expect(await closed).toBe(0);
+    expectWholeAskAnswer(stdout);
   });
 });

@@ -56,6 +56,12 @@ describe('Copilot CLI adapter', () => {
     expect(output.permissionDecision).toBe('deny');
   });
 
+  it('copilot_answer_over_64kb_is_complete_json', () => {
+    const { stdout, exitCode } = copilot('bash', Array(3000).fill('sudo ls').join(' && '));
+    expect(exitCode).toBe(0);
+    expect(parseCopilotOutput(stdout).permissionDecision).toBe('deny');
+  });
+
   it('handles pipelines', () => {
     const { stdout } = copilot('bash', 'cat file | grep pattern | wc -l');
     const output = parseCopilotOutput(stdout);

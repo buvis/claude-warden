@@ -124,6 +124,18 @@
         "lane_reason": "card_sized",
         "lane_effective": "fast-track",
         "lane_escalated": null
+      },
+      {
+        "filename": "00105-bound-script-scanner-regex-time-v1.md",
+        "cycles": 1,
+        "autonomous_decisions": 0,
+        "escalated_decisions": 0,
+        "tasks_completed": 0,
+        "tasks_total": 0,
+        "lane": "fast-track",
+        "lane_reason": "card_sized",
+        "lane_effective": "fast-track",
+        "lane_escalated": null
       }
     ],
     "catchup_completed_at": "2026-12-23T09:05:57Z",
@@ -155,7 +167,7 @@
     ],
     "critical_on_master": []
   },
-  "prd": "00104-find-project-config-from-subdirectory-v1.md",
+  "prd": "00105-bound-script-scanner-regex-time-v1.md",
   "catchup_mode": "run",
   "doubt_reviewer": "codex",
   "consensus_engine": "legacy",
@@ -193,5 +205,6 @@
     "gh": "ok",
     "engram": "ok",
     "checked_at": "2026-12-14T05:40:23Z"
-  }
+  },
+  "contract_card": "step: PRD 00105 finalized (done, moved to done/, batch/report/audit/capsule updated), phase-done --outcome more_prds applied (phase/next_phase: build) | invariants: batch.completed_prds now has 11 entries; tasks cleared; no deferred/doubts for 00105 | next: fresh session's Phase 0 selects 00106-write-hook-output-synchronously-v1.md from backlog and enters the build gate"
 }

@@ -396,6 +396,14 @@ describe('formatSystemMessage', () => {
     expect(allowLines[0]).toContain('/warden:allow my-tool');
   });
 
+  it('repeated_identical_command_gets_advice_once', () => {
+    const detail: CommandEvalDetail = { command: 'terraform', args: ['apply'], decision: 'ask', reason: 'modifies infrastructure', matchedRule: 'terraform:argPattern' };
+    const { systemMessage } = formatSystemMessage('ask', 'terraform apply && terraform apply && terraform apply', [detail, { ...detail }, { ...detail }]);
+    const allowLines = systemMessage!.split('\n').filter(l => l.startsWith('- Allow'));
+    expect(allowLines.filter(l => /\/warden:allow terraform(?! apply)/.test(l))).toHaveLength(1);
+    expect(allowLines.filter(l => l.includes('/warden:allow terraform apply'))).toHaveLength(1);
+  });
+
   it('joins multiple flagged commands with semicolon', () => {
     const { reason } = formatSystemMessage('ask', 'node script.js | unknown-tool', [
       { command: 'node', args: ['script.js'], decision: 'ask', reason: 'needs review', matchedRule: 'node:default' },
