@@ -1,6 +1,6 @@
 {
-  "phase": "done",
-  "next_phase": "done",
+  "phase": "build",
+  "next_phase": "build",
   "schema_version": 1,
   "batch": {
     "id": "202612132258",
@@ -160,6 +160,18 @@
         "lane_reason": "card_sized",
         "lane_effective": "fast-track",
         "lane_escalated": null
+      },
+      {
+        "filename": "00111-fail-closed-bare-names-after-unfollowable-cd-v1.md",
+        "cycles": 1,
+        "autonomous_decisions": 6,
+        "escalated_decisions": 0,
+        "tasks_completed": 7,
+        "tasks_total": 7,
+        "lane": "fast-track",
+        "lane_reason": "uncardable",
+        "lane_effective": "full",
+        "lane_escalated": null
       }
     ],
     "catchup_completed_at": "2026-12-23T16:03:24Z",
@@ -223,8 +235,8 @@
   "lane": "fast-track",
   "lane_reason": "uncardable",
   "lane_effective": "full",
-  "tasks_total": 7,
-  "tasks_completed": 7,
+  "tasks_total": 0,
+  "tasks_completed": 0,
   "cycle": 1,
   "applied_review_batches": [
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00090-gate-exec-flags-on-always-allowed-tools-v1-review-1.md::decision-gate",
@@ -256,308 +268,12 @@
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00111-fail-closed-bare-names-after-unfollowable-cd-v1-review-1.md::decision-gate",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00111-fail-closed-bare-names-after-unfollowable-cd-v1-review-1.md::tail-sweep"
   ],
-  "phases_completed": [
-    "review"
-  ],
+  "phases_completed": [],
   "replan_count": 0,
   "catchup_probe": {
     "batch_id": "202612132258",
     "gh": "ok",
     "engram": "ok",
     "checked_at": "2026-12-14T05:40:23Z"
-  },
-  "contract_card": "step: PRD 00111 cycle 1 CONVERGED (13 findings, none critical/high; constraint gate exit 0). Tail sweep queued 3 sonnet tasks: 5 `[D1] Tail sweep: src/private-paths.ts`, 6 `[D1] Tail sweep: src/__tests__/private-paths-cd.test.ts`, 7 `[D1] Tail sweep: prose`. All pending. Resume at Tail sweep step 3 (phase-review.md): invoke `/autopilot:work` in rework mode on ids 5,6,7 and do NOT hand off again.\ninvariants: `state.phase`/`next_phase` stay \"review\" and `state.cycle` stays 1 \u2014 the sweep must never reopen the cycle or run another review. After `/autopilot:work` returns go to Tail sweep step 4, then the finalize hand-off (`autopilot phase-done --outcome converged`), NOT `--outcome rework`. The queued check in `reviews/00111-...-checks-1.json` (`pnpm run build && git status --porcelain -- src dist`) runs in that work pass's step 7; any non-zero exit must be recorded with `autopilot defer` as a `verify-escape` before finalize. Carl failed with exit 1 (copilot model gemini-3.8-flash unavailable), NOT exit 4, so he is not latched for batch 202612132258. The pending `cap_critical` custody from PRD 00110 (20a1de4..77d4b2d) still awaits an attended `autopilot custody resolve`.\nnext: a fresh session lands in Phase 4's rotation-resume skip (this cycle's review file is on disk and `rework_task_ids` names unfinished tasks whose names start with `[D1] Tail sweep`) and runs the dispatch itself.",
-  "prd_budget_since": "2026-12-23T16:01:44Z",
-  "design_mode": "skipped",
-  "tasks": [
-    {
-      "name": "Add failing regression tests for bare-name-after-unfollowable-cd",
-      "description": "Add `bare_name_after_unfollowable_cd_is_a_hit` and `non_file_command_after_unfollowable_cd_stays_allowed` in `src/__tests__/private-paths-cd.test.ts`; watch the first fail.\n\nLocation: src/__tests__/private-paths-cd.test.ts\n\nReuse: existing `commandPrivateHit`-based test patterns already in this file (unknown-base arm tests around RELATIVE_PATH_LIKE).\n\nContract (verbatim from the PRD):\n- With a private root and `cwd` above it, each of `cd $UNSET && cat secret.txt`, `cd - && cat secret.txt`, `popd && cat secret.txt` and `cd $X && head a.txt` returns `ask` (or `deny` when unattended).\n- `cd $UNSET && git status`, `cd $UNSET && echo hello` and `cd $UNSET && npm test` return `allow`.\n- `cd $UNSET && cat -n` (flags only, no operand) returns `allow`.\n- With a known base, `cd sub && cat secret.txt` is judged by the real directory, as before.\n- `cd - && cat /etc/hosts` returns `allow`, and the existing URL, absolute and `~` cases in `private-paths-cd.test.ts` still pass.\n\nDetails:\n- Use `commandPrivateHit` for in-process tests (per the PRD's Test Strategy); do not check out or copy the `agoge/authored-tests-2026-12-10` branch.\n- `bare_name_after_unfollowable_cd_is_a_hit`: assert `ask` for the four unfollowable-cd + bare-filename-operand cases listed above (cat/head), including the `cd $UNSET && cat -n` flags-only case returning `allow`.\n- `non_file_command_after_unfollowable_cd_stays_allowed`: assert `allow` for `cd $UNSET && git status`, `cd $UNSET && echo hello`, `cd $UNSET && npm test` (non-file-reading commands stay allowed after an unfollowable cd).\n- Include one control per non-listed command per the Test Strategy (e.g. a command not in `FILE_READING_COMMANDS`).\n- These tests must fail against the UNMODIFIED code (src/private-paths.ts untouched) since `FILE_READING_COMMANDS` does not exist yet.\n\nAcceptance criteria:\n- `pnpm run test src/__tests__/private-paths-cd.test.ts -t bare_name_after_unfollowable_cd_is_a_hit` fails on the unmodified code.\n\nVerify: run the acceptance command above and confirm it fails (red), capturing the failure output as evidence this is a real regression test, not a tautology.",
-      "id": "1",
-      "status": "completed",
-      "files": [
-        "src/__tests__/private-paths-cd.test.ts"
-      ],
-      "model": "opus",
-      "tier_reason": "floor",
-      "qwen_eligible": false,
-      "qwen_excluded_reason": "tier",
-      "usage_at_start": 223783,
-      "calls_at_start": 32,
-      "started_at": 1798041919,
-      "attempts": [
-        {
-          "outcome": "completed",
-          "model": "opus",
-          "pipeline": "full",
-          "cause": null,
-          "review_cycle": null,
-          "implementor": "claude",
-          "preflight_outcome": null
-        }
-      ],
-      "usage_at_done": 244766,
-      "calls_at_done": 47,
-      "done_at": 1798042026
-    },
-    {
-      "name": "Add FILE_READING_COMMANDS and the unknown-base operand rule",
-      "description": "Add `FILE_READING_COMMANDS` and the operand rule on the unknown-base arm (depends on: previous task).\n\nLocation: src/private-paths.ts (the unknown-base arm in `singleCommandHit`, around line 379, where `RELATIVE_PATH_LIKE` is currently the only operand check)\n\nReuse: the existing `RELATIVE_PATH_LIKE` and `PATH_LIKE` regexes/classification already in `src/private-paths.ts`; keep PATH_LIKE operands classified against the roots as today.\n\nContract (verbatim from the PRD):\n- On the unknown-base arm in `singleCommandHit`, for a command named in a new constant `FILE_READING_COMMANDS`, count as a hit every operand that does not start with `-`, does not match `PATH_LIKE` and is not a `scheme://` URL (`PATH_LIKE` operands are still classified against the roots). The set is limited to commands whose operands are file names, so ordinary words are not caught (`git status`, `echo hello` and `npm test` stay allowed after an unfollowable cd).\n- `FILE_READING_COMMANDS` starts as: `cat`, `tac`, `head`, `tail`, `less`, `more`, `bat`, `nl`, `wc`, `sort`, `uniq`, `cut`, `grep`, `egrep`, `fgrep`, `awk`, `sed`, `jq`, `yq`, `diff`, `cmp`, `file`, `stat`, `strings`, `xxd`, `od`, `hexdump`, `base64`, `cp`, `mv`, `scp`, `source`, `.`, `tar`, `unzip`, `zip`, `ls`, `open`, `tee`. Match on the command's basename. The list is a plain array so it is easy to extend. Operands that start with `-` are flags and are not counted.\n- Everything else on the arm is unchanged: recursive searches, relative executables, redirects and slash-containing operands still count.\n\nDetails:\n- `FILE_READING_COMMANDS` is a plain array of the exact command names listed above, matched against the command's basename.\n- Do not touch the known-base arm: `cd sub && cat secret.txt` must still be judged by the real directory, as before.\n- `cd $UNSET && cat -n` (flags only, no operand) must return `allow` (no non-flag operand present).\n- `cd - && cat /etc/hosts` must still return `allow` (absolute path case), and the existing URL/absolute/`~` cases in `private-paths-cd.test.ts` must keep passing.\n\nAcceptance criteria:\n- `pnpm run build && pnpm run test src/__tests__/private-paths-cd.test.ts src/__tests__/private-paths.test.ts src/__tests__/private-paths-hook.test.ts` passes.\n\nVerify: run the acceptance command above; confirm both new tests from the previous task now pass (green) and no existing private-paths test regresses.",
-      "blocked_by": [
-        1
-      ],
-      "id": "2",
-      "status": "completed",
-      "files": [
-        "src/private-paths.ts"
-      ],
-      "model": "opus",
-      "tier_reason": "floor",
-      "qwen_eligible": false,
-      "qwen_excluded_reason": "tier",
-      "usage_at_start": 245099,
-      "calls_at_start": 48,
-      "started_at": 1798042043,
-      "attempts": [
-        {
-          "outcome": "completed",
-          "model": "opus",
-          "pipeline": "full",
-          "cause": null,
-          "review_cycle": null,
-          "implementor": "claude",
-          "preflight_outcome": null
-        }
-      ],
-      "usage_at_done": 245539,
-      "calls_at_done": 49,
-      "done_at": 1798042064
-    },
-    {
-      "name": "Document FILE_READING_COMMANDS and add the CHANGELOG entry",
-      "description": "Update `docs/guide/private-paths.md` and add the CHANGELOG line.\n\nLocation: docs/guide/private-paths.md, CHANGELOG.md\n\nReuse: the existing wording style around lines 62-63 of docs/guide/private-paths.md describing what counts as a hit on the unknown-base arm.\n\nContract (verbatim from the PRD):\n- `docs/guide/private-paths.md` names the commands the rule covers.\n- CHANGELOG `[Unreleased]` `### Fixed`: `- **private-paths**: after a directory change warden cannot follow, a bare file name given to a file-reading command (cat, head, grep and others) now asks`.\n\nDetails:\n- Name the FILE_READING_COMMANDS list (or representatively describe it, e.g. cat, head, grep and others) in docs/guide/private-paths.md near the existing unknown-base-arm description.\n- Add the exact CHANGELOG line given above under `[Unreleased]` / `### Fixed` in CHANGELOG.md.\n\nAcceptance criteria:\n- `rg -n \"FILE_READING_COMMANDS|file-reading command\" docs/guide/private-paths.md CHANGELOG.md` returns a match in both files.\n\nVerify: run the acceptance rg command above and confirm it reports at least one match in each of the two files.",
-      "blocked_by": [
-        2
-      ],
-      "id": "3",
-      "status": "completed",
-      "files": [
-        "docs/guide/private-paths.md",
-        "CHANGELOG.md"
-      ],
-      "model": "opus",
-      "tier_reason": "floor",
-      "qwen_eligible": false,
-      "qwen_excluded_reason": "tier",
-      "usage_at_start": 245828,
-      "calls_at_start": 50,
-      "started_at": 1798042079,
-      "attempts": [
-        {
-          "outcome": "completed",
-          "model": "opus",
-          "pipeline": "full",
-          "cause": null,
-          "review_cycle": null,
-          "implementor": "claude",
-          "preflight_outcome": null
-        }
-      ],
-      "usage_at_done": 249863,
-      "calls_at_done": 56,
-      "done_at": 1798042107
-    },
-    {
-      "name": "Rebuild dist/ in a dedicated build: commit",
-      "description": "Rebuild `dist/` in a `build:` commit.\n\nLocation: dist/ (rebuilt artifact), the project root\n\nReuse: the repo's existing precedent of a separate `build:` commit after a src change that affects bundled output (per project memory `ci-tests-committed-dist`: CI runs vitest against the committed dist with no build step).\n\nContract (verbatim from the PRD):\n- Rebuild `dist/` in a `build:` commit - Acceptance: `pnpm run build` followed by that commit leaves `git status --porcelain -- src dist` empty.\n\nDetails:\n- Run `pnpm run build` after the src/docs/CHANGELOG changes from the earlier tasks are committed.\n- Commit the rebuilt dist/ output as its own commit with a `build:` prefix, separate from the `fix:`/`docs:` commits.\n\nAcceptance criteria:\n- `pnpm run build` followed by that commit leaves `git status --porcelain -- src dist` empty.\n\nVerify: run `git status --porcelain -- src dist` after the build commit and confirm it prints nothing.",
-      "blocked_by": [
-        3
-      ],
-      "id": "4",
-      "status": "completed",
-      "files": [
-        "dist/index.cjs",
-        "dist/copilot.cjs",
-        "dist/cli.cjs"
-      ],
-      "model": "opus",
-      "tier_reason": "floor",
-      "qwen_eligible": false,
-      "qwen_excluded_reason": "tier",
-      "usage_at_start": 250152,
-      "calls_at_start": 57,
-      "started_at": 1798042111,
-      "attempts": [
-        {
-          "outcome": "completed",
-          "model": "opus",
-          "pipeline": "full",
-          "cause": null,
-          "review_cycle": null,
-          "implementor": "claude",
-          "preflight_outcome": null
-        }
-      ],
-      "usage_at_done": 251635,
-      "calls_at_done": 63,
-      "done_at": 1798042130
-    },
-    {
-      "name": "[D1] Tail sweep: src/private-paths.ts",
-      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/private-paths.ts:357: A bare file name in an inline flag value still gets through after an unfollowable cd. `cd - && base64 --input=secret.txt`, `cd - && grep --file=secret.txt` and `cd - && sort --files0-from=secret` all return no hit (probed). The new check reads only `cmd.args`, while the rest of the function counts `flagValues` as operands. The code follows the PRD wording (\"operands that start with `-` are flags\"), but the read stays open. Fix: run the same predicate over `[...cmd.args, ...flagValues]` and add a test; `ls --color=auto` would then ask too. (found by: ALICE, BLAKE)\n- \ud83d\udfe1 src/private-paths.ts:207: `FILE_READING_COMMANDS` and `FILE_READING_COMMANDS_SET` are two constants for one list. Fix: keep the plain array the PRD asks for, drop the Set and call `FILE_READING_COMMANDS.includes(basename(cmd.command))`. This should also drop the unused list from `dist/cli.cjs`, where the `new Set(...)` keeps it alive with no consumer. (found by: ALICE, BOB)\n",
-      "model": "sonnet",
-      "id": "5",
-      "status": "completed",
-      "usage_at_start": 122509,
-      "calls_at_start": 6,
-      "started_at": 1798042822,
-      "attempts": [
-        {
-          "implementor": "orchestrator",
-          "outcome": "completed",
-          "model": "sonnet",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": 1,
-          "red_check": "n/a:micro-lane",
-          "micro_lane": "within-ceiling",
-          "self_deslop": "skipped:trivial",
-          "style_gate": "clean"
-        }
-      ],
-      "usage_at_done": 162611,
-      "calls_at_done": 43,
-      "done_at": 1798042971
-    },
-    {
-      "name": "[D1] Tail sweep: src/__tests__/private-paths-cd.test.ts",
-      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/__tests__/private-paths-cd.test.ts:278: Only `cat` and `head` of the 39 listed commands are pinned by a test that needs them in the list. Deleting any other entry, including `grep` (named in the CHANGELOG), `source` or `.`, leaves the tests green. Fix: add a table-driven test that runs `cd - && <name> secret.txt` for each PRD name and expects a hit, with the names written out in the test. (found by: ALICE, BOB)\n",
-      "model": "sonnet",
-      "id": "6",
-      "status": "completed",
-      "attempts": [
-        {
-          "implementor": "orchestrator",
-          "outcome": "completed",
-          "model": "sonnet",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": 1,
-          "red_check": "n/a:micro-lane",
-          "micro_lane": "within-ceiling",
-          "self_deslop": "skipped:trivial",
-          "style_gate": "clean",
-          "review": "skipped:test-only"
-        }
-      ],
-      "usage_at_done": 157316,
-      "calls_at_done": 41
-    },
-    {
-      "name": "[D1] Tail sweep: prose",
-      "description": "### Findings (verbatim)\n- \u26aa docs/guide/private-paths.md:68: The guide says a \"bare file name operand\" counts, but every non-flag word of a listed command counts, including patterns and numbers. `cd - && npm test | grep FAIL` and `cd - && git log | head -n 20` both hit (probed), which is a deny when unattended. The PRD accepts this behavior; the guide should say it. (found by: ALICE, BOB)\n",
-      "model": "sonnet",
-      "id": "7",
-      "status": "completed",
-      "usage_at_start": 162611,
-      "calls_at_start": 43,
-      "started_at": 1798042971,
-      "attempts": [
-        {
-          "implementor": "orchestrator",
-          "outcome": "completed",
-          "model": "sonnet",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": 1,
-          "red_check": "n/a:micro-lane",
-          "micro_lane": "within-ceiling",
-          "self_deslop": "skipped:trivial",
-          "style_gate": "clean"
-        }
-      ],
-      "usage_at_done": 162611,
-      "calls_at_done": 44,
-      "done_at": 1798042972
-    }
-  ],
-  "work_start_sha": "77d4b2d9edb25726c462e9967fdb0101e37f2450",
-  "review_lenses": {
-    "consensus": "done",
-    "blind": "done",
-    "doubt": "done",
-    "ui": "failed",
-    "fable": "lost"
-  },
-  "doubts_rubric_verdicts": [
-    {
-      "rule_id": "D1",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D2",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D3",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D4",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D5",
-      "verdict": "pass"
-    }
-  ],
-  "autonomous_decisions": [
-    {
-      "issue": "R12: confirm the dedicated build commit and that pnpm run build leaves git status --porcelain -- src dist empty",
-      "severity": "low",
-      "cycle": 1,
-      "action": "routed to verification",
-      "reason": "queued in 00111-...-checks-1.json as the command 'pnpm run build && git status --porcelain -- src dist'; it runs in the tail sweep's work-phase step 7 rather than as its own task"
-    },
-    {
-      "issue": "Cycle 1 converged: 13 findings, none critical or high; 4 two-voice medium/low rows swept, 8 single-voice rows discarded to the ledger, 1 routed to verification",
-      "severity": "medium",
-      "cycle": 1,
-      "action": "auto-fixed via tail sweep",
-      "reason": "the severity bar converges a cycle whose only survivors are medium/low; the two-voice rows go to the tail sweep as normal work tasks"
-    },
-    {
-      "cycle": 1,
-      "issue": "A bare file name in an inline flag value still gets through after an unfollowable cd. `cd - && base64 --input=secret.txt`, `cd - && grep --file=secret.txt` and `cd - && sort --files0-from=secret` all return no hit (probed). The new check reads only `cmd.args`, while the rest of the function counts `flagValues` as operands. The code follows the PRD wording (\"operands that start with `-` are flags\"), but the read stays open. Fix: run the same predicate over `[...cmd.args, ...flagValues]` and add a test; `ls --color=auto` would then ask too.",
-      "severity": "medium",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 1,
-      "issue": "Only `cat` and `head` of the 39 listed commands are pinned by a test that needs them in the list. Deleting any other entry, including `grep` (named in the CHANGELOG), `source` or `.`, leaves the tests green. Fix: add a table-driven test that runs `cd - && <name> secret.txt` for each PRD name and expects a hit, with the names written out in the test.",
-      "severity": "medium",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 1,
-      "issue": "`FILE_READING_COMMANDS` and `FILE_READING_COMMANDS_SET` are two constants for one list. Fix: keep the plain array the PRD asks for, drop the Set and call `FILE_READING_COMMANDS.includes(basename(cmd.command))`. This should also drop the unused list from `dist/cli.cjs`, where the `new Set(...)` keeps it alive with no consumer.",
-      "severity": "medium",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 1,
-      "issue": "The guide says a \"bare file name operand\" counts, but every non-flag word of a listed command counts, including patterns and numbers. `cd - && npm test | grep FAIL` and `cd - && git log | head -n 20` both hit (probed), which is a deny when unattended. The PRD accepts this behavior; the guide should say it.",
-      "severity": "low",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    }
-  ],
-  "rework_task_ids": [
-    "5",
-    "6",
-    "7"
-  ]
+  }
 }
