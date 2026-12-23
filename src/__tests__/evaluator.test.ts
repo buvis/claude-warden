@@ -607,6 +607,51 @@ describe('evaluator', () => {
     });
   });
 
+  describe('user rules versus built-in alwaysAllow', () => {
+    it('user_deny_rule_beats_built_in_always_allow', () => {
+      const userLayer: ConfigLayer = {
+        alwaysAllow: [],
+        alwaysDeny: [],
+        rules: [{ command: 'cat', default: 'deny' }],
+      };
+      const config: WardenConfig = {
+        ...structuredClone(DEFAULT_CONFIG),
+        layers: [userLayer, DEFAULT_CONFIG.layers[0]],
+      };
+      expect(evaluate(parseCommand('cat /etc/hosts'), config).decision).toBe('deny');
+    });
+
+    it('rule_without_default_keeps_always_allow_for_other_args', () => {
+      const userLayer: ConfigLayer = {
+        alwaysAllow: [],
+        alwaysDeny: [],
+        rules: [{
+          command: 'cat',
+          argPatterns: [{ match: { anyArgMatches: ['^/etc/shadow$'] }, decision: 'deny' }],
+        }],
+      };
+      const config: WardenConfig = {
+        ...structuredClone(DEFAULT_CONFIG),
+        layers: [userLayer, DEFAULT_CONFIG.layers[0]],
+      };
+      expect(evaluate(parseCommand('cat notes.txt'), config).decision).toBe('allow');
+      expect(evaluate(parseCommand('cat /etc/shadow'), config).decision).toBe('deny');
+    });
+
+    it('user_always_allow_still_beats_user_deny_rule', () => {
+      const userLayer: ConfigLayer = {
+        alwaysAllow: ['cat'],
+        alwaysDeny: [],
+        rules: [{ command: 'cat', default: 'deny' }],
+      };
+      const config: WardenConfig = {
+        ...structuredClone(DEFAULT_CONFIG),
+        layers: [userLayer, DEFAULT_CONFIG.layers[0]],
+      };
+      expect(evaluate(parseCommand('cat /etc/hosts'), config).decision).toBe('allow');
+    });
+  });
+
   describe('R12: a project argPattern floors at the user\'s own resolved decision, not rule.default', () => {
     it('user default: deny + matching user allow argPattern + matching project ask argPattern resolves to ask', () => {
       const userLayer: ConfigLayer = {
