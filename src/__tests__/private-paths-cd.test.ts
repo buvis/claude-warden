@@ -295,7 +295,8 @@ describe('privatePaths: a cd inside the chain moves the base', () => {
       expect(hit('cd - && base64 --input=secret.txt')).toBe(true);
       expect(hit('cd - && grep --file=secret.txt pattern')).toBe(true);
       expect(hit('cd - && sort --files0-from=secret')).toBe(true);
-      // A flag's own name, with no bare operand anywhere, is not a hit.
+      // Any inline flag value counts, not just a filename-bearing one: the
+      // scan cannot tell `--color=auto` apart from `--input=secret.txt`.
       expect(hit('cd - && ls --color=auto')).toBe(true);
     });
 
