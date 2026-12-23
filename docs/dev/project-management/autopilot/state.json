@@ -1,6 +1,6 @@
 {
-  "phase": "build",
-  "next_phase": "build",
+  "phase": "review",
+  "next_phase": "review",
   "schema_version": 1,
   "batch": {
     "id": "202612132258",
@@ -312,17 +312,17 @@
       }
     ]
   },
-  "prd": "00119-filter-review-decisions-on-top-level-decision-v1.md",
+  "prd": "00120-group-suggest-by-decision-v1.md",
   "catchup_mode": "run",
   "doubt_reviewer": "codex",
   "consensus_engine": "legacy",
   "session_model": "sonnet",
   "rework_cap": 2,
-  "lane": "solo",
-  "lane_reason": "no_production_code",
-  "lane_effective": "solo",
-  "tasks_total": 0,
-  "tasks_completed": 0,
+  "lane": "fast-track",
+  "lane_reason": "uncardable",
+  "lane_effective": "full",
+  "tasks_total": 7,
+  "tasks_completed": 4,
   "cycle": 1,
   "applied_review_batches": [
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00090-gate-exec-flags-on-always-allowed-tools-v1-review-1.md::decision-gate",
@@ -361,7 +361,9 @@
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00115-fix-npm-package-files-list-v1-review-1.md::tail-sweep",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00118-reject-bad-yolo-durations-v1-review-1.md::decision-gate",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00118-reject-bad-yolo-durations-v1-review-2.md::decision-gate",
-    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00118-reject-bad-yolo-durations-v1-review-2.md::tail-sweep"
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00118-reject-bad-yolo-durations-v1-review-2.md::tail-sweep",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00120-group-suggest-by-decision-v1-review-1.md::decision-gate",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00120-group-suggest-by-decision-v1-review-1.md::tail-sweep"
   ],
   "phases_completed": [],
   "replan_count": 0,
@@ -370,5 +372,256 @@
     "gh": "ok",
     "engram": "ok",
     "checked_at": "2026-12-14T05:40:23Z"
-  }
+  },
+  "prd_budget_since": "2026-12-23T20:51:05Z",
+  "design_mode": "skipped",
+  "tasks": [
+    {
+      "name": "Add failing test for denied/asked groups staying separate",
+      "description": "Add denied_and_asked_runs_form_separate_groups in src/__tests__/audit-analyze.test.ts; watch it fail.\n\nLocation: src/__tests__/audit-analyze.test.ts\n\nReuse: existing test helpers/fixtures in this file for building AuditEntry records.\n\nContract (verbatim):\n- The probe log gives two groups: `2x git commit [deny]` and `1x git commit [ask]`.\n- A log with only asks, or only denies, gives the same groups as before.\n- `warden suggest --json` has one `decisionSample` per group and no mixed group.\n\nDetails:\n- Build the probe entries verbatim from the PRD: 2 runs of `git commit --no-verify` (deny) and 1 run of `git commit -m ok` (ask).\n- Assert two groups with the right counts and samples (one group count=2 decisionSample=deny, one group count=1 decisionSample=ask), on the UNMODIFIED code this must fail (today it merges into one `[deny]` group).\n\nAcceptance criteria:\n- `pnpm run test src/__tests__/audit-analyze.test.ts -t denied_and_asked_runs_form_separate_groups` fails on the unmodified code.\n\nVerify: run the named test command above and confirm it fails (red) before any production code change.",
+      "files": [
+        "src/__tests__/audit-analyze.test.ts"
+      ],
+      "estimated_tokens": 60892,
+      "est_context_peak": 80892,
+      "model": "sonnet",
+      "tier_reason": "test_port",
+      "qwen_eligible": true,
+      "id": "1",
+      "status": "completed",
+      "usage_at_start": 159257,
+      "calls_at_start": 43,
+      "started_at": 1798059278,
+      "attempts": [
+        {
+          "attempt": 1,
+          "model": "sonnet",
+          "outcome": "completed",
+          "review_cycle": null,
+          "cause": null,
+          "implementor": "claude",
+          "preflight_outcome": null,
+          "pipeline": "lean"
+        }
+      ],
+      "usage_at_done": 193818,
+      "calls_at_done": 52,
+      "done_at": 1798059323
+    },
+    {
+      "name": "Key groups by decision; drop mixed-decision sampling",
+      "description": "Add the decision to the group key and drop the some(...) sample (depends on: previous task).\n\nLocation: src/audit-analyze.ts (collectContributions at line 146, its push sites at lines 141 and 160, reduceGroup at line 177, sort order at line 226)\n\nReuse: existing argShape(), restrictivenessRank(), Contribution type.\n\nPremise: collectContributions groups by command and argShape only (keys at lines 141 and 160); reduceGroup sets decisionSample to deny when any member is a deny (line 185, the contribs.some(...) check). Re-verify these line numbers/shapes before editing; if they have moved, locate the equivalent logic by name instead of by line.\n\nContract (verbatim):\n- Add the decision to the group key: `${command}\\x00${argShape}\\x00${decision}` in both push sites (lines 141 and 160), and split three fields in reduceGroup.\n- decisionSample becomes the key's decision, so the contribs.some(...) line goes.\n- Sort order (line 226) stays: command, then argument shape, then decision (deny before ask).\n\nDetails:\n- Update both push() call sites in collectContributions (the detail-based push and the syntheticContribution push) to build the three-part key.\n- Update reduceGroup's key.split('\\x00') to destructure command, argShapeStr, and the decision, and set decisionSample from that decision instead of scanning contribs.\n- Preserve existing firstSeen/lastSeen/matchedRuleSample/sampleReason logic unchanged.\n- Existing tests in src/__tests__/audit-analyze.test.ts and src/__tests__/suggest.test.ts pass; update only those that assert a merged mixed group.\n\nAcceptance criteria:\n- `pnpm run test src/__tests__/audit-analyze.test.ts src/__tests__/suggest.test.ts` passes.\n\nVerify: run the acceptance test command; also run the task-1 test by name to confirm it now passes (green).",
+      "files": [
+        "src/audit-analyze.ts",
+        "src/__tests__/suggest.test.ts"
+      ],
+      "blocked_by": [
+        1
+      ],
+      "estimated_tokens": 70653,
+      "est_context_peak": 90653,
+      "model": "sonnet",
+      "tier_reason": "default",
+      "qwen_eligible": false,
+      "qwen_excluded_reason": "files",
+      "id": "2",
+      "status": "completed",
+      "usage_at_start": 194127,
+      "calls_at_start": 53,
+      "started_at": 1798059327,
+      "attempts": [
+        {
+          "attempt": 1,
+          "model": "sonnet",
+          "outcome": "completed",
+          "review_cycle": null,
+          "cause": null,
+          "implementor": "claude",
+          "preflight_outcome": null,
+          "pipeline": "lean"
+        }
+      ],
+      "usage_at_done": 200370,
+      "calls_at_done": 61,
+      "done_at": 1798059382
+    },
+    {
+      "name": "Add CHANGELOG entry for separate deny/ask groups",
+      "description": "Add the CHANGELOG line (depends on: previous task).\n\nLocation: CHANGELOG.md, under [Unreleased] -> Fixed\n\nContract (verbatim):\n- CHANGELOG `[Unreleased]` `### Fixed`: `- **suggest**: list denied and asked runs of the same command as separate groups`.\n\nDetails:\n- Add that exact bullet under the existing `### Fixed` heading inside `[Unreleased]`; create the heading if absent, following the file's existing format.\n\nAcceptance criteria:\n- `rg -n \"separate groups\" CHANGELOG.md` returns a match.\n\nVerify: run the acceptance rg command above.",
+      "files": [
+        "CHANGELOG.md"
+      ],
+      "blocked_by": [
+        2
+      ],
+      "estimated_tokens": 68262,
+      "est_context_peak": 88262,
+      "model": "sonnet",
+      "tier_reason": "default",
+      "qwen_eligible": true,
+      "id": "3",
+      "status": "completed",
+      "usage_at_start": 200787,
+      "calls_at_start": 62,
+      "started_at": 1798059384,
+      "attempts": [
+        {
+          "attempt": 1,
+          "model": "sonnet",
+          "outcome": "completed",
+          "review_cycle": null,
+          "cause": null,
+          "implementor": "claude",
+          "preflight_outcome": null,
+          "pipeline": "lean"
+        }
+      ],
+      "usage_at_done": 204207,
+      "calls_at_done": 69,
+      "done_at": 1798059405
+    },
+    {
+      "name": "Rebuild dist in a build: commit",
+      "description": "Rebuild dist/ in a build: commit (depends on: previous task).\n\nLocation: dist/ (built via pnpm run build; tsup outputs dist/index.cjs)\n\nContract (verbatim):\n- Rebuild `dist/` in a `build:` commit.\n\nDetails:\n- Run `pnpm run build` after the src and CHANGELOG changes are committed, then commit the resulting dist/ diff in a dedicated commit using the `build:` conventional-commit type.\n\nAcceptance criteria:\n- `pnpm run build` followed by that commit leaves `git status --porcelain -- src dist` empty.\n\nVerify: run the acceptance git status command above and confirm it prints nothing.",
+      "files": [
+        "dist/index.cjs"
+      ],
+      "blocked_by": [
+        3
+      ],
+      "estimated_tokens": 56000,
+      "est_context_peak": 76000,
+      "model": "sonnet",
+      "tier_reason": "default",
+      "qwen_eligible": true,
+      "id": "4",
+      "status": "completed",
+      "usage_at_start": 204508,
+      "calls_at_start": 70,
+      "started_at": 1798059407,
+      "attempts": [
+        {
+          "attempt": 1,
+          "model": "sonnet",
+          "outcome": "completed",
+          "review_cycle": null,
+          "cause": null,
+          "implementor": "claude",
+          "preflight_outcome": null,
+          "pipeline": "lean"
+        }
+      ],
+      "usage_at_done": 205836,
+      "calls_at_done": 75,
+      "done_at": 1798059422
+    },
+    {
+      "name": "[D1] Tail sweep: src/__tests__/audit-analyze.test.ts",
+      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/__tests__/audit-analyze.test.ts:307: The detail-based split, the normal path for real audit entries, has no mixed-decision test: the probe test uses `details: []` and so only exercises the synthetic path, and the old mixed-detail test was cut to deny-only. Using `entry.decision` instead of `detail.decision` at src/audit-analyze.ts:160 would pass every existing test. Add one `ask` entry whose details hold a deny and an ask for the same command and shape, and assert two groups. (found by: ALICE, BLAKE)\n- \ud83d\udfe1 src/__tests__/audit-analyze.test.ts:325: Both new single-decision tests pass against the original implementation, so they pin nothing. ALICE adds that the renamed deny-only test at line 347 does too, that the two new ones largely repeat coverage at lines 229 and 347, and that their \"as before\" names state no rule. Fold their preservation checks into a mixed-log regression that compares each resulting group with its corresponding single-decision baseline, or keep them deliberately under names that state the rule they enforce. (found by: ALICE, BOB)\n",
+      "model": "sonnet",
+      "id": "5",
+      "status": "pending"
+    },
+    {
+      "name": "[D1] Tail sweep: src/audit-analyze.ts",
+      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/audit-analyze.ts:227: The new deny-before-ask tie-break is required by the PRD and no test reaches it, because the probe groups differ in count (2 vs 1). Add a case with 1 ask then 1 deny, same `ts`, command and shape, and assert `groups[0].decisionSample === 'deny'`. (found by: ALICE, BLAKE)\n",
+      "model": "sonnet",
+      "id": "6",
+      "status": "pending"
+    },
+    {
+      "name": "[D1] Tail sweep: src/suggest.ts",
+      "description": "### Findings (verbatim)\n- \u26aa src/suggest.ts:346: The summary line calls `distinctGroups` \"commands\", so the probe now reports \"across 2 commands\" for the single command `git commit`: one command and shape can count twice once deny and ask split. The label was already loose and the split makes it visibly wrong. Say \"groups\" here, and check the matching template line at commands/review-decisions.md:70. (found by: ALICE, BLAKE)\n",
+      "model": "sonnet",
+      "id": "7",
+      "status": "pending"
+    }
+  ],
+  "work_start_sha": "35681bebe12312063cdbfd1635eac62dee8ac0d0",
+  "contract_card": "step: resume at Tail sweep step 3 (review gate, phase-review.md) - cycle 1 CONVERGED, tail sweep queued tasks 5, 6, 7 | invariants: do NOT re-review, do NOT increment cycle, do NOT hand off again; invoke /autopilot:work in rework mode on rework_task_ids [5,6,7] at sonnet, then go straight to Tail sweep step 4 finalize (phase-done --outcome converged), never phase-done --outcome rework | next: after /autopilot:work returns, print the converged banner (4 findings swept) and hand off review -> done",
+  "review_lenses": {
+    "consensus": "done",
+    "blind": "done",
+    "doubt": "done",
+    "ui": "failed",
+    "fable": "lost"
+  },
+  "doubts_rubric_verdicts": [
+    {
+      "rule_id": "D1",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D2",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D3",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D4",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D5",
+      "verdict": "pass"
+    }
+  ],
+  "autonomous_decisions": [
+    {
+      "issue": "R7 and R10 describe one defect (the suggest.ts summary line calling groups 'commands') but consolidate_findings.py left them as two [1/3] rows; same for R5 and R6 (preservation tests that pass against pre-change code) at src/__tests__/audit-analyze.test.ts:325",
+      "severity": "medium",
+      "cycle": 1,
+      "action": "merged each pair and swept it instead of discarding as single-voice",
+      "reason": "Cycle 1 decision gate: the single-voice discard rule filters one model's noise. Each pair was raised independently by ALICE and BLAKE (R7/R10) and by ALICE and BOB (R5/R6) naming the same file and the same defect, so the real consensus is 2/3, not 1/3. Matching on issue text plus file is this gate's judgment call."
+    },
+    {
+      "issue": "R4, R8, R9, R11 and R12 are single-voice medium/low findings (argShape assertion strictness, the contrived NUL-in-detail case, the '# review manually' comment wording, the review-decisions.md field list, and the dist/index.cjs vs dist/cli.cjs task-name mismatch)",
+      "severity": "low",
+      "cycle": 1,
+      "action": "discarded, recorded in the settled-decisions ledger with reason single-voice",
+      "reason": "Cycle 1 decision gate: Consensus cell [1/3] on a medium or low finding is discarded, never a task. Each is in docs/dev/project-management/reviews/00120-group-suggest-by-decision-v1-ledger.json so a re-raise is auto-dismissed next cycle. R12 additionally names a multi-command procedure, so it was not queued as a verification check."
+    },
+    {
+      "issue": "Carl (Gemini/copilot UI lens) failed twice with exit 1, 'Model gemini-3.8-flash is not available'; the mechanical test-check blocks reported 0 checks because they are Python-only and this diff is TypeScript",
+      "severity": "low",
+      "cycle": 1,
+      "action": "continued with Alice, Blake and Bob (graceful degradation); recorded both gaps in the review file",
+      "reason": "Cycle 1: a single failed reviewer does not block a cycle, and exit 1 is a runtime failure rather than exit 4, so no batch latch was written. The diff touches no frontend surface. The mechanical-block gap means tautology judgements this cycle rest on reviewer reading alone, which is exactly what the swept R5/R6 finding addresses."
+    },
+    {
+      "cycle": 1,
+      "issue": "The detail-based split, the normal path for real audit entries, has no mixed-decision test: the probe test uses `details: []` and so only exercises the synthetic path, and the old mixed-detail test was cut to deny-only. Using `entry.decision` instead of `detail.decision` at src/audit-analyze.ts:160 would pass every existing test. Add one `ask` entry whose details hold a deny and an ask for the same command and shape, and assert two groups.",
+      "severity": "medium",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "cycle": 1,
+      "issue": "The new deny-before-ask tie-break is required by the PRD and no test reaches it, because the probe groups differ in count (2 vs 1). Add a case with 1 ask then 1 deny, same `ts`, command and shape, and assert `groups[0].decisionSample === 'deny'`.",
+      "severity": "medium",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "cycle": 1,
+      "issue": "Both new single-decision tests pass against the original implementation, so they pin nothing. ALICE adds that the renamed deny-only test at line 347 does too, that the two new ones largely repeat coverage at lines 229 and 347, and that their \"as before\" names state no rule. Fold their preservation checks into a mixed-log regression that compares each resulting group with its corresponding single-decision baseline, or keep them deliberately under names that state the rule they enforce.",
+      "severity": "medium",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "cycle": 1,
+      "issue": "The summary line calls `distinctGroups` \"commands\", so the probe now reports \"across 2 commands\" for the single command `git commit`: one command and shape can count twice once deny and ask split. The label was already loose and the split makes it visibly wrong. Say \"groups\" here, and check the matching template line at commands/review-decisions.md:70.",
+      "severity": "low",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    }
+  ],
+  "rework_task_ids": [
+    "5",
+    "6",
+    "7"
+  ]
 }

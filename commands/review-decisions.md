@@ -67,7 +67,7 @@ For each match, judge (this is the fuzzy call that needs the model, not code):
 ```
 ## Warden Audit Report
 
-**Period:** {from} - {to} | **Recurring ask/deny:** {totalAskDeny} across {distinctGroups} commands
+**Period:** {from} - {to} | **Recurring ask/deny:** {totalAskDeny} across {distinctGroups} groups
 
 ### Safe commands unnecessarily flagged (from `warden suggest`)
 [The top[] groups with their counts, then the suggested `warden.yaml` snippet - or "None found"]

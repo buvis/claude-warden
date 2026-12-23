@@ -28,6 +28,7 @@
 - **suggest**: a deny message says "add to ~/.claude/warden.yaml" only when it has yaml to paste, names only the commands that yaml covers, and prints it last so it can be pasted as is
 - **config**: while the user warden.yaml fails to parse, allow decisions become ask and the hook says why, instead of silently dropping the user's rules; an explicit top-level `null`/`~` document now counts as a parse failure too, instead of being silently treated as no config at all
 - **suggest**: list denied and asked runs of the same command as separate groups
+- **suggest**: say "groups" instead of "commands" in the summary line, since a split command now counts twice
 - **private-paths**: walk long command chains in linear time so the hook answers inside its timeout
 - **copilot**: the shipped hook file now points at the scoped package path, so it starts after an npm install
 - **audit**: expand a leading ~ or $HOME in auditPath so entries are written instead of dropped
