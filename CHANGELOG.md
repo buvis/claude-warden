@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- **hooks**: write the hook answer synchronously and drop repeated advice lines, so a long command no longer produces truncated JSON
 - **config**: find the project warden.yaml from a subdirectory of the project, up to the repository root
 - **rules**: a user or project rule for a built-in always-allowed command (cat, ls) now takes effect
 - **suggest**: the "allow only <cmd> <sub>" snippet now matches the subcommand in first position only
