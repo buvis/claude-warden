@@ -9,6 +9,7 @@
 
 ### Fixed
 
+- **diagnose**: use the first live entry of the plugin registry instead of only the first entry
 - **review-decisions**: include yolo runs and ignore nested allow details when looking for dangerous allows
 - **package**: ship the slash commands in the npm package
 - **parser**: refuse command nesting deeper than 200 levels before parsing, and deny fatal errors when running unattended
