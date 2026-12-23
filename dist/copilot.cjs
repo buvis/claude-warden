@@ -13717,6 +13717,49 @@ function classifyPathUncached(candidate, cwd, config, env, existsCache) {
 }
 var PATH_LIKE = /^(\/|~|\$HOME|\$\{HOME\}|file:\/\/)/;
 var RELATIVE_PATH_LIKE = /^(?!\w[\w+.-]*:\/\/).*\//;
+var SCHEME_URL = /^\w[\w+.-]*:\/\//;
+var FILE_READING_COMMANDS = [
+  "cat",
+  "tac",
+  "head",
+  "tail",
+  "less",
+  "more",
+  "bat",
+  "nl",
+  "wc",
+  "sort",
+  "uniq",
+  "cut",
+  "grep",
+  "egrep",
+  "fgrep",
+  "awk",
+  "sed",
+  "jq",
+  "yq",
+  "diff",
+  "cmp",
+  "file",
+  "stat",
+  "strings",
+  "xxd",
+  "od",
+  "hexdump",
+  "base64",
+  "cp",
+  "mv",
+  "scp",
+  "source",
+  ".",
+  "tar",
+  "unzip",
+  "zip",
+  "ls",
+  "open",
+  "tee"
+];
+var FILE_READING_COMMANDS_SET = new Set(FILE_READING_COMMANDS);
 function isRecursive(cmd) {
   const name = (0, import_path4.basename)(cmd.command);
   if (RECURSIVE_COMMANDS.has(name)) return true;
@@ -13758,6 +13801,9 @@ function singleCommandHit(cmd, base, config, env, classifyCache, existsCache) {
     if (cmd.originalPath && !PATH_LIKE.test(cmd.originalPath)) return true;
     if (redirects.some((p) => !PATH_LIKE.test(p))) return true;
     if (operands2.some((p) => !PATH_LIKE.test(p) && RELATIVE_PATH_LIKE.test(p))) return true;
+    if (FILE_READING_COMMANDS_SET.has((0, import_path4.basename)(cmd.command))) {
+      if (cmd.args.some((a) => !a.startsWith("-") && !PATH_LIKE.test(a) && !SCHEME_URL.test(a))) return true;
+    }
   }
   if (operands2.some((p) => cls(p) === "inside")) return true;
   if (isRecursive(cmd)) {
