@@ -46,7 +46,6 @@ function emitDeny(reason: string, output: HookOutput): never {
   }
 }
 
-/** A too-deep command must never become easier to run than today. */
 function tooDeepDenyReason(command: string): string {
   const truncated = command.length > 80 ? command.slice(0, 77) + '...' : command;
   return `BLOCKED: '${truncated}' nests deeper than the parser's depth cap; it cannot be evaluated, so yolo and skip-permissions cannot allow it.`;
