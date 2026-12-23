@@ -264,14 +264,11 @@ function runSuggest(argv: string[]): void {
   try {
     entries = readAuditLog(config.auditPath, { sinceMs });
   } catch (err: unknown) {
-    const code = (err as NodeJS.ErrnoException)?.code;
-    if (code) {
-      process.stderr.write(
-        `warden suggest: cannot read the audit log at ${config.auditPath} (${code}). Run "warden diagnose" to check the audit settings.\n`,
-      );
-      process.exit(1);
-    }
-    throw err;
+    const code = (err as NodeJS.ErrnoException)?.code ?? (err as Error).message;
+    process.stderr.write(
+      `warden suggest: cannot read the audit log at ${config.auditPath} (${code}). Run "warden diagnose" to check the audit settings.\n`,
+    );
+    process.exit(1);
   }
   const groups = aggregateAsks(entries);
   const out = formatSuggestionReport(groups, { top, json });
