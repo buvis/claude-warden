@@ -15297,7 +15297,16 @@ function evaluateXargsCommand(cmd, config, depth = 0, cwd, pathTampered = false)
   let parsed;
   if (cmdStringIndex !== -1 && cmdStringIndex < subcommand.args.length) {
     const innerResult = parseCommand(subcommand.args[cmdStringIndex]);
-    parsed = innerResult.parseError ? asParseResult(subcommand) : innerResult;
+    if (innerResult.parseError) {
+      return {
+        command,
+        args,
+        decision: "ask",
+        reason: "xargs subcommand could not be resolved safely",
+        matchedRule: "xargs:subcommand"
+      };
+    }
+    parsed = innerResult;
   } else {
     parsed = asParseResult(subcommand);
   }
@@ -15472,7 +15481,7 @@ function extractInnerCommand(innerCommand, innerArgs) {
   const cmdStringIndex = isUnwrappableShell(subcommand) ? findShellCommandStringIndex(subcommand.args) : -1;
   if (cmdStringIndex === -1 || cmdStringIndex >= subcommand.args.length) return asParseResult(subcommand);
   const innerResult = parseCommand(subcommand.args[cmdStringIndex]);
-  return innerResult.parseError ? asParseResult(subcommand) : innerResult;
+  return innerResult.parseError ? null : innerResult;
 }
 function unresolvedAskDetail(command, args, reasonPrefix) {
   return {
