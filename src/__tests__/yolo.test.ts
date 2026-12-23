@@ -240,9 +240,21 @@ describe('yolo', () => {
       expect(cmd).toEqual({ action: 'activate', durationMinutes: null });
     });
 
-    it('parses activation without parameter as full session', () => {
+    it('rejects activation with no parameter instead of granting a full session', () => {
       const cmd = parseYoloCommand('echo __WARDEN_YOLO_ACTIVATE__');
-      expect(cmd).toEqual({ action: 'activate', durationMinutes: null });
+      expect(cmd).toEqual({
+        action: 'invalid',
+        durationMinutes: null,
+        error: 'duration must be a whole number of minutes from 1 to 1440, or "session"',
+      });
+    });
+
+    it('only the explicit session parameter grants an unlimited duration', () => {
+      expect(parseYoloCommand('echo __WARDEN_YOLO_ACTIVATE__:session')).toEqual({
+        action: 'activate',
+        durationMinutes: null,
+      });
+      expect(parseYoloCommand('echo __WARDEN_YOLO_ACTIVATE__')?.action).toBe('invalid');
     });
   });
 
