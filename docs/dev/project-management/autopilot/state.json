@@ -297,7 +297,7 @@
   "lane": "fast-track",
   "lane_reason": "uncardable",
   "lane_effective": "full",
-  "tasks_total": 4,
+  "tasks_total": 7,
   "tasks_completed": 4,
   "cycle": 1,
   "applied_review_batches": [
@@ -334,7 +334,8 @@
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00114-copilot-hook-ask-on-bad-input-v1-review-1.md::decision-gate",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00114-copilot-hook-ask-on-bad-input-v1-review-1.md::tail-sweep",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00115-fix-npm-package-files-list-v1-review-1.md::decision-gate",
-    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00115-fix-npm-package-files-list-v1-review-1.md::tail-sweep"
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00115-fix-npm-package-files-list-v1-review-1.md::tail-sweep",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00118-reject-bad-yolo-durations-v1-review-1.md::decision-gate"
   ],
   "phases_completed": [],
   "replan_count": 0,
@@ -344,7 +345,7 @@
     "engram": "ok",
     "checked_at": "2026-12-14T05:40:23Z"
   },
-  "contract_card": "step: PRD 00118 build complete (4/4 tasks: tests, validator+call-site deny, docs/CHANGELOG, dist rebuild). Full suite green (2737/2737, typecheck clean). phase/next_phase now \"review\".\ninvariants: lane_effective=full, lane_reason=uncardable (fast-track's cards_from_prd.py can't derive framework/sample_test for this repo's vitest .test.ts suite). PRD still in wip/. Two cap_critical custody entries (PRD 00110, PRD 00113) remain pending an attended `autopilot custody resolve` - loop mode cannot resolve them.\nnext: review gate (consensus + blind + doubt lenses) over work_start_sha..HEAD for 00118-reject-bad-yolo-durations-v1.md, in a fresh session.",
+  "contract_card": "step: PRD 00118 review cycle 1 done (Alice, Blake, Bob ran; Carl unavailable - copilot rejects gemini-3.8-flash). 12 findings: 4 fix, 7 single-voice discard, 1 routed to verification. Decision gate applied; rework tasks 5, 6, 7 queued at sonnet, all pending. phase/next_phase stay \"review\", cycle stays 1.\ninvariants: no CRITICAL row, so NO rework design doc and no opus floor. The four fix rows are R1 (assert the exact error string, drop the misnamed duplicate test), R2+R3 (add the dist/index.cjs spawn test for the invalid deny branch), R4 (reject an OMITTED duration - a bare __WARDEN_YOLO_ACTIVATE__ still grants a full session). rework_cap is 2, so cycle 2 is the last. Two cap_critical custody entries (PRD 00110, 00113) still pending an attended `autopilot custody resolve`.\nnext: Phase 4 skip fires (\"Skip Phases 4 and 5 and resume at Phase 6 Dispatch rework\") - invoke /autopilot:work in rework mode on tasks 5, 6, 7 and do NOT hand off again; the work pass step 7 also runs the queued check in reviews/00118-reject-bad-yolo-durations-v1-checks-1.json. Then `autopilot phase-done --outcome rework` and hand off to cycle 2.",
   "prd_budget_since": "2026-12-23T19:45:17Z",
   "design_mode": "skip",
   "tasks": [
@@ -506,6 +507,113 @@
       "usage_at_done": 290092,
       "calls_at_done": 142,
       "done_at": 1798056203
+    },
+    {
+      "name": "[D1] src/__tests__/yolo.test.ts",
+      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/__tests__/yolo.test.ts:163: The rejection tests assert only `error: expect.stringMatching(/\\S/)`, so any non-blank message passes. The PRD requires the reason to name the rule. Assert the exact string `duration must be a whole number of minutes from 1 to 1440, or \"session\"` (also at src/__tests__/yolo.test.ts:178). (found by: ALICE, BLAKE, BOB)\n- \ud83d\udfe0 src/__tests__/yolo.test.ts: The spawn test required by the Test Strategy is missing: nothing sends `:0m` to dist/index.cjs, checks for deny, then checks `yolo off`. The deny branch at src/index.ts:283 is therefore untested. If it were removed, `invalid` would fall into the status branch and be answered `allow`, and no test references the yolo commands outside the parser tests. The behaviour is correct today (checked by running the built hook) (found by: BLAKE, BOB)\n",
+      "model": "sonnet",
+      "id": "5",
+      "status": "pending"
+    },
+    {
+      "name": "[D1] src/index.ts",
+      "description": "### Findings (verbatim)\n- \ud83d\udfe0 src/index.ts:283: The spawn test required by the PRD Test Strategy is missing (send `:0m` to `dist/index.cjs`, expect `deny`, then STATUS with the same `session_id` expects `yolo off`). Nothing tests the new deny branch at src/index.ts:283. If it were removed, `invalid` would fall into the status branch and return `allow` with \"yolo off\", and the parser tests would stay green. I ran the `:0m` then status sequence by hand and the built hook behaves correctly. (found by: ALICE)\n",
+      "model": "sonnet",
+      "id": "6",
+      "status": "pending"
+    },
+    {
+      "name": "[D1] src/yolo.ts",
+      "description": "### Findings (verbatim)\n- \ud83d\udfe0 src/yolo.ts:68: An omitted duration still activates a full session. Reject a missing parameter and test that only explicit `session` grants unlimited duration. (found by: BOB)\n",
+      "model": "sonnet",
+      "id": "7",
+      "status": "pending"
     }
+  ],
+  "work_start_sha": "9b92b96",
+  "review_lenses": {
+    "consensus": "done",
+    "blind": "done",
+    "doubt": "done",
+    "ui": "failed",
+    "fable": "lost"
+  },
+  "doubts_rubric_verdicts": [
+    {
+      "rule_id": "D1",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D2",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D3",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D4",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D5",
+      "verdict": "pass"
+    }
+  ],
+  "autonomous_decisions": [
+    {
+      "issue": "R12 [1/3] verify the separate build commit and reproducible bundle (pnpm run build && git status --porcelain -- src dist)",
+      "severity": "low",
+      "cycle": 1,
+      "action": "routed to verification",
+      "reason": "cycle 1: queued to 00118-reject-bad-yolo-durations-v1-checks-1.json; the rework work pass runs it at step 7, so no task is created"
+    },
+    {
+      "issue": "R5-R11 [1/3 each] seven single-voice medium/low findings (test comment prefixes, pre-existing main() size, duplicate valid-duration table, metacharacter table gaps, user-guide range, out-of-pattern parameters, stale regex comment)",
+      "severity": "medium",
+      "cycle": 1,
+      "action": "discarded",
+      "reason": "cycle 1: single-voice per the Classification rule; each appended to 00118-reject-bad-yolo-durations-v1-ledger.json so a re-raise is auto-dismissed"
+    },
+    {
+      "issue": "R1-R4 four findings: weak error assertion plus misnamed duplicate test (3/3), missing dist spawn test for the invalid deny branch (2/3 and 1/3), omitted duration still activating a full session (1/3 high)",
+      "severity": "high",
+      "cycle": 1,
+      "action": "auto-fix",
+      "reason": "cycle 1: every fix is additive (tests plus one parser guard); no CRITICAL row, so no rework design; cycle 1 < rework_cap 2, rework dispatched"
+    },
+    {
+      "cycle": 1,
+      "issue": "The rejection tests assert only `error: expect.stringMatching(/\\S/)`, so any non-blank message passes. The PRD requires the reason to name the rule. Assert the exact string `duration must be a whole number of minutes from 1 to 1440, or \"session\"` (also at src/__tests__/yolo.test.ts:178).",
+      "severity": "medium",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "cycle": 1,
+      "issue": "The spawn test required by the Test Strategy is missing: nothing sends `:0m` to dist/index.cjs, checks for deny, then checks `yolo off`. The deny branch at src/index.ts:283 is therefore untested. If it were removed, `invalid` would fall into the status branch and be answered `allow`, and no test references the yolo commands outside the parser tests. The behaviour is correct today (checked by running the built hook)",
+      "severity": "high",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "cycle": 1,
+      "issue": "The spawn test required by the PRD Test Strategy is missing (send `:0m` to `dist/index.cjs`, expect `deny`, then STATUS with the same `session_id` expects `yolo off`). Nothing tests the new deny branch at src/index.ts:283. If it were removed, `invalid` would fall into the status branch and return `allow` with \"yolo off\", and the parser tests would stay green. I ran the `:0m` then status sequence by hand and the built hook behaves correctly.",
+      "severity": "high",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "cycle": 1,
+      "issue": "An omitted duration still activates a full session. Reject a missing parameter and test that only explicit `session` grants unlimited duration.",
+      "severity": "high",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    }
+  ],
+  "rework_task_ids": [
+    "5",
+    "6",
+    "7"
   ]
 }

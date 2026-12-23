@@ -1,9 +1,32 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { existsSync, unlinkSync, readFileSync } from 'fs';
+import { execFileSync } from 'child_process';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { join, resolve } from 'path';
 import { randomUUID } from 'crypto';
 import { getYoloState, activateYolo, deactivateYolo, parseYoloCommand } from '../yolo';
+
+const HOOK_BIN = resolve(__dirname, '../../dist/index.cjs');
+
+function runHook(sessionId: string, command: string): { stdout: string; exitCode: number } {
+  try {
+    const stdout = execFileSync(process.execPath, [HOOK_BIN], {
+      input: JSON.stringify({
+        session_id: sessionId,
+        hook_event_name: 'PreToolUse',
+        cwd: tmpdir(),
+        tool_name: 'Bash',
+        tool_input: { command },
+      }),
+      encoding: 'utf-8',
+      timeout: 5000,
+      env: { ...process.env, HOME: tmpdir(), USERPROFILE: tmpdir(), WARDEN_UNATTENDED: '', WARDEN_YOLO: '', CLAUDE_UNATTENDED: '' },
+    });
+    return { stdout, exitCode: 0 };
+  } catch (err: any) {
+    return { stdout: err.stdout ?? '', exitCode: err.status ?? 1 };
+  }
+}
 
 let testSession: string;
 
@@ -147,20 +170,14 @@ describe('yolo', () => {
       expect(parseYoloCommand('xecho __WARDEN_YOLO_ACTIVATE__')).toBeNull();
     });
 
-    it('returns null for invalid duration', () => {
-      const cmd = parseYoloCommand('echo __WARDEN_YOLO_ACTIVATE__:abc');
-      expect(cmd!.action).toBe('invalid');
-      // weak point 8: other non-numeric / near-keyword params must also be invalid, not open a full session
-      for (const param of [':forever', ':SESSION', ':sessionx', ':m']) {
-        const c = parseYoloCommand(`echo __WARDEN_YOLO_ACTIVATE__${param}`);
-        expect(c!.action).toBe('invalid');
-      }
-    });
-
     it('rejects_zero_duration', () => {
       for (const param of [':0m', ':0']) {
         const cmd = parseYoloCommand(`echo __WARDEN_YOLO_ACTIVATE__${param}`);
-        expect(cmd).toEqual({ action: 'invalid', durationMinutes: null, error: expect.stringMatching(/\S/) });
+        expect(cmd).toEqual({
+          action: 'invalid',
+          durationMinutes: null,
+          error: 'duration must be a whole number of minutes from 1 to 1440, or "session"',
+        });
       }
     });
 
@@ -175,7 +192,11 @@ describe('yolo', () => {
         ':forever', ':SESSION', ':sessionx', ':m',
       ]) {
         const cmd = parseYoloCommand(`echo __WARDEN_YOLO_ACTIVATE__${param}`);
-        expect(cmd).toEqual({ action: 'invalid', durationMinutes: null, error: expect.stringMatching(/\S/) });
+        expect(cmd).toEqual({
+          action: 'invalid',
+          durationMinutes: null,
+          error: 'duration must be a whole number of minutes from 1 to 1440, or "session"',
+        });
       }
     });
 
@@ -222,6 +243,17 @@ describe('yolo', () => {
     it('parses activation without parameter as full session', () => {
       const cmd = parseYoloCommand('echo __WARDEN_YOLO_ACTIVATE__');
       expect(cmd).toEqual({ action: 'activate', durationMinutes: null });
+    });
+  });
+
+  describe('invalid duration deny branch (dist/index.cjs)', () => {
+    it('denies an invalid duration then leaves yolo off', () => {
+      const { stdout: activateOut, exitCode: activateExit } = runHook(testSession, 'echo __WARDEN_YOLO_ACTIVATE__:0m');
+      expect(activateExit).toBe(2);
+      expect(JSON.parse(activateOut).hookSpecificOutput.permissionDecision).toBe('deny');
+
+      const { stdout: statusOut } = runHook(testSession, 'echo __WARDEN_YOLO_STATUS__');
+      expect(JSON.parse(statusOut).hookSpecificOutput.permissionDecisionReason).toContain('yolo off');
     });
   });
 });
