@@ -1,4 +1,8 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { execFileSync } from 'child_process';
+import { mkdtempSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join, resolve } from 'path';
 import { parseCommand, walkNode, type WalkResult } from '../parser';
 
 describe('parseCommand', () => {
@@ -1208,12 +1212,88 @@ describe('refuses_nesting_past_the_depth_cap', () => {
     return `${'{'.repeat(depth)}:${'}'.repeat(depth)}`;
   }
 
-  it('depth 150 still evaluates normally (a sudo inside it is denied)', () => {
-    const result = parseCommand(`${brace(150)} && sudo rm -rf /`);
-    expect(result.parseError).toBe(false);
-    expect(result.tooDeep).toBeFalsy();
-    expect(result.commands.some(c => c.command === 'sudo')).toBe(true);
+  // Nests sudo literally inside `depth` levels of `{ ...; }` brace groups
+  // (not chained after them) - brace-group bodies ARE recursed into for
+  // command extraction (unlike subshell `(...)` bodies), so this is a
+  // faithful probe of whether nesting depth alone can hide sudo from the
+  // always-deny rule.
+  function sudoNestedInBraces(depth: number): string {
+    let cmd = 'sudo rm -rf /';
+    for (let i = 0; i < depth; i++) cmd = `{ ${cmd}; }`;
+    return cmd;
+  }
+
+  let sandboxHome: string;
+
+  beforeEach(() => {
+    sandboxHome = mkdtempSync(join(tmpdir(), 'warden-depth-cap-'));
   });
+
+  afterEach(() => {
+    rmSync(sandboxHome, { recursive: true, force: true });
+  });
+
+  function runHook(command: string): { decision: string | undefined; reason: string | undefined; exitCode: number } {
+    const input = JSON.stringify({
+      session_id: 'test-depth-cap',
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Bash',
+      tool_input: { command },
+      cwd: sandboxHome,
+      permission_mode: 'default',
+    });
+    const env = {
+      ...process.env,
+      HOME: sandboxHome,
+      USERPROFILE: sandboxHome,
+      WARDEN_YOLO: '',
+      WARDEN_UNATTENDED: '',
+      CLAUDE_UNATTENDED: '',
+    };
+    let stdout = '';
+    let exitCode = 0;
+    try {
+      stdout = execFileSync(process.execPath, [resolve(__dirname, '../../dist/index.cjs')], {
+        input,
+        env,
+        encoding: 'utf-8',
+        timeout: 10000,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    } catch (err: any) {
+      stdout = err.stdout ?? '';
+      exitCode = err.status ?? 1;
+    }
+    let decision: string | undefined;
+    let reason: string | undefined;
+    try {
+      const output = JSON.parse(stdout)?.hookSpecificOutput;
+      decision = output?.permissionDecision;
+      reason = output?.permissionDecisionReason;
+    } catch {
+      decision = undefined;
+    }
+    return { decision, reason, exitCode };
+  }
+
+  it('depth 150, sudo literally inside the nesting, is denied end-to-end at the hook level', () => {
+    const { decision, exitCode } = runHook(sudoNestedInBraces(150));
+    expect(decision).toBe('deny');
+    expect(exitCode).toBe(2);
+  }, 10000);
+
+  it('depth 200 (boundary: not too-deep), sudo literally inside the nesting, is still denied', () => {
+    const { decision, exitCode } = runHook(sudoNestedInBraces(200));
+    expect(decision).toBe('deny');
+    expect(exitCode).toBe(2);
+  }, 10000);
+
+  it('depth 201 (boundary: too-deep), sudo unreachable, asks as unparseable rather than allowing', () => {
+    const { decision, reason, exitCode } = runHook(sudoNestedInBraces(201));
+    expect(decision).toBe('ask');
+    expect(reason).toContain('unparseable command');
+    expect(exitCode).toBe(0);
+  }, 10000);
 
   it('returns a too-deep parse-error result past MAX_NESTING_DEPTH (200)', () => {
     const result = parseCommand(brace(500));
@@ -1236,6 +1316,27 @@ describe('refuses_nesting_past_the_depth_cap', () => {
     }));
     const { parseCommand: parseCommandWithThrowingParse } = await import('../parser');
     const result = parseCommandWithThrowingParse('echo hi');
+    expect(result.parseError).toBe(true);
+    expect(result.tooDeep).toBe(true);
+    vi.doUnmock('unbash');
+    vi.resetModules();
+  });
+
+  it('marks a RangeError thrown while walking the parsed statements (not from parse itself) as too-deep', async () => {
+    // Distinct from the test above: there parse() itself throws. Here parse()
+    // succeeds and returns an AST, but the `for (const stmt of ast.commands)
+    // walkNode(...)` loop throws RangeError while iterating - exercising the
+    // parser's second, separate catch site around that loop.
+    vi.resetModules();
+    vi.doMock('unbash', () => ({
+      parse: () => ({
+        get commands(): never {
+          throw new RangeError('Maximum call stack size exceeded');
+        },
+      }),
+    }));
+    const { parseCommand: parseCommandWithThrowingWalk } = await import('../parser');
+    const result = parseCommandWithThrowingWalk('echo hi');
     expect(result.parseError).toBe(true);
     expect(result.tooDeep).toBe(true);
     vi.doUnmock('unbash');

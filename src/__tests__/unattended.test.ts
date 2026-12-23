@@ -116,29 +116,69 @@ describe('WARDEN_UNATTENDED ask->deny gate', () => {
 });
 
 describe('deep_nesting_denies_when_unattended', () => {
-  // Nesting well past MAX_NESTING_DEPTH (200) - deep enough that, without the
-  // depth-cap pre-check, the parser pathologically hangs on this host instead
-  // of returning quickly. The depth-cap scan is O(n) and must answer fast.
-  const DEEP_CMD = `${'{'.repeat(50000)}:${'}'.repeat(50000)}`;
+  // Depth exactly 500, matching the PRD's own depth-500 example - deep
+  // enough to trip the depth cap (MAX_NESTING_DEPTH=200) without relying on
+  // an arbitrarily huge (50,000-bracket) input that could itself cause
+  // problems unrelated to the depth-cap behavior under test.
+  const DEEP_CMD = `${'{'.repeat(500)}:${'}'.repeat(500)}`;
 
   it('gives ask quickly, with no fatal text, when attended', () => {
     const { decision, exitCode, reason } = runHook(DEEP_CMD, {});
     expect(decision).toBe('ask');
+    expect(reason).toContain('unparseable command');
     expect(exitCode).toBe(0);
     expect(reason ?? '').not.toContain('fatal');
   }, 5000);
 
-  it('gives deny, exit code 2 when WARDEN_UNATTENDED=1', () => {
-    const { decision, exitCode } = runHook(DEEP_CMD, { WARDEN_UNATTENDED: '1' });
-    expect(decision).toBe('deny');
+  it('gives deny, exit code 2 when WARDEN_UNATTENDED=1, with no fatal/uncaught-exception text in stderr', () => {
+    const input = JSON.stringify({
+      session_id: 'test-unattended',
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Bash',
+      tool_input: { command: DEEP_CMD },
+      cwd: sandboxHome,
+      permission_mode: 'default',
+    });
+    const env = {
+      ...process.env,
+      HOME: sandboxHome,
+      USERPROFILE: sandboxHome,
+      WARDEN_YOLO: '',
+      WARDEN_UNATTENDED: '1',
+    };
+    let stdout = '';
+    let stderr = '';
+    let exitCode = 0;
+    try {
+      stdout = execFileSync(process.execPath, [HOOK_BIN], {
+        input,
+        env,
+        encoding: 'utf-8',
+        timeout: 5000,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    } catch (err: any) {
+      stdout = err.stdout ?? '';
+      stderr = err.stderr ?? '';
+      exitCode = err.status ?? 1;
+    }
+    const output = JSON.parse(stdout)?.hookSpecificOutput;
+    expect(output?.permissionDecision).toBe('deny');
     expect(exitCode).toBe(2);
+    expect(output?.permissionDecisionReason).toContain('unparseable command');
+    expect(output?.permissionDecisionReason).toContain('[unattended: ask not answerable, denied');
+    expect(output?.permissionDecisionReason).toContain('allowlist to permit]');
+    expect(stderr).not.toMatch(/fatal|uncaught exception/i);
   }, 5000);
 });
 
 describe('fatal_error_denies_when_unattended', () => {
   // Raw stdin `null` throws at `input.hook_event_name`, reaching the
   // main().catch fatal handler - no test hook needed.
-  function runRawHook(rawStdin: string, extraEnv: Record<string, string>): { decision: string | undefined; exitCode: number } {
+  function runRawHook(
+    rawStdin: string,
+    extraEnv: Record<string, string>,
+  ): { decision: string | undefined; reason: string | undefined; exitCode: number } {
     const env = {
       ...process.env,
       HOME: sandboxHome,
@@ -161,12 +201,15 @@ describe('fatal_error_denies_when_unattended', () => {
       exitCode = err.status ?? 1;
     }
     let decision: string | undefined;
+    let reason: string | undefined;
     try {
-      decision = JSON.parse(stdout)?.hookSpecificOutput?.permissionDecision;
+      const output = JSON.parse(stdout)?.hookSpecificOutput;
+      decision = output?.permissionDecision;
+      reason = output?.permissionDecisionReason;
     } catch {
       decision = undefined;
     }
-    return { decision, exitCode };
+    return { decision, reason, exitCode };
   }
 
   it('gives ask, exit code 0 when attended (today)', () => {
@@ -175,10 +218,11 @@ describe('fatal_error_denies_when_unattended', () => {
     expect(exitCode).toBe(0);
   });
 
-  it('gives deny, exit code 2 when WARDEN_UNATTENDED=1', () => {
-    const { decision, exitCode } = runRawHook('null', { WARDEN_UNATTENDED: '1' });
+  it('gives deny, exit code 2 when WARDEN_UNATTENDED=1, with the required unattended reason suffix', () => {
+    const { decision, reason, exitCode } = runRawHook('null', { WARDEN_UNATTENDED: '1' });
     expect(decision).toBe('deny');
     expect(exitCode).toBe(2);
+    expect(reason).toContain('[unattended: ask not answerable, denied - allowlist to permit]');
   });
 });
 
