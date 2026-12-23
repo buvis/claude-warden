@@ -8522,10 +8522,10 @@ var require_resolve_block_map = __commonJS({
       let offset = bm.offset;
       let commentEnd = null;
       for (const collItem of bm.items) {
-        const { start, key, sep, value } = collItem;
+        const { start, key, sep: sep2, value } = collItem;
         const keyProps = resolveProps.resolveProps(start, {
           indicator: "explicit-key-ind",
-          next: key ?? sep?.[0],
+          next: key ?? sep2?.[0],
           offset,
           onError,
           parentIndent: bm.indent,
@@ -8539,7 +8539,7 @@ var require_resolve_block_map = __commonJS({
             else if ("indent" in key && key.indent !== bm.indent)
               onError(offset, "BAD_INDENT", startColMsg);
           }
-          if (!keyProps.anchor && !keyProps.tag && !sep) {
+          if (!keyProps.anchor && !keyProps.tag && !sep2) {
             commentEnd = keyProps.end;
             if (keyProps.comment) {
               if (map.comment)
@@ -8563,7 +8563,7 @@ var require_resolve_block_map = __commonJS({
         ctx.atKey = false;
         if (utilMapIncludes.mapIncludes(ctx, map.items, keyNode))
           onError(keyStart, "DUPLICATE_KEY", "Map keys must be unique");
-        const valueProps = resolveProps.resolveProps(sep ?? [], {
+        const valueProps = resolveProps.resolveProps(sep2 ?? [], {
           indicator: "map-value-ind",
           next: value,
           offset: keyNode.range[2],
@@ -8579,7 +8579,7 @@ var require_resolve_block_map = __commonJS({
             if (ctx.options.strict && keyProps.start < valueProps.found.offset - 1024)
               onError(keyNode.range, "KEY_OVER_1024_CHARS", "The : indicator must be at most 1024 chars after the start of an implicit block mapping key");
           }
-          const valueNode = value ? composeNode(ctx, value, valueProps, onError) : composeEmptyNode(ctx, offset, sep, null, valueProps, onError);
+          const valueNode = value ? composeNode(ctx, value, valueProps, onError) : composeEmptyNode(ctx, offset, sep2, null, valueProps, onError);
           if (ctx.schema.compat)
             utilFlowIndentCheck.flowIndentCheck(bm.indent, value, onError);
           offset = valueNode.range[2];
@@ -8670,7 +8670,7 @@ var require_resolve_end = __commonJS({
       let comment = "";
       if (end) {
         let hasSpace = false;
-        let sep = "";
+        let sep2 = "";
         for (const token of end) {
           const { source, type } = token;
           switch (type) {
@@ -8684,13 +8684,13 @@ var require_resolve_end = __commonJS({
               if (!comment)
                 comment = cb;
               else
-                comment += sep + cb;
-              sep = "";
+                comment += sep2 + cb;
+              sep2 = "";
               break;
             }
             case "newline":
               if (comment)
-                sep += source;
+                sep2 += source;
               hasSpace = true;
               break;
             default:
@@ -8733,18 +8733,18 @@ var require_resolve_flow_collection = __commonJS({
       let offset = fc.offset + fc.start.source.length;
       for (let i = 0; i < fc.items.length; ++i) {
         const collItem = fc.items[i];
-        const { start, key, sep, value } = collItem;
+        const { start, key, sep: sep2, value } = collItem;
         const props = resolveProps.resolveProps(start, {
           flow: fcName,
           indicator: "explicit-key-ind",
-          next: key ?? sep?.[0],
+          next: key ?? sep2?.[0],
           offset,
           onError,
           parentIndent: fc.indent,
           startOnNewline: false
         });
         if (!props.found) {
-          if (!props.anchor && !props.tag && !sep && !value) {
+          if (!props.anchor && !props.tag && !sep2 && !value) {
             if (i === 0 && props.comma)
               onError(props.comma, "UNEXPECTED_TOKEN", `Unexpected , in ${fcName}`);
             else if (i < fc.items.length - 1)
@@ -8798,8 +8798,8 @@ var require_resolve_flow_collection = __commonJS({
             }
           }
         }
-        if (!isMap && !sep && !props.found) {
-          const valueNode = value ? composeNode(ctx, value, props, onError) : composeEmptyNode(ctx, props.end, sep, null, props, onError);
+        if (!isMap && !sep2 && !props.found) {
+          const valueNode = value ? composeNode(ctx, value, props, onError) : composeEmptyNode(ctx, props.end, sep2, null, props, onError);
           coll.items.push(valueNode);
           offset = valueNode.range[2];
           if (isBlock(value))
@@ -8811,7 +8811,7 @@ var require_resolve_flow_collection = __commonJS({
           if (isBlock(key))
             onError(keyNode.range, "BLOCK_IN_FLOW", blockMsg);
           ctx.atKey = false;
-          const valueProps = resolveProps.resolveProps(sep ?? [], {
+          const valueProps = resolveProps.resolveProps(sep2 ?? [], {
             flow: fcName,
             indicator: "map-value-ind",
             next: value,
@@ -8822,8 +8822,8 @@ var require_resolve_flow_collection = __commonJS({
           });
           if (valueProps.found) {
             if (!isMap && !props.found && ctx.options.strict) {
-              if (sep)
-                for (const st of sep) {
+              if (sep2)
+                for (const st of sep2) {
                   if (st === valueProps.found)
                     break;
                   if (st.type === "newline") {
@@ -8840,7 +8840,7 @@ var require_resolve_flow_collection = __commonJS({
             else
               onError(valueProps.start, "MISSING_CHAR", `Missing , or : between ${fcName} items`);
           }
-          const valueNode = value ? composeNode(ctx, value, valueProps, onError) : valueProps.found ? composeEmptyNode(ctx, valueProps.end, sep, null, valueProps, onError) : null;
+          const valueNode = value ? composeNode(ctx, value, valueProps, onError) : valueProps.found ? composeEmptyNode(ctx, valueProps.end, sep2, null, valueProps, onError) : null;
           if (valueNode) {
             if (isBlock(value))
               onError(valueNode.range, "BLOCK_IN_FLOW", blockMsg);
@@ -9020,7 +9020,7 @@ var require_resolve_block_scalar = __commonJS({
           chompStart = i + 1;
       }
       let value = "";
-      let sep = "";
+      let sep2 = "";
       let prevMoreIndented = false;
       for (let i = 0; i < contentStart; ++i)
         value += lines[i][0].slice(trimIndent) + "\n";
@@ -9037,24 +9037,24 @@ var require_resolve_block_scalar = __commonJS({
           indent = "";
         }
         if (type === Scalar.Scalar.BLOCK_LITERAL) {
-          value += sep + indent.slice(trimIndent) + content;
-          sep = "\n";
+          value += sep2 + indent.slice(trimIndent) + content;
+          sep2 = "\n";
         } else if (indent.length > trimIndent || content[0] === "	") {
-          if (sep === " ")
-            sep = "\n";
-          else if (!prevMoreIndented && sep === "\n")
-            sep = "\n\n";
-          value += sep + indent.slice(trimIndent) + content;
-          sep = "\n";
+          if (sep2 === " ")
+            sep2 = "\n";
+          else if (!prevMoreIndented && sep2 === "\n")
+            sep2 = "\n\n";
+          value += sep2 + indent.slice(trimIndent) + content;
+          sep2 = "\n";
           prevMoreIndented = true;
         } else if (content === "") {
-          if (sep === "\n")
+          if (sep2 === "\n")
             value += "\n";
           else
-            sep = "\n";
+            sep2 = "\n";
         } else {
-          value += sep + content;
-          sep = " ";
+          value += sep2 + content;
+          sep2 = " ";
           prevMoreIndented = false;
         }
       }
@@ -9236,25 +9236,25 @@ var require_resolve_flow_scalar = __commonJS({
       if (!match)
         return source;
       let res = match[1];
-      let sep = " ";
+      let sep2 = " ";
       let pos = first.lastIndex;
       line.lastIndex = pos;
       while (match = line.exec(source)) {
         if (match[1] === "") {
-          if (sep === "\n")
-            res += sep;
+          if (sep2 === "\n")
+            res += sep2;
           else
-            sep = "\n";
+            sep2 = "\n";
         } else {
-          res += sep + match[1];
-          sep = " ";
+          res += sep2 + match[1];
+          sep2 = " ";
         }
         pos = line.lastIndex;
       }
       const last = /[ \t]*(.*)/sy;
       last.lastIndex = pos;
       match = last.exec(source);
-      return res + sep + (match?.[1] ?? "");
+      return res + sep2 + (match?.[1] ?? "");
     }
     function doubleQuotedValue(source, onError) {
       let res = "";
@@ -10056,14 +10056,14 @@ var require_cst_stringify = __commonJS({
         }
       }
     }
-    function stringifyItem({ start, key, sep, value }) {
+    function stringifyItem({ start, key, sep: sep2, value }) {
       let res = "";
       for (const st of start)
         res += st.source;
       if (key)
         res += stringifyToken(key);
-      if (sep)
-        for (const st of sep)
+      if (sep2)
+        for (const st of sep2)
           res += st.source;
       if (value)
         res += stringifyToken(value);
@@ -11213,18 +11213,18 @@ var require_parser = __commonJS({
         if (this.type === "map-value-ind") {
           const prev = getPrevProps(this.peek(2));
           const start = getFirstKeyStartProps(prev);
-          let sep;
+          let sep2;
           if (scalar.end) {
-            sep = scalar.end;
-            sep.push(this.sourceToken);
+            sep2 = scalar.end;
+            sep2.push(this.sourceToken);
             delete scalar.end;
           } else
-            sep = [this.sourceToken];
+            sep2 = [this.sourceToken];
           const map = {
             type: "block-map",
             offset: scalar.offset,
             indent: scalar.indent,
-            items: [{ start, key: scalar, sep }]
+            items: [{ start, key: scalar, sep: sep2 }]
           };
           this.onKeyLine = true;
           this.stack[this.stack.length - 1] = map;
@@ -11377,15 +11377,15 @@ var require_parser = __commonJS({
                 } else if (isFlowToken(it.key) && !includesToken(it.sep, "newline")) {
                   const start2 = getFirstKeyStartProps(it.start);
                   const key = it.key;
-                  const sep = it.sep;
-                  sep.push(this.sourceToken);
+                  const sep2 = it.sep;
+                  sep2.push(this.sourceToken);
                   delete it.key;
                   delete it.sep;
                   this.stack.push({
                     type: "block-map",
                     offset: this.offset,
                     indent: this.indent,
-                    items: [{ start: start2, key, sep }]
+                    items: [{ start: start2, key, sep: sep2 }]
                   });
                 } else if (start.length > 0) {
                   it.sep = it.sep.concat(start, this.sourceToken);
@@ -11579,13 +11579,13 @@ var require_parser = __commonJS({
             const prev = getPrevProps(parent);
             const start = getFirstKeyStartProps(prev);
             fixFlowSeqItems(fc);
-            const sep = fc.end.splice(1, fc.end.length);
-            sep.push(this.sourceToken);
+            const sep2 = fc.end.splice(1, fc.end.length);
+            sep2.push(this.sourceToken);
             const map = {
               type: "block-map",
               offset: fc.offset,
               indent: fc.indent,
-              items: [{ start, key: fc, sep }]
+              items: [{ start, key: fc, sep: sep2 }]
             };
             this.onKeyLine = true;
             this.stack[this.stack.length - 1] = map;
@@ -11931,14 +11931,14 @@ function pathGlobToRegex(pattern) {
 }
 
 // src/targets.ts
-var import_path6 = require("path");
+var import_path7 = require("path");
 var import_os5 = require("os");
 
 // src/rules.ts
-var import_fs2 = require("fs");
+var import_fs3 = require("fs");
 var import_yaml = __toESM(require_dist(), 1);
 var import_os4 = require("os");
-var import_path5 = require("path");
+var import_path6 = require("path");
 
 // src/defaults.ts
 var import_os2 = require("os");
@@ -13569,16 +13569,75 @@ function isInside2(path, root) {
   return path === root || path.startsWith(root.endsWith("/") ? root : root + "/");
 }
 
+// src/project-cli.ts
+var import_fs2 = require("fs");
+var import_path5 = require("path");
+function findProjectRoot(cwd) {
+  let dir = realpathLenient(cwd);
+  if (!(0, import_fs2.existsSync)(dir)) return null;
+  for (; (0, import_path5.dirname)(dir) !== dir; dir = (0, import_path5.dirname)(dir)) {
+    if ((0, import_fs2.existsSync)((0, import_path5.join)(dir, ".git"))) return dir;
+  }
+  return null;
+}
+function isExecutableForUser(st) {
+  if (typeof process.getuid !== "function") return (st.mode & 73) !== 0;
+  const uid = process.getuid();
+  if (uid === 0) return (st.mode & 73) !== 0;
+  if (st.uid === uid) return (st.mode & 64) !== 0;
+  if (isInGroup(st.gid)) return (st.mode & 8) !== 0;
+  return (st.mode & 1) !== 0;
+}
+function isInGroup(gid) {
+  if (typeof process.getgid === "function" && gid === process.getgid()) return true;
+  if (typeof process.getgroups !== "function") return false;
+  try {
+    return process.getgroups().includes(gid);
+  } catch {
+    return false;
+  }
+}
+function isExecutableFile(candidate) {
+  let st;
+  try {
+    st = (0, import_fs2.statSync)(candidate);
+  } catch {
+    return false;
+  }
+  return st.isFile() && isExecutableForUser(st);
+}
+function classify(candidate, projectRoot) {
+  const realPath = realpathLenient(candidate);
+  return isInside2(realPath, projectRoot) ? { realPath, projectRoot } : null;
+}
+function resolveProjectCli(cmd, cwd, env) {
+  const projectRoot = findProjectRoot(cwd);
+  if (!projectRoot) return null;
+  if (cmd.originalPath?.includes("/")) {
+    if ((0, import_path5.isAbsolute)(cmd.originalPath)) return null;
+    const candidate = (0, import_path5.resolve)(cwd, cmd.originalPath);
+    return isExecutableFile(candidate) ? classify(candidate, projectRoot) : null;
+  }
+  for (const dir of (env.PATH ?? "").split(":")) {
+    if (!dir) continue;
+    const resolvedDir = (0, import_path5.isAbsolute)(dir) ? dir : (0, import_path5.resolve)(cwd, dir);
+    const candidate = (0, import_path5.join)(resolvedDir, cmd.command);
+    if (!isExecutableFile(candidate)) continue;
+    return classify(candidate, projectRoot);
+  }
+  return null;
+}
+
 // src/rules.ts
 function expandHomeToken(path) {
   const home = process.env.HOME ?? (0, import_os4.homedir)();
   if (path === "~") return home;
-  if (path.startsWith("~/")) return (0, import_path5.join)(home, path.slice(2));
+  if (path.startsWith("~/")) return (0, import_path6.join)(home, path.slice(2));
   if (path.startsWith("$HOME/") || path === "$HOME") {
-    return (0, import_path5.join)(home, path.slice("$HOME".length + 1));
+    return (0, import_path6.join)(home, path.slice("$HOME".length + 1));
   }
   if (path.startsWith("${HOME}/") || path === "${HOME}") {
-    return (0, import_path5.join)(home, path.slice("${HOME}".length + 1));
+    return (0, import_path6.join)(home, path.slice("${HOME}".length + 1));
   }
   return path;
 }
@@ -13618,13 +13677,25 @@ function scanKeys(obj, known, pathPrefix) {
   }
 }
 var USER_CONFIG_PATHS = [
-  (0, import_path5.join)((0, import_os4.homedir)(), ".claude", "warden.yaml"),
-  (0, import_path5.join)((0, import_os4.homedir)(), ".claude", "warden.json")
+  (0, import_path6.join)((0, import_os4.homedir)(), ".claude", "warden.yaml"),
+  (0, import_path6.join)((0, import_os4.homedir)(), ".claude", "warden.json")
 ];
 var PROJECT_CONFIG_NAMES = [
   ".claude/warden.yaml",
   ".claude/warden.json"
 ];
+function projectConfigPaths(cwd) {
+  const home = realpathLenient((0, import_os4.homedir)());
+  const start = realpathLenient(cwd);
+  const root = findProjectRoot(start) ?? start;
+  const atOrAboveHome = (d) => d === home || home.startsWith(d.endsWith(import_path6.sep) ? d : d + import_path6.sep);
+  const dirs = [];
+  for (let dir = start; !atOrAboveHome(dir); dir = (0, import_path6.dirname)(dir)) {
+    dirs.push(dir);
+    if (dir === root) break;
+  }
+  return dirs.flatMap((d) => PROJECT_CONFIG_NAMES.map((n) => (0, import_path6.join)(d, n)));
+}
 var PROJECT_ALLOW_DROPPED_MESSAGE = "project config cannot allow; entry ignored (use ~/.claude/warden.yaml or trustedProjects)";
 function filterProjectLayer(layer, pathPrefix = "") {
   const rules = [];
@@ -13688,7 +13759,7 @@ function loadConfig(cwd) {
     const defaultLayer = config.layers[0];
     const { found: userResult, failed: userConfigFailed } = findConfigFile(USER_CONFIG_PATHS, false);
     if (userConfigFailed) config.userConfigFailed = true;
-    const projectPaths = cwd ? PROJECT_CONFIG_NAMES.map((n) => (0, import_path5.join)(cwd, n)) : [];
+    const projectPaths = cwd ? projectConfigPaths(cwd) : [];
     const { found: workspaceResult } = findConfigFile(projectPaths, true);
     currentFile = userResult ? userResult.path : currentFile;
     currentIsProject = false;
@@ -13723,9 +13794,9 @@ function loadConfig(cwd) {
   }
 }
 function tryLoadFile(filePath) {
-  if (!(0, import_fs2.existsSync)(filePath)) return null;
+  if (!(0, import_fs3.existsSync)(filePath)) return null;
   try {
-    const raw = (0, import_fs2.readFileSync)(filePath, "utf-8");
+    const raw = (0, import_fs3.readFileSync)(filePath, "utf-8");
     if (raw.trim() === "") return null;
     const parsed = filePath.endsWith(".yaml") || filePath.endsWith(".yml") ? (0, import_yaml.parse)(raw) : JSON.parse(raw);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
@@ -14127,7 +14198,7 @@ function hasGlobChars(s) {
 function evaluatePathPolicy(policy, cmd, cwd) {
   const recursive = policy.recursive ?? true;
   const expandedPath = expandHome3(expandCwd(policy.path, cwd));
-  const policyPath = (0, import_path6.normalize)((0, import_path6.resolve)(cwd, expandedPath));
+  const policyPath = (0, import_path7.normalize)((0, import_path7.resolve)(cwd, expandedPath));
   const isRoot = policyPath === "/";
   const pathWithoutTemplate = policy.path.replace(/\{\{cwd\}\}/g, "");
   const useGlob = hasGlobChars(pathWithoutTemplate);
@@ -14143,7 +14214,7 @@ function evaluatePathPolicy(policy, cmd, cwd) {
   }
   for (const arg of cmd.args) {
     if (arg.startsWith("-")) continue;
-    const argPath = (0, import_path6.normalize)((0, import_path6.resolve)(cwd, expandHome3(arg)));
+    const argPath = (0, import_path7.normalize)((0, import_path7.resolve)(cwd, expandHome3(arg)));
     if (globRegex) {
       if (globRegex.test(argPath)) return true;
     } else if (isRoot) {
@@ -14706,7 +14777,7 @@ function tryRemoteExec(cmd, config, depth) {
 }
 
 // src/subcommand-runner.ts
-var import_path7 = require("path");
+var import_path8 = require("path");
 init_parser2();
 init_args();
 init_shells();
@@ -15038,7 +15109,7 @@ var RUNNER_SPECS = {
 var SYSTEM_SHELL_DIRS = /* @__PURE__ */ new Set(["/bin", "/usr/bin"]);
 function isUnwrappableShell(cmd) {
   if (!SHELL_INTERPRETERS.has(cmd.command)) return false;
-  return !cmd.originalPath || SYSTEM_SHELL_DIRS.has((0, import_path7.dirname)(cmd.originalPath));
+  return !cmd.originalPath || SYSTEM_SHELL_DIRS.has((0, import_path8.dirname)(cmd.originalPath));
 }
 function extractInnerCommand(innerCommand, innerArgs) {
   const subcommand = makeCommand(innerCommand, innerArgs);
@@ -15165,8 +15236,8 @@ function trySubcommandRunner(cmd, config, depth, cwd, pathTampered = false) {
 }
 
 // src/script-scanner.ts
-var import_fs3 = require("fs");
-var import_path8 = require("path");
+var import_fs4 = require("fs");
+var import_path9 = require("path");
 var PYTHON_PATTERNS = [
   // Dangerous
   { regex: /\bos\.system\s*\(/, level: "dangerous", reason: "os.system() executes shell commands" },
@@ -15352,13 +15423,13 @@ function scanScriptCode(code, language) {
   return { verdict: "unknown", reason: "no recognized danger or safe-shape pattern" };
 }
 function readScriptFile(filePath, cwd) {
-  const fullPath = (0, import_path8.isAbsolute)(filePath) ? filePath : (0, import_path8.resolve)(cwd, filePath);
+  const fullPath = (0, import_path9.isAbsolute)(filePath) ? filePath : (0, import_path9.resolve)(cwd, filePath);
   try {
-    const stat = (0, import_fs3.statSync)(fullPath);
+    const stat = (0, import_fs4.statSync)(fullPath);
     if (stat.size > MAX_SCRIPT_SIZE) {
       return { error: "script too large to scan" };
     }
-    const content = (0, import_fs3.readFileSync)(fullPath, "utf-8");
+    const content = (0, import_fs4.readFileSync)(fullPath, "utf-8");
     return { content };
   } catch (err) {
     const code = err.code;
@@ -15603,65 +15674,6 @@ function tryScriptEval(cmd, config, cwd) {
       return evaluateRubyCommand(cmd, config, cwd);
     case "php":
       return evaluatePhpCommand(cmd, config, cwd);
-  }
-  return null;
-}
-
-// src/project-cli.ts
-var import_fs4 = require("fs");
-var import_path9 = require("path");
-function findProjectRoot(cwd) {
-  let dir = realpathLenient(cwd);
-  if (!(0, import_fs4.existsSync)(dir)) return null;
-  for (; (0, import_path9.dirname)(dir) !== dir; dir = (0, import_path9.dirname)(dir)) {
-    if ((0, import_fs4.existsSync)((0, import_path9.join)(dir, ".git"))) return dir;
-  }
-  return null;
-}
-function isExecutableForUser(st) {
-  if (typeof process.getuid !== "function") return (st.mode & 73) !== 0;
-  const uid = process.getuid();
-  if (uid === 0) return (st.mode & 73) !== 0;
-  if (st.uid === uid) return (st.mode & 64) !== 0;
-  if (isInGroup(st.gid)) return (st.mode & 8) !== 0;
-  return (st.mode & 1) !== 0;
-}
-function isInGroup(gid) {
-  if (typeof process.getgid === "function" && gid === process.getgid()) return true;
-  if (typeof process.getgroups !== "function") return false;
-  try {
-    return process.getgroups().includes(gid);
-  } catch {
-    return false;
-  }
-}
-function isExecutableFile(candidate) {
-  let st;
-  try {
-    st = (0, import_fs4.statSync)(candidate);
-  } catch {
-    return false;
-  }
-  return st.isFile() && isExecutableForUser(st);
-}
-function classify(candidate, projectRoot) {
-  const realPath = realpathLenient(candidate);
-  return isInside2(realPath, projectRoot) ? { realPath, projectRoot } : null;
-}
-function resolveProjectCli(cmd, cwd, env) {
-  const projectRoot = findProjectRoot(cwd);
-  if (!projectRoot) return null;
-  if (cmd.originalPath?.includes("/")) {
-    if ((0, import_path9.isAbsolute)(cmd.originalPath)) return null;
-    const candidate = (0, import_path9.resolve)(cwd, cmd.originalPath);
-    return isExecutableFile(candidate) ? classify(candidate, projectRoot) : null;
-  }
-  for (const dir of (env.PATH ?? "").split(":")) {
-    if (!dir) continue;
-    const resolvedDir = (0, import_path9.isAbsolute)(dir) ? dir : (0, import_path9.resolve)(cwd, dir);
-    const candidate = (0, import_path9.join)(resolvedDir, cmd.command);
-    if (!isExecutableFile(candidate)) continue;
-    return classify(candidate, projectRoot);
   }
   return null;
 }
