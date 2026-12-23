@@ -13939,14 +13939,23 @@ function filterProjectTargetPolicies(policies) {
     return { ...rest, fromProject: true };
   });
 }
+function resolvesToUserConfig(configPath, resolvedUserConfigPaths) {
+  const resolved = realpathLenient(configPath);
+  return resolvedUserConfigPaths.includes(resolved);
+}
 function findConfigFile(paths, isProject) {
   let failed = false;
+  const resolvedUserConfigPaths = isProject ? USER_CONFIG_PATHS.map((p) => realpathLenient(p)) : [];
+  let failedDir = null;
   for (const configPath of paths) {
+    if (isProject && resolvesToUserConfig(configPath, resolvedUserConfigPaths)) continue;
+    if (isProject && failedDir !== null && (0, import_path6.dirname)(configPath) !== failedDir) break;
     currentFile = configPath;
     currentIsProject = isProject;
     const raw = tryLoadFile(configPath);
     if (raw === "failed") {
       failed = true;
+      if (isProject) failedDir = (0, import_path6.dirname)(configPath);
     } else if (raw) {
       return { found: { path: configPath, raw, layer: extractLayer(raw) }, failed };
     }
