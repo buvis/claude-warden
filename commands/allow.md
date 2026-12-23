@@ -36,7 +36,7 @@ Parse the argument to extract the command and optional sub-command:
       default: ask
       argPatterns:
         - match:
-            anyArgMatches: ['^<subcommand>$']
+            argsMatch: ['^<subcommand>( |$)']
           decision: allow
           description: Allow <command> <subcommand>
   ```
@@ -67,6 +67,6 @@ trustedProjects:
 
 If the config file doesn't exist yet, create it with just the snippet content. If it already exists, merge the snippet into the existing config:
 - For `alwaysAllow`: append to the existing array, avoiding duplicates.
-- For `rules`: if a rule for the same command already exists, merge `argPatterns` into it (append new patterns, avoid duplicates by checking the `anyArgMatches` value). If no rule exists for the command, add the new rule entry.
+- For `rules`: if a rule for the same command already exists, merge `argPatterns` into it (append new patterns, avoid duplicates by checking the `argsMatch` value). If no rule exists for the command, add the new rule entry.
 
 Ask the user whether this allow should apply everywhere (plain `~/.claude/warden.yaml`) or only to the current project (`trustedProjects` entry) if it's not obvious from context.

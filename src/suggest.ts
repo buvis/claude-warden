@@ -100,7 +100,7 @@ export function generateSubcommandSnippet(command: string, subcommand: string): 
     '    default: ask',
     '    argPatterns:',
     '      - match:',
-    `          anyArgMatches: ['^${escapeRegex(subcommand)}$']`,
+    `          argsMatch: ['^${escapeRegex(subcommand)}( |$)']`,
     '        decision: allow',
     `        description: Allow ${command} ${subcommand}`,
   ];
@@ -120,7 +120,7 @@ export function generateMultiSubcommandSnippet(command: string, subs: string[]):
   ];
   for (const sub of subs) {
     lines.push('      - match:');
-    lines.push(`          anyArgMatches: ['^${escapeRegex(sub)}$']`);
+    lines.push(`          argsMatch: ['^${escapeRegex(sub)}( |$)']`);
     lines.push('        decision: allow');
     lines.push(`        description: Allow ${command} ${sub}`);
   }
