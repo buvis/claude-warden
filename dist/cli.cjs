@@ -15729,7 +15729,10 @@ function generateSubcommandSnippet(command, subcommand) {
   const lines = [
     "rules:",
     `  - command: "${command}"`,
-    "    default: ask",
+    // A user default is capped against a matching built-in argPattern of the
+    // same command, so a built-in-ruled command must not get one here - it
+    // would cap every other built-in allow pattern of that command down to ask.
+    ...BUILT_IN_RULE_COMMANDS.has(command) ? [] : ["    default: ask"],
     "    argPatterns:",
     "      - match:",
     `          argsMatch: ['^${escapeRegex(subcommand)}( |$)']`,
@@ -15745,7 +15748,7 @@ function generateMultiSubcommandSnippet(command, subs) {
   const lines = [
     "rules:",
     `  - command: "${command}"`,
-    "    default: ask",
+    ...BUILT_IN_RULE_COMMANDS.has(command) ? [] : ["    default: ask"],
     "    argPatterns:"
   ];
   for (const sub of subs) {
@@ -16253,7 +16256,8 @@ function evaluateRule(cmd, rule) {
     if (!matchesPattern(pattern, args, argsJoined)) continue;
     if (!winner || DECISION_RANK[pattern.decision] > DECISION_RANK[winner.decision]) winner = pattern;
   }
-  if (winner?.fromBuiltin && rule.default !== void 0 && !rule.defaultFromBuiltin && DECISION_RANK[rule.default] > DECISION_RANK[winner.decision]) {
+  const winnerTiedWithBuiltinAsk = !!winner && !winner.fromBuiltin && winner.decision === "ask" && (rule.argPatterns ?? []).some((p) => p !== winner && p.fromBuiltin && p.decision === "ask" && matchesPattern(p, args, argsJoined));
+  if (winner && (winner.fromBuiltin || winnerTiedWithBuiltinAsk) && rule.default !== void 0 && !rule.defaultFromBuiltin && DECISION_RANK[rule.default] > DECISION_RANK[winner.decision]) {
     return {
       command,
       args,

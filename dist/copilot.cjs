@@ -16299,7 +16299,8 @@ function evaluateRule(cmd, rule) {
     if (!matchesPattern(pattern, args, argsJoined)) continue;
     if (!winner || DECISION_RANK[pattern.decision] > DECISION_RANK[winner.decision]) winner = pattern;
   }
-  if (winner?.fromBuiltin && rule.default !== void 0 && !rule.defaultFromBuiltin && DECISION_RANK[rule.default] > DECISION_RANK[winner.decision]) {
+  const winnerTiedWithBuiltinAsk = !!winner && !winner.fromBuiltin && winner.decision === "ask" && (rule.argPatterns ?? []).some((p) => p !== winner && p.fromBuiltin && p.decision === "ask" && matchesPattern(p, args, argsJoined));
+  if (winner && (winner.fromBuiltin || winnerTiedWithBuiltinAsk) && rule.default !== void 0 && !rule.defaultFromBuiltin && DECISION_RANK[rule.default] > DECISION_RANK[winner.decision]) {
     return {
       command,
       args,
