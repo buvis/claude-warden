@@ -16806,7 +16806,8 @@ function activateYolo(sessionId, durationMinutes, bypassDeny = false) {
   (0, import_fs7.writeFileSync)(yoloFilePath(sessionId), JSON.stringify(state), "utf-8");
   return state;
 }
-var YOLO_PATTERN = /^echo\s+__WARDEN_YOLO_(ACTIVATE|DEACTIVATE|STATUS)__(?::(\w+))?$/;
+var MAX_YOLO_MINUTES = 1440;
+var YOLO_PATTERN = /^echo\s+__WARDEN_YOLO_(ACTIVATE|DEACTIVATE|STATUS)__(?::([\w.\-]+))?$/;
 function parseYoloCommand(command) {
   const match = command.trim().match(YOLO_PATTERN);
   if (!match) return null;
@@ -16816,11 +16817,15 @@ function parseYoloCommand(command) {
     let durationMinutes = null;
     if (param && param !== "session") {
       const m = param.match(/^(\d+)m?$/);
-      if (m) {
-        durationMinutes = parseInt(m[1], 10);
-      } else {
-        return null;
+      const minutes = m ? parseInt(m[1], 10) : 0;
+      if (minutes < 1 || minutes > MAX_YOLO_MINUTES) {
+        return {
+          action: "invalid",
+          durationMinutes: null,
+          error: `duration must be a whole number of minutes from 1 to ${MAX_YOLO_MINUTES}, or "session"`
+        };
       }
+      durationMinutes = minutes;
     }
     return { action, durationMinutes };
   }
@@ -17066,6 +17071,16 @@ async function main() {
   }
   const yoloCmd = parseYoloCommand(command);
   if (yoloCmd) {
+    if (yoloCmd.action === "invalid") {
+      const reason2 = `[warden] yolo: ${yoloCmd.error}`;
+      emitDeny(reason2, {
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason: reason2
+        }
+      });
+    }
     let msg;
     if (yoloCmd.action === "activate") {
       const state = activateYolo(input.session_id, yoloCmd.durationMinutes);
