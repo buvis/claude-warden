@@ -16547,47 +16547,46 @@ function output(decision, reason) {
   };
   writeStdout(JSON.stringify(result));
 }
+function askAndExit(reason) {
+  output("ask", reason);
+  process.exit(0);
+}
+function readCommand(toolArgs) {
+  let args;
+  if (typeof toolArgs === "string") {
+    try {
+      args = JSON.parse(toolArgs);
+    } catch {
+      return askAndExit("[warden] could not read tool arguments");
+    }
+  } else {
+    args = toolArgs;
+  }
+  if (args === null || typeof args !== "object" || Array.isArray(args)) {
+    return askAndExit("[warden] could not read tool arguments");
+  }
+  const command = args.command;
+  if (!command || typeof command !== "string") {
+    return askAndExit("[warden] bash call without a command");
+  }
+  return command;
+}
 async function main() {
   const stdin = await readStdin(MAX_STDIN_SIZE);
   if ("tooLarge" in stdin) {
-    output("ask", "[warden] Input exceeds size limit");
-    process.exit(0);
+    askAndExit("[warden] Input exceeds size limit");
   }
   const raw = stdin.data;
   let input;
   try {
     input = JSON.parse(raw);
   } catch {
-    output("ask", "[warden] could not read hook input");
-    process.exit(0);
+    askAndExit("[warden] could not read hook input");
   }
   if (String(input.toolName).toLowerCase() !== "bash") {
     process.exit(0);
   }
-  let command;
-  const toolArgs = input.toolArgs;
-  if (typeof toolArgs === "string") {
-    try {
-      const args = JSON.parse(toolArgs);
-      if (args === null || typeof args !== "object" || Array.isArray(args)) {
-        output("ask", "[warden] could not read tool arguments");
-        process.exit(0);
-      }
-      command = args.command;
-    } catch {
-      output("ask", "[warden] could not read tool arguments");
-      process.exit(0);
-    }
-  } else if (toolArgs !== null && typeof toolArgs === "object" && !Array.isArray(toolArgs)) {
-    command = toolArgs.command;
-  } else {
-    output("ask", "[warden] could not read tool arguments");
-    process.exit(0);
-  }
-  if (!command || typeof command !== "string") {
-    output("ask", "[warden] bash call without a command");
-    process.exit(0);
-  }
+  const command = readCommand(input.toolArgs);
   const config = loadConfig(input.cwd);
   const parsed = parseCommand(command);
   const privateHit = commandPrivateHit(parsed, input.cwd, config.privatePaths ?? EMPTY_PRIVATE_PATHS, process.env);
