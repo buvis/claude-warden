@@ -579,9 +579,11 @@ function evaluateRule(cmd: ParsedCommand, rule: CommandRule): CommandEvalDetail 
   const { command, args } = cmd;
   const argsJoined = args.join(' ');
   let winner: ArgPattern | null = null;
+  let matchedBuiltinAsk = false;
 
   for (const pattern of rule.argPatterns ?? []) {
     if (!matchesPattern(pattern, args, argsJoined)) continue;
+    if (pattern.fromBuiltin && pattern.decision === 'ask') matchedBuiltinAsk = true;
     if (!winner || DECISION_RANK[pattern.decision] > DECISION_RANK[winner.decision]) winner = pattern;
   }
 
@@ -593,13 +595,12 @@ function evaluateRule(cmd: ParsedCommand, rule: CommandRule): CommandEvalDetail 
   // `allow` pattern tied with a built-in `allow` pattern IS the user's
   // intentional exception (the standard "default: deny except for X" shape)
   // and must stay exempt from the cap.
-  const winnerTiedWithBuiltinAsk = !!winner && !winner.fromBuiltin && winner.decision === 'ask' &&
-    (rule.argPatterns ?? []).some(p => p !== winner && p.fromBuiltin && p.decision === 'ask' && matchesPattern(p, args, argsJoined));
+  const cappable = !!winner && (winner.fromBuiltin || (winner.decision === 'ask' && matchedBuiltinAsk));
 
   // A user or project default caps a winning built-in pattern. Patterns the
   // user or project wrote are never capped here - except the tied-ask case above.
   if (
-    winner && (winner.fromBuiltin || winnerTiedWithBuiltinAsk) && rule.default !== undefined && !rule.defaultFromBuiltin &&
+    winner && cappable && rule.default !== undefined && !rule.defaultFromBuiltin &&
     DECISION_RANK[rule.default] > DECISION_RANK[winner.decision]
   ) {
     return {
