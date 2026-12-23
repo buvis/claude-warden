@@ -7,6 +7,7 @@ import { logDecision, logPrivateDecision } from './audit';
 import { getYoloState, activateYolo, deactivateYolo, parseYoloCommand } from './yolo';
 import { buildDefaultSessionGuidance, DEFAULT_TEMP_SCRIPT_DIR } from './defaults';
 import { readStdin } from './stdin';
+import { writeStdout } from './stdout';
 import { writeScopeState, writeScopeDeny, DISARM_LINE } from './write-scope';
 import { parseCommand } from './parser';
 import { toolPrivateHit, commandPrivateHit, privateDecision } from './private-paths';
@@ -69,7 +70,7 @@ function emitPrivateDecision(
         permissionDecisionReason: reason,
       },
     };
-    process.stdout.write(JSON.stringify(output));
+    writeStdout(JSON.stringify(output));
     writeSync(2, `${reason}\n`);
     process.exit(2);
   }
@@ -83,7 +84,7 @@ function emitPrivateDecision(
       permissionDecisionReason: reason,
     },
   };
-  process.stdout.write(JSON.stringify(output));
+  writeStdout(JSON.stringify(output));
   process.exit(0);
 }
 
@@ -110,7 +111,7 @@ function handleSessionStart(config: WardenConfig): never {
       additionalContext: text,
     },
   };
-  process.stdout.write(JSON.stringify(output));
+  writeStdout(JSON.stringify(output));
   process.exit(0);
 }
 
@@ -132,7 +133,7 @@ async function main() {
         permissionDecisionReason: '[warden] Input exceeds size limit',
       },
     };
-    process.stdout.write(JSON.stringify(output));
+    writeStdout(JSON.stringify(output));
     process.exit(0);
   }
   const raw = stdin.data;
@@ -175,7 +176,7 @@ async function main() {
           permissionDecisionReason: breach,
         },
       };
-      process.stdout.write(JSON.stringify(output));
+      writeStdout(JSON.stringify(output));
       writeSync(2, `${breach}\n`);
       process.exit(2);
     }
@@ -260,7 +261,7 @@ async function main() {
         permissionDecisionReason: msg,
       },
     };
-    process.stdout.write(JSON.stringify(output));
+    writeStdout(JSON.stringify(output));
     process.exit(0);
   }
 
@@ -285,7 +286,7 @@ async function main() {
           permissionDecisionReason: `[warden] yolo (${expiryInfo})`,
         },
       };
-      process.stdout.write(JSON.stringify(output));
+      writeStdout(JSON.stringify(output));
       process.exit(0);
     }
   }
@@ -317,7 +318,7 @@ async function main() {
         permissionDecisionReason: '[warden] ok',
       },
     };
-    process.stdout.write(JSON.stringify(output));
+    writeStdout(JSON.stringify(output));
     process.exit(0);
   }
 
@@ -336,7 +337,7 @@ async function main() {
       },
       systemMessage,
     };
-    process.stdout.write(JSON.stringify(output));
+    writeStdout(JSON.stringify(output));
     process.stderr.write(`${reason}\n`);
     process.exit(2);
   }
@@ -362,7 +363,7 @@ async function main() {
     },
     systemMessage: finalSystemMessage,
   };
-  process.stdout.write(JSON.stringify(output));
+  writeStdout(JSON.stringify(output));
   process.exit(0);
 }
 
@@ -376,6 +377,6 @@ main().catch((err) => {
       permissionDecisionReason: msg,
     },
   };
-  process.stdout.write(JSON.stringify(output));
+  writeStdout(JSON.stringify(output));
   process.exit(0);
 });

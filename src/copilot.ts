@@ -1,6 +1,7 @@
 import { wardenEvalWithConfig } from './core';
 import { loadConfig } from './rules';
 import { readStdin } from './stdin';
+import { writeStdout } from './stdout';
 import { parseCommand } from './parser';
 import { commandPrivateHit, privateDecision } from './private-paths';
 import type { PrivatePathsConfig } from './private-paths';
@@ -23,7 +24,7 @@ function output(decision: Decision, reason: string): void {
     permissionDecision: decision,
     permissionDecisionReason: reason,
   };
-  process.stdout.write(JSON.stringify(result));
+  writeStdout(JSON.stringify(result));
 }
 
 async function main() {

@@ -11875,7 +11875,7 @@ var require_dist = __commonJS({
 });
 
 // src/index.ts
-var import_fs8 = require("fs");
+var import_fs9 = require("fs");
 
 // src/core.ts
 init_parser2();
@@ -16668,6 +16668,25 @@ async function readStdin(maxSize) {
   return { data: raw };
 }
 
+// src/stdout.ts
+var import_fs8 = require("fs");
+var MAX_WAIT_MS = 5e3;
+function writeStdout(text) {
+  const buffer = Buffer.from(text);
+  const sleeper = new Int32Array(new SharedArrayBuffer(4));
+  const deadline = Date.now() + MAX_WAIT_MS;
+  let offset = 0;
+  while (offset < buffer.length) {
+    try {
+      offset += (0, import_fs8.writeSync)(1, buffer, offset, buffer.length - offset);
+    } catch (err) {
+      if (err.code !== "EAGAIN") throw err;
+      if (Date.now() >= deadline) return;
+      Atomics.wait(sleeper, 0, 0, 1);
+    }
+  }
+}
+
 // src/index.ts
 init_parser2();
 var EMPTY_PRIVATE_PATHS = { roots: [], rootsReal: [], commands: [] };
@@ -16713,8 +16732,8 @@ function emitPrivateDecision(config, input, host, forcedReason) {
         permissionDecisionReason: reason
       }
     };
-    process.stdout.write(JSON.stringify(output2));
-    (0, import_fs8.writeSync)(2, `${reason}
+    writeStdout(JSON.stringify(output2));
+    (0, import_fs9.writeSync)(2, `${reason}
 `);
     process.exit(2);
   }
@@ -16728,7 +16747,7 @@ function emitPrivateDecision(config, input, host, forcedReason) {
       permissionDecisionReason: reason
     }
   };
-  process.stdout.write(JSON.stringify(output));
+  writeStdout(JSON.stringify(output));
   process.exit(0);
 }
 function failPrivateCheck(config, input, host, err) {
@@ -16750,7 +16769,7 @@ function handleSessionStart(config) {
       additionalContext: text
     }
   };
-  process.stdout.write(JSON.stringify(output));
+  writeStdout(JSON.stringify(output));
   process.exit(0);
 }
 var MAX_STDIN_SIZE = 1024 * 1024;
@@ -16765,7 +16784,7 @@ async function main() {
         permissionDecisionReason: "[warden] Input exceeds size limit"
       }
     };
-    process.stdout.write(JSON.stringify(output2));
+    writeStdout(JSON.stringify(output2));
     process.exit(0);
   }
   const raw = stdin.data;
@@ -16785,7 +16804,7 @@ async function main() {
   let privateHit = false;
   if (input.tool_name === "Bash" && typeof command === "string" && command) {
     const scope = writeScopeState(input.cwd);
-    if (!scope.armed && scope.disarmed) (0, import_fs8.writeSync)(2, `${DISARM_LINE}
+    if (!scope.armed && scope.disarmed) (0, import_fs9.writeSync)(2, `${DISARM_LINE}
 `);
     const breach = writeScopeDeny(command, input.cwd);
     if (breach) {
@@ -16796,8 +16815,8 @@ async function main() {
           permissionDecisionReason: breach
         }
       };
-      process.stdout.write(JSON.stringify(output2));
-      (0, import_fs8.writeSync)(2, `${breach}
+      writeStdout(JSON.stringify(output2));
+      (0, import_fs9.writeSync)(2, `${breach}
 `);
       process.exit(2);
     }
@@ -16859,7 +16878,7 @@ async function main() {
         permissionDecisionReason: msg
       }
     };
-    process.stdout.write(JSON.stringify(output2));
+    writeStdout(JSON.stringify(output2));
     process.exit(0);
   }
   let result = wardenEvalWithConfig(command, config, input.cwd);
@@ -16877,7 +16896,7 @@ async function main() {
           permissionDecisionReason: `[warden] yolo (${expiryInfo})`
         }
       };
-      process.stdout.write(JSON.stringify(output2));
+      writeStdout(JSON.stringify(output2));
       process.exit(0);
     }
   }
@@ -16897,7 +16916,7 @@ async function main() {
         permissionDecisionReason: "[warden] ok"
       }
     };
-    process.stdout.write(JSON.stringify(output2));
+    writeStdout(JSON.stringify(output2));
     process.exit(0);
   }
   if (result.decision === "deny") {
@@ -16915,7 +16934,7 @@ async function main() {
       },
       systemMessage: systemMessage2
     };
-    process.stdout.write(JSON.stringify(output2));
+    writeStdout(JSON.stringify(output2));
     process.stderr.write(`${reason2}
 `);
     process.exit(2);
@@ -16937,7 +16956,7 @@ ${systemMessage}` : systemMessage;
     },
     systemMessage: finalSystemMessage
   };
-  process.stdout.write(JSON.stringify(output));
+  writeStdout(JSON.stringify(output));
   process.exit(0);
 }
 main().catch((err) => {
@@ -16951,6 +16970,6 @@ main().catch((err) => {
       permissionDecisionReason: msg
     }
   };
-  process.stdout.write(JSON.stringify(output));
+  writeStdout(JSON.stringify(output));
   process.exit(0);
 });

@@ -16322,11 +16322,30 @@ async function readStdin(maxSize) {
   return { data: raw };
 }
 
+// src/stdout.ts
+var import_fs6 = require("fs");
+var MAX_WAIT_MS = 5e3;
+function writeStdout(text) {
+  const buffer = Buffer.from(text);
+  const sleeper = new Int32Array(new SharedArrayBuffer(4));
+  const deadline = Date.now() + MAX_WAIT_MS;
+  let offset = 0;
+  while (offset < buffer.length) {
+    try {
+      offset += (0, import_fs6.writeSync)(1, buffer, offset, buffer.length - offset);
+    } catch (err) {
+      if (err.code !== "EAGAIN") throw err;
+      if (Date.now() >= deadline) return;
+      Atomics.wait(sleeper, 0, 0, 1);
+    }
+  }
+}
+
 // src/copilot.ts
 init_parser2();
 
 // src/audit.ts
-var import_fs6 = require("fs");
+var import_fs7 = require("fs");
 var MAX_LOG_SIZE = 5 * 1024 * 1024;
 function logPrivateDecision(config, entry) {
   if (!config.audit) return;
@@ -16341,15 +16360,15 @@ function logPrivateDecision(config, entry) {
   };
   try {
     rotateIfNeeded(config.auditPath);
-    (0, import_fs6.appendFileSync)(config.auditPath, JSON.stringify(line) + "\n");
+    (0, import_fs7.appendFileSync)(config.auditPath, JSON.stringify(line) + "\n");
   } catch {
   }
 }
 function rotateIfNeeded(logPath) {
   try {
-    const stat = (0, import_fs6.statSync)(logPath);
+    const stat = (0, import_fs7.statSync)(logPath);
     if (stat.size >= MAX_LOG_SIZE) {
-      (0, import_fs6.renameSync)(logPath, logPath + ".1");
+      (0, import_fs7.renameSync)(logPath, logPath + ".1");
     }
   } catch {
   }
@@ -16363,7 +16382,7 @@ function output(decision, reason) {
     permissionDecision: decision,
     permissionDecisionReason: reason
   };
-  process.stdout.write(JSON.stringify(result));
+  writeStdout(JSON.stringify(result));
 }
 async function main() {
   const stdin = await readStdin(MAX_STDIN_SIZE);
