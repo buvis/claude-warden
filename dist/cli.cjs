@@ -12106,7 +12106,7 @@ function buildDefaultSessionGuidance(tempScriptDir) {
     "",
     "- For JSON in shell pipelines, prefer `jq` (auto-allowed) over `python3 -c` / `node -e`.",
     `- For multi-line logic, save a temp script under \`${tempScriptDir}/\` (e.g. \`${tempScriptDir}/warden-task.sh\`) or add a \`package.json\` script rather than inline \`bash -c\` / \`node -e\`. Avoid polluting the repo with throwaway scripts.`,
-    "- When Warden denies or asks, read the reason \u2014 it often names the preferred alternative.",
+    "- When Warden denies or asks, read the reason - it often names the preferred alternative.",
     "- To permanently allow a specific command, run `/warden:allow <cmd>`. To temporarily bypass filtering, `/warden:yolo`."
   ].join("\n");
 }
@@ -15833,7 +15833,7 @@ function formatSuggestionReport(groups, opts) {
     return JSON.stringify({ period: { from, to }, totalAskDeny, distinctGroups, top: topGroups, snippet });
   }
   const lines = [];
-  lines.push(`Warden suggest \u2014 ${from} .. ${to}`);
+  lines.push(`Warden suggest - ${from} .. ${to}`);
   lines.push(`${totalAskDeny} recurring ask/deny occurrences across ${distinctGroups} groups`);
   lines.push("");
   lines.push("Top repeated ask/deny entries:");
@@ -16838,7 +16838,7 @@ function checkAuditWritable(env) {
     return {
       id: "audit-writable",
       status: "fail",
-      detail: `Audit directory ${auditDir} does not exist \u2014 Warden will silently drop audit entries.`,
+      detail: `Audit directory ${auditDir} does not exist - Warden will silently drop audit entries.`,
       fix: `Create the directory (mkdir -p ${auditDir}) or fix auditPath in your config.`
     };
   }
@@ -16846,14 +16846,14 @@ function checkAuditWritable(env) {
     return {
       id: "audit-writable",
       status: "fail",
-      detail: `Audit path's parent ${auditDir} is not a directory \u2014 Warden will drop audit entries.`,
+      detail: `Audit path's parent ${auditDir} is not a directory - Warden will drop audit entries.`,
       fix: `Remove ${auditDir} and create it as a directory, or fix auditPath in your config.`
     };
   }
   const dirResult = checkPathWritable(
     auditDir,
     import_fs6.constants.W_OK | import_fs6.constants.X_OK,
-    `Audit directory ${auditDir} is not writable or not searchable \u2014 Warden silently drops audit entries it cannot write.`,
+    `Audit directory ${auditDir} is not writable or not searchable - Warden silently drops audit entries it cannot write.`,
     `Make ${auditDir} writable and searchable (e.g. chmod u+wx ${auditDir}).`,
     "Check permissions or filesystem state for the audit directory."
   );
@@ -16863,14 +16863,14 @@ function checkAuditWritable(env) {
       return {
         id: "audit-writable",
         status: "fail",
-        detail: `Audit path ${auditPath} is not a regular file \u2014 Warden requires a file for audit entries.`,
+        detail: `Audit path ${auditPath} is not a regular file - Warden requires a file for audit entries.`,
         fix: `Remove ${auditPath} and ensure it is a regular file, or fix auditPath in your config.`
       };
     }
     const fileResult = checkPathWritable(
       auditPath,
       import_fs6.constants.W_OK,
-      `Audit file ${auditPath} is not writable \u2014 Warden silently drops audit entries it cannot write.`,
+      `Audit file ${auditPath} is not writable - Warden silently drops audit entries it cannot write.`,
       `Make ${auditPath} writable (e.g. chmod u+w ${auditPath}).`,
       "Check permissions or filesystem state for the audit file."
     );
@@ -16896,14 +16896,14 @@ function checkPipelineProbe(env) {
       id: "pipeline-probe",
       status: "fail",
       detail: `Pipeline probe returned decision "${r.decision}" (reason: ${r.reason ?? "none"}). Expected allow.`,
-      fix: "The parser+evaluator pipeline is misconfigured \u2014 check Warden evaluation rules."
+      fix: "The parser+evaluator pipeline is misconfigured - check Warden evaluation rules."
     };
   } catch (e) {
     return {
       id: "pipeline-probe",
       status: "fail",
       detail: `Pipeline probe threw: ${e instanceof Error ? e.message : String(e)}`,
-      fix: "The parser+evaluator pipeline is broken \u2014 check Warden evaluation rules."
+      fix: "The parser+evaluator pipeline is broken - check Warden evaluation rules."
     };
   }
 }
@@ -17126,7 +17126,7 @@ function printWarningReport(warnings) {
     }
   }
   if (warnings.length === 0) {
-    process.stdout.write("ok \u2014 no config problems\n");
+    process.stdout.write("ok - no config problems\n");
   } else {
     process.stdout.write(`${warnings.length} warning(s) found
 `);
