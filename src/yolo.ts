@@ -45,11 +45,16 @@ export function activateYolo(sessionId: string, durationMinutes: number | null, 
 }
 
 export interface YoloCommand {
-  action: 'activate' | 'deactivate' | 'status';
+  action: 'activate' | 'deactivate' | 'status' | 'invalid';
   durationMinutes: number | null;
+  error?: string;
 }
 
-const YOLO_PATTERN = /^echo\s+__WARDEN_YOLO_(ACTIVATE|DEACTIVATE|STATUS)__(?::(\w+))?$/;
+export const MAX_YOLO_MINUTES = 1440; // one day
+
+// A match is answered `allow` without evaluation, so the parameter group must
+// never admit shell metacharacters.
+const YOLO_PATTERN = /^echo\s+__WARDEN_YOLO_(ACTIVATE|DEACTIVATE|STATUS)__(?::([\w.\-]+))?$/;
 
 export function parseYoloCommand(command: string): YoloCommand | null {
   const match = command.trim().match(YOLO_PATTERN);
@@ -62,11 +67,15 @@ export function parseYoloCommand(command: string): YoloCommand | null {
     let durationMinutes: number | null = null;
     if (param && param !== 'session') {
       const m = param.match(/^(\d+)m?$/);
-      if (m) {
-        durationMinutes = parseInt(m[1], 10);
-      } else {
-        return null; // invalid duration
+      const minutes = m ? parseInt(m[1], 10) : 0;
+      if (minutes < 1 || minutes > MAX_YOLO_MINUTES) {
+        return {
+          action: 'invalid',
+          durationMinutes: null,
+          error: `duration must be a whole number of minutes from 1 to ${MAX_YOLO_MINUTES}, or "session"`,
+        };
       }
+      durationMinutes = minutes;
     }
     return { action, durationMinutes };
   }

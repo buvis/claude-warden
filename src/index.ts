@@ -280,6 +280,16 @@ async function main() {
   // Handle YOLO activation/deactivation commands
   const yoloCmd = parseYoloCommand(command);
   if (yoloCmd) {
+    if (yoloCmd.action === 'invalid') {
+      const reason = `[warden] yolo: ${yoloCmd.error}`;
+      emitDeny(reason, {
+        hookSpecificOutput: {
+          hookEventName: 'PreToolUse',
+          permissionDecision: 'deny',
+          permissionDecisionReason: reason,
+        },
+      });
+    }
     let msg: string;
     if (yoloCmd.action === 'activate') {
       const state = activateYolo(input.session_id, yoloCmd.durationMinutes);
