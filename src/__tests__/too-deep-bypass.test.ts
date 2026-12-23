@@ -196,9 +196,11 @@ describe('too-deep command under an active bypass, write-scope fence armed', () 
 describe('tooDeep survives a nested `<shell> -c "..."` parse', () => {
   // The outer `bash -c "..."` string carries zero ()[]{} characters, so the
   // top-level bracket scan on the wrapper itself would not flag it. Only the
-  // recursive parse of the -c body (250+ nested if/then/fi, deep enough to
-  // overflow AST recursion) can discover this is too-deep.
-  const INNER_TOO_DEEP = nestedIfThenFi(260);
+  // recursive parse of the -c body (deep enough to overflow AST recursion)
+  // can discover this is too-deep. 2000 is comfortably past the overflow
+  // threshold measured directly against unbash.parse() (1000 still parses
+  // cleanly, 2000+ reliably throws RangeError on Node 20-26).
+  const INNER_TOO_DEEP = nestedIfThenFi(2000);
   const WRAPPED = `bash -c "${INNER_TOO_DEEP}"`;
 
   it('the outer wrapper itself has no bracket characters', () => {

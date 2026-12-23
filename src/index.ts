@@ -46,6 +46,12 @@ function emitDeny(reason: string, output: HookOutput): never {
   }
 }
 
+/** A too-deep command must never become easier to run than today. */
+function tooDeepDenyReason(command: string): string {
+  const truncated = command.length > 80 ? command.slice(0, 77) + '...' : command;
+  return `BLOCKED: '${truncated}' nests deeper than the parser's depth cap; it cannot be evaluated, so yolo and skip-permissions cannot allow it.`;
+}
+
 // Emits the ask/deny decision for a private-path hit and exits. Pulled out
 // of main() to keep it under the line-count limit - main() had grown ~75
 // lines with this inline. A forcedReason (the check itself failed) skips
@@ -201,6 +207,32 @@ async function main() {
     // fast path and flag every unparseable command even with privatePaths
     // unconfigured.
     const parsed = parseCommand(command);
+
+    // A too-deep command cannot be evaluated, so the three auto-allow
+    // short-circuits below would hand it to the host unchecked. Deny instead:
+    // PRD 00113 - "neither session yolo nor skip-permissions may turn it into
+    // allow". The attended, non-yolo path keeps today's ask -> unattended deny.
+    // Above the private-paths gate on purpose: that gate fails closed to `ask`
+    // on a parse error and exits, which would leave this guard unreachable.
+    if (
+      parsed.tooDeep === true
+      && (
+        input.permission_mode === 'bypassPermissions'
+        || process.env.WARDEN_YOLO === 'true'
+        || process.env.WARDEN_YOLO === '1'
+        || getYoloState(input.session_id) !== null
+      )
+    ) {
+      const reason = tooDeepDenyReason(command);
+      emitDeny(reason, {
+        hookSpecificOutput: {
+          hookEventName: 'PreToolUse',
+          permissionDecision: 'deny',
+          permissionDecisionReason: reason,
+        },
+      });
+    }
+
     try {
       privateHit = commandPrivateHit(parsed, input.cwd, config.privatePaths ?? EMPTY_PRIVATE_PATHS, process.env);
     } catch (err) {

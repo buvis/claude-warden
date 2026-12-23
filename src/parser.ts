@@ -25,6 +25,7 @@ export interface WalkResult {
   effectiveCwd?: string;
   incomplete?: boolean;
   incompleteNodeTypes?: string[];
+  tooDeep?: boolean;
 }
 
 /**
@@ -494,6 +495,7 @@ export function walkNode(node: Node, result: WalkResult): void {
       if (cmdStringIndex !== -1 && cmdStringIndex < parsed.args.length) {
         const innerResult = parseCommand(parsed.args[cmdStringIndex]);
         if (innerResult.parseError) {
+          if (innerResult.tooDeep) result.tooDeep = true;
           result.commands.push(parsed);
         } else if (
           innerResult.commands.length === 0 &&
@@ -757,6 +759,10 @@ function maxNestingDepth(input: string): number {
   let max = 0;
   for (let i = 0; i < input.length; i++) {
     const ch = input[i];
+    if (ch === '#' && (i === 0 || input[i - 1] === ' ' || input[i - 1] === '\t' || input[i - 1] === '\n')) {
+      while (i < input.length && input[i] !== '\n') i++;
+      continue;
+    }
     if (ch === '(' || ch === '{' || ch === '[') {
       depth++;
       if (depth > max) max = depth;
@@ -847,5 +853,6 @@ export function parseCommand(input: string): ParseResult {
     chainAssignments: result.chainAssignments,
     incomplete: result.incomplete === true,
     incompleteNodeTypes: result.incompleteNodeTypes,
+    ...(result.tooDeep ? { tooDeep: true } : {}),
   };
 }

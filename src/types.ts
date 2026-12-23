@@ -41,7 +41,7 @@ export interface ParseResult {
   incomplete?: boolean;
   /** The node type(s) walkNode could not fully extract (the offending types). Populated only when `incomplete` is set. */
   incompleteNodeTypes?: string[];
-  /** True when the command nested deeper than MAX_NESTING_DEPTH, or parse/walkNode threw RangeError. Always paired with parseError: true. */
+  /** True when the command nested deeper than MAX_NESTING_DEPTH, or parse/walkNode threw RangeError. Paired with `parseError: true`, or with `parseError: false` when only a nested `-c` body was too deep. */
   tooDeep?: boolean;
 }
 
