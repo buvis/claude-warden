@@ -197,7 +197,16 @@ function evaluateXargsCommand(cmd: ParsedCommand, config: WardenConfig, depth: n
   let parsed: ParseResult;
   if (cmdStringIndex !== -1 && cmdStringIndex < subcommand.args.length) {
     const innerResult = parseCommand(subcommand.args[cmdStringIndex]);
-    parsed = innerResult.parseError ? asParseResult(subcommand) : innerResult;
+    if (innerResult.parseError) {
+      return {
+        command,
+        args,
+        decision: 'ask',
+        reason: 'xargs subcommand could not be resolved safely',
+        matchedRule: 'xargs:subcommand',
+      };
+    }
+    parsed = innerResult;
   } else {
     parsed = asParseResult(subcommand);
   }
@@ -431,7 +440,7 @@ function isUnwrappableShell(cmd: ParsedCommand): boolean {
 }
 
 /** Build the ParsedCommand + ParseResult for the extracted inner command, unwrapping a shell -c body exactly like evaluateXargsCommand. */
-function extractInnerCommand(innerCommand: string, innerArgs: string[]): ParseResult {
+function extractInnerCommand(innerCommand: string, innerArgs: string[]): ParseResult | null {
   const subcommand = makeCommand(innerCommand, innerArgs);
   const cmdStringIndex = isUnwrappableShell(subcommand)
     ? findShellCommandStringIndex(subcommand.args)
@@ -440,7 +449,7 @@ function extractInnerCommand(innerCommand: string, innerArgs: string[]): ParseRe
   if (cmdStringIndex === -1 || cmdStringIndex >= subcommand.args.length) return asParseResult(subcommand);
 
   const innerResult = parseCommand(subcommand.args[cmdStringIndex]);
-  return innerResult.parseError ? asParseResult(subcommand) : innerResult;
+  return innerResult.parseError ? null : innerResult;
 }
 
 /** Build the fixed "could not be resolved safely" ask detail every unresolvable-inner branch returns. */
