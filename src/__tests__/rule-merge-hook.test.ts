@@ -457,5 +457,33 @@ describe('rule-merge regression (dist/index.cjs)', () => {
       writeNpmDenyConfig();
       expect(decide('pnpm test')).toBe('allow');
     });
+
+    // Every entry point gets literally the same inputs: a multi-arg command and
+    // a second denied command, so no entry point can pass on an npm-only,
+    // known-subcommand, or argument-count check of its own.
+    const WIDER_COMMANDS = ['npm run build', 'yarn install'];
+
+    it.each(
+      [
+        { entryPoint: 'dist/index.cjs', decide: hookDecision },
+        {
+          entryPoint: 'dist/copilot.cjs',
+          decide: (command: string) => runCopilot(command, projectDir, { HOME: homeDir }).permissionDecision,
+        },
+        {
+          entryPoint: 'warden eval',
+          decide: (command: string) => runCliEval(command, projectDir, { HOME: homeDir }).decision,
+        },
+      ].flatMap((entry) => WIDER_COMMANDS.map((command) => ({ ...entry, command }))),
+    )('$entryPoint denies `$command` only once the user sets a default of deny for it', ({ decide, command }) => {
+      expect(decide(command)).toBe('allow');
+
+      mkdirSync(join(homeDir, '.claude'), { recursive: true });
+      writeFileSync(
+        join(homeDir, '.claude', 'warden.yaml'),
+        'rules:\n  - command: npm\n    default: deny\n  - command: yarn\n    default: deny\n',
+      );
+      expect(decide(command)).toBe('deny');
+    });
   });
 });
