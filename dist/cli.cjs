@@ -17243,15 +17243,12 @@ function runSuggest(argv) {
   try {
     entries = readAuditLog(config.auditPath, { sinceMs });
   } catch (err) {
-    const code = err?.code;
-    if (code) {
-      process.stderr.write(
-        `warden suggest: cannot read the audit log at ${config.auditPath} (${code}). Run "warden diagnose" to check the audit settings.
+    const code = err?.code ?? err.message;
+    process.stderr.write(
+      `warden suggest: cannot read the audit log at ${config.auditPath} (${code}). Run "warden diagnose" to check the audit settings.
 `
-      );
-      process.exit(1);
-    }
-    throw err;
+    );
+    process.exit(1);
   }
   const groups = aggregateAsks(entries);
   const out = formatSuggestionReport(groups, { top, json });
