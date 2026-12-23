@@ -15,6 +15,7 @@ Read `~/.claude/warden.yaml` (if it exists) to check `auditAllowDecisions`.
 
 - If `auditAllowDecisions` is false or missing, warn: "Allow decisions are not logged. Only deny/ask analysis is available. To enable full audit, add `auditAllowDecisions: true` to `~/.claude/warden.yaml`."
 - No need to check that the log file exists - `warden suggest` handles a missing or empty log and prints "No recurring ask/deny entries found."
+- Step 3's filter needs `jq`. When `jq` is missing, fall back to `grep -hE '"decision":"allow"|"yolo":true'`.
 
 ### 2. Aggregate recurring ask/deny entries (deterministic - no manual counting)
 
@@ -42,11 +43,19 @@ current project; use the last `auditPath:` value found in that merge order,
 or the default when neither sets one. Call the resolved path `$AUDIT_PATH`.
 
 When allows ARE logged, scan both the live log and its rotation for
-dangerous commands that slipped through. Pre-filter with grep:
+dangerous commands that slipped through. Pre-filter with `jq`, selecting on
+the top-level `decision` and `yolo` fields - not a text match against the
+whole line, which would also hit `"decision":"allow"` inside the `details` of
+an `ask` or `deny` entry:
 
 ```bash
-grep -h '"decision":"allow"' "$AUDIT_PATH.1" "$AUDIT_PATH" 2>/dev/null | grep -iE 'rm -rf|chmod 777|--force|--hard|\bdd\b|mkfs|eval |curl.*\|.*sh|wget.*\|.*sh|> /(etc|usr|var|sys)|sudo|shutdown|reboot'
+jq -Rc 'fromjson? | select(.decision == "allow" or .yolo == true)' "$AUDIT_PATH.1" "$AUDIT_PATH" 2>/dev/null | grep -iE 'rm -rf|chmod 777|--force|--hard|\bdd\b|mkfs|eval |curl.*\|.*sh|wget.*\|.*sh|> /(etc|usr|var|sys)|sudo|shutdown|reboot'
 ```
+
+Entries with `yolo: true` are included because yolo allowed them even when
+the logged decision is `ask`. `-R` with `fromjson?` skips a torn line instead
+of stopping at it. When `jq` is missing, fall back to
+`grep -hE '"decision":"allow"|"yolo":true'` as the first stage.
 
 For each match, judge (this is the fuzzy call that needs the model, not code):
 
