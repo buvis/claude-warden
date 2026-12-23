@@ -111,7 +111,7 @@ function longestExistingAncestorRealpath(litAbsPath: string, hops = 0): string {
     } catch (err) {
       // Only a missing component is expected; any other lookup error must
       // reach the hook's fail-closed handler instead of yielding "outside".
-      if (!isMissingComponentError(err)) throw err;
+      if (!isMissingComponentError(err, missingTail[0])) throw err;
     }
     if (target !== null) {
       return longestExistingAncestorRealpath([target, ...missingTail.slice(1)].join('/'), hops + 1);
@@ -120,9 +120,14 @@ function longestExistingAncestorRealpath(litAbsPath: string, hops = 0): string {
   return join(real, ...missingTail);
 }
 
-function isMissingComponentError(err: unknown): boolean {
+function isMissingComponentError(err: unknown, component?: string): boolean {
   const code = (err as NodeJS.ErrnoException)?.code;
-  return code === 'ENOENT' || code === 'ENOTDIR' || code === 'ENAMETOOLONG';
+  if (code === 'ENOENT' || code === 'ENOTDIR') return true;
+  // ENAMETOOLONG also fires when the whole path exceeds PATH_MAX, which does
+  // not mean this component is missing - only a too-long component itself
+  // (over the 255-byte filename limit) is safe to treat as missing.
+  if (code === 'ENAMETOOLONG') return component !== undefined && Buffer.byteLength(component) > 255;
+  return false;
 }
 
 /** 'inside' | 'above' | 'outside'. '~user' (unresolvable) counts as 'inside'. */

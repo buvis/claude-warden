@@ -184,6 +184,23 @@ describe('privatePaths: a dangling symlink is still followed', () => {
     const longArg = 'a'.repeat(260);
     expect(bash(`git commit -m "${longArg}"`)).toBe(false);
   });
+
+  it('lets ENAMETOOLONG escape instead of classifying outside when only the whole path, not the missing component, is too long', () => {
+    // ENAMETOOLONG also fires when the full joined path exceeds PATH_MAX,
+    // even though the missing component itself is far under the 255-byte
+    // NAME_MAX. Build a directory deep enough under the root that joining
+    // it with a short-ish missing name overflows PATH_MAX.
+    const PATH_MAX = process.platform === 'darwin' ? 1024 : 4096;
+    const target = PATH_MAX - 50;
+    const segment = 'd'.repeat(40);
+    let deepDir = fx.priv;
+    while (deepDir.length + 1 + segment.length <= target) {
+      deepDir = join(deepDir, segment);
+    }
+    mkdirSync(deepDir, { recursive: true });
+    const missingName = 'a'.repeat(200);
+    expect(() => classifyPath(join(deepDir, missingName), fx.work, fx.config, fx.env)).toThrow(/ENAMETOOLONG/);
+  });
 });
 
 describe('privatePaths: the MCP walk node cap bounds enumeration', () => {
