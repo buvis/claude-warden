@@ -222,19 +222,29 @@ describe('match-less argPattern', () => {
   });
 });
 
-/** Real built-in defaults with the given user rules (none: built-ins only) layered on top. */
-function builtInConfig(userRules: CommandRule[] = []): WardenConfig {
+/** Real built-in defaults, plus any synthetic built-in rules, below the given layers. */
+function configAboveBuiltIns(upperLayers: ConfigLayer[], extraBuiltIns: CommandRule[] = []): WardenConfig {
   const defaults = structuredClone(DEFAULT_CONFIG);
-  const userLayers = userRules.length > 0 ? [layer({ rules: userRules })] : [];
-  return { ...defaults, layers: [...userLayers, ...defaults.layers], defaultDecision: 'ask' };
+  const builtIns = defaults.layers.map((l, i) =>
+    i === defaults.layers.length - 1 ? { ...l, rules: [...l.rules, ...extraBuiltIns] } : l);
+  return { ...defaults, layers: [...upperLayers, ...builtIns], defaultDecision: 'ask' };
+}
+
+/** Real built-in defaults with the given user rules (none: built-ins only) layered on top. */
+function builtInConfig(userRules: CommandRule[] = [], extraBuiltIns: CommandRule[] = []): WardenConfig {
+  return configAboveBuiltIns(userRules.length > 0 ? [layer({ rules: userRules })] : [], extraBuiltIns);
 }
 
 describe('user_default_deny_caps_built_in_allow_patterns', () => {
-  const invocations = [['install'], ['test'], ['whoami'], ['frobnicate']];
+  // `audit` matches a built-in allow pattern; `run-some-script` matches none.
+  const invocations = [['install'], ['test'], ['whoami'], ['frobnicate'], ['audit'], ['run-some-script']];
 
   it.each(invocations)('a user deny default on npm denies "npm %s"', (subcommand) => {
     const cfg = builtInConfig([{ command: 'npm', default: 'deny' }]);
-    expect(evaluateCommand(cmd('npm', [subcommand]), cfg).decision).toBe('deny');
+    const result = evaluateCommand(cmd('npm', [subcommand]), cfg);
+    expect(result.decision).toBe('deny');
+    expect(result.matchedRule).toBe('npm:default');
+    expect(result.fromProjectConfig).toBeUndefined();
   });
 
   it.each(invocations)('a user ask default on npm asks for "npm %s"', (subcommand) => {
@@ -246,6 +256,43 @@ describe('user_default_deny_caps_built_in_allow_patterns', () => {
     const cfg = builtInConfig([{ command: 'npm', default: 'deny' }]);
     expect(evaluateCommand(cmd('npm', []), cfg).decision).toBe('deny');
     expect(evaluateCommand(cmd('npm', ['test', '--', '--watch']), cfg).decision).toBe('deny');
+  });
+
+  it.each(['deny', 'ask'] as const)('a user %s default caps the allow pattern of any built-in command', (userDefault) => {
+    const gizmo: CommandRule = {
+      command: 'gizmo',
+      argPatterns: [{ match: { anyArgMatches: ['^go$'] }, decision: 'allow' }],
+    };
+    const cfg = builtInConfig([{ command: 'gizmo', default: userDefault }], [gizmo]);
+    expect(evaluateCommand(cmd('gizmo', ['go']), cfg).decision).toBe(userDefault);
+  });
+
+  it('a user ask default does not weaken a built-in deny pattern', () => {
+    const gizmo: CommandRule = {
+      command: 'gizmo',
+      argPatterns: [{ match: { anyArgMatches: ['^nuke$'] }, decision: 'deny' }],
+    };
+    const cfg = builtInConfig([{ command: 'gizmo', default: 'ask' }], [gizmo]);
+    expect(evaluateCommand(cmd('gizmo', ['nuke']), cfg).decision).toBe('deny');
+  });
+
+  it.each(['deny', 'ask'] as const)('a project %s default caps "npm install" and is tagged project-sourced', (projectDefault) => {
+    const project = layer({ fromProject: true, rules: [{ command: 'npm', default: projectDefault }] });
+    const result = evaluateCommand(cmd('npm', ['install']), configAboveBuiltIns([project]));
+    expect(result.decision).toBe(projectDefault);
+    expect(result.fromProjectConfig).toBe(true);
+  });
+
+  describe('the most restrictive upper-layer default caps the built-in patterns', () => {
+    const projectAsk = layer({ fromProject: true, rules: [{ command: 'npm', default: 'ask' }] });
+    const userDeny = layer({ rules: [{ command: 'npm', default: 'deny' }] });
+
+    it.each([
+      ['project ask is scanned first', [projectAsk, userDeny]],
+      ['user deny is scanned first', [userDeny, projectAsk]],
+    ])('denies "npm install" when %s', (_order, upperLayers) => {
+      expect(evaluateCommand(cmd('npm', ['install']), configAboveBuiltIns(upperLayers)).decision).toBe('deny');
+    });
   });
 });
 
@@ -263,6 +310,18 @@ describe('user_allow_pattern_beats_user_default', () => {
   it.each([['install'], ['test-near-miss']])('denies "npm %s", which the user pattern does not match', (subcommand) => {
     expect(evaluateCommand(cmd('npm', [subcommand]), cfg).decision).toBe('deny');
   });
+
+  it('a matching user deny pattern still beats a matching user allow pattern', () => {
+    const allowAndDeny = builtInConfig([{
+      command: 'npm',
+      default: 'deny',
+      argPatterns: [
+        { match: { anyArgMatches: ['^test$'] }, decision: 'allow' },
+        { match: { anyArgMatches: ['^--force$'] }, decision: 'deny' },
+      ],
+    }]);
+    expect(evaluateCommand(cmd('npm', ['test', '--force']), allowAndDeny).decision).toBe('deny');
+  });
 });
 
 describe('override_keeps_built_in_patterns_out', () => {
@@ -270,11 +329,32 @@ describe('override_keeps_built_in_patterns_out', () => {
     const cfg = builtInConfig([{ command: 'npm', default: 'allow', override: true }]);
     expect(evaluateCommand(cmd('npm', ['frobnicate']), cfg).decision).toBe('allow');
   });
+
+  it.each([
+    ['frobnicate', 'ask'],
+    ['nuke', 'deny'],
+  ])('a user allow default without override leaves "gizmo %s" at the built-in %s', (subcommand, expected) => {
+    const gizmo: CommandRule = {
+      command: 'gizmo',
+      default: 'ask',
+      argPatterns: [{ match: { anyArgMatches: ['^nuke$'] }, decision: 'deny' }],
+    };
+    const cfg = builtInConfig([{ command: 'gizmo', default: 'allow' }], [gizmo]);
+    expect(evaluateCommand(cmd('gizmo', [subcommand]), cfg).decision).toBe(expected);
+  });
 });
 
 describe('no_user_rule_keeps_built_in_allow', () => {
   it.each([['install'], ['test']])('allows "npm %s" when only the built-in rule applies', (subcommand) => {
     expect(evaluateCommand(cmd('npm', [subcommand]), builtInConfig()).decision).toBe('allow');
+  });
+
+  it('a user rule with patterns but no default keeps the built-in allow for "npm install"', () => {
+    const cfg = builtInConfig([{
+      command: 'npm',
+      argPatterns: [{ match: { anyArgMatches: ['^publish$'] }, decision: 'deny' }],
+    }]);
+    expect(evaluateCommand(cmd('npm', ['install']), cfg).decision).toBe('allow');
   });
 });
 
