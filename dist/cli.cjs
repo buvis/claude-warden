@@ -16578,40 +16578,45 @@ function hasBashHookForDist(hooksData) {
   }
   return false;
 }
+function findLiveInstallPath(entries) {
+  if (!Array.isArray(entries)) return void 0;
+  for (const entry of entries) {
+    if (!entry || typeof entry !== "object") continue;
+    const installPath = entry.installPath;
+    if (typeof installPath === "string" && (0, import_fs6.existsSync)(installPath)) {
+      return installPath;
+    }
+  }
+  return void 0;
+}
+function resolveWardenEntry(plugins, pluginsJsonPath, repoRoot2) {
+  for (const key of Object.keys(plugins)) {
+    if (key.split("@")[0] !== "warden") continue;
+    const installPath = findLiveInstallPath(plugins[key]);
+    if (installPath) {
+      return { mode: "installed", root: installPath, installPath };
+    }
+    return {
+      mode: "not-found",
+      root: repoRoot2,
+      inspectError: `installed_plugins.json has a warden entry but its installPath is missing or does not exist (${pluginsJsonPath})`
+    };
+  }
+  return null;
+}
 function lookupInstalledPlugin(pluginsJsonPath, repoRoot2) {
   if (!(0, import_fs6.existsSync)(pluginsJsonPath)) return null;
   try {
     const raw = (0, import_fs6.readFileSync)(pluginsJsonPath, "utf-8");
     const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === "object") {
-      const plugins = parsed.plugins;
-      if (plugins && typeof plugins === "object") {
-        for (const key of Object.keys(plugins)) {
-          if (key.split("@")[0] === "warden") {
-            const entries = plugins[key];
-            if (Array.isArray(entries) && entries.length > 0) {
-              for (const entry of entries) {
-                if (!entry || typeof entry !== "object") continue;
-                const installPath = entry.installPath;
-                if (installPath && (0, import_fs6.existsSync)(installPath)) {
-                  return { mode: "installed", root: installPath, installPath };
-                }
-              }
-            }
-            return {
-              mode: "not-found",
-              root: repoRoot2,
-              inspectError: `installed_plugins.json has a warden entry but its installPath is missing or does not exist (${pluginsJsonPath})`
-            };
-          }
-        }
-      }
-    }
+    if (!parsed || typeof parsed !== "object") return null;
+    const plugins = parsed.plugins;
+    if (!plugins || typeof plugins !== "object") return null;
+    return resolveWardenEntry(plugins, pluginsJsonPath, repoRoot2);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     return { mode: "not-found", root: repoRoot2, inspectError: `could not inspect ${pluginsJsonPath}: ${msg}` };
   }
-  return null;
 }
 function isWardenSourceTree(repoRoot2) {
   const pkgPath = (0, import_path10.join)(repoRoot2, "package.json");

@@ -16472,8 +16472,39 @@ function writeStdout(text) {
 // src/audit.ts
 var import_fs7 = require("fs");
 var MAX_LOG_SIZE = 5 * 1024 * 1024;
+var MAX_CMD_LENGTH = 500;
+var MAX_DETAILS = 50;
+var MAX_DETAIL_ARGS = 10;
+var MAX_DETAIL_ARG_LENGTH = 100;
+var MAX_REASON_LENGTH = 2e3;
+var MAX_DETAIL_COMMAND_LENGTH = 500;
+var MAX_DETAIL_MATCHED_RULE_LENGTH = 200;
 var STALE_LOCK_MS = 10 * 1e3;
 var EEXIST = "EEXIST";
+function logDecision(config, input, result, elapsedMs, yoloActive) {
+  if (!config.audit) return;
+  if (!config.auditAllowDecisions && result.decision === "allow") return;
+  const cmd = input.tool_input?.command;
+  const projectCliDetail = result.details.find((d) => d.matchedRule === "project-cli");
+  const bounded = result.decision !== "allow" ? boundDetails(result.details) : { details: [], truncated: 0 };
+  const entry = {
+    ts: (/* @__PURE__ */ new Date()).toISOString(),
+    sid: input.session_id.slice(0, 12),
+    cmd: typeof cmd === "string" ? cmd.slice(0, MAX_CMD_LENGTH) : "",
+    decision: result.decision,
+    reason: typeof result.reason === "string" ? result.reason.slice(0, MAX_REASON_LENGTH) : result.reason,
+    details: bounded.details,
+    yolo: yoloActive,
+    elapsed_ms: elapsedMs,
+    ...bounded.truncated > 0 ? { details_truncated: bounded.truncated } : {},
+    ...projectCliDetail ? { classification: "project-cli", path: projectCliDetail.realPath } : {}
+  };
+  try {
+    rotateIfNeeded(config.auditPath);
+    (0, import_fs7.appendFileSync)(config.auditPath, JSON.stringify(entry) + "\n");
+  } catch {
+  }
+}
 function logPrivateDecision(config, entry) {
   if (!config.audit) return;
   const line = {
@@ -16490,6 +16521,20 @@ function logPrivateDecision(config, entry) {
     (0, import_fs7.appendFileSync)(config.auditPath, JSON.stringify(line) + "\n");
   } catch {
   }
+}
+function boundDetails(details) {
+  const nonAllow = details.filter((d) => d.decision !== "allow");
+  const deny = nonAllow.filter((d) => d.decision === "deny");
+  const ask = nonAllow.filter((d) => d.decision !== "deny");
+  const ordered = [...deny, ...ask];
+  const kept = ordered.slice(0, MAX_DETAILS).map((d) => ({
+    ...d,
+    command: d.command.slice(0, MAX_DETAIL_COMMAND_LENGTH),
+    args: d.args.slice(0, MAX_DETAIL_ARGS).map((a) => a.slice(0, MAX_DETAIL_ARG_LENGTH)),
+    reason: typeof d.reason === "string" ? d.reason.slice(0, MAX_REASON_LENGTH) : d.reason,
+    ...typeof d.matchedRule === "string" ? { matchedRule: d.matchedRule.slice(0, MAX_DETAIL_MATCHED_RULE_LENGTH) } : {}
+  }));
+  return { details: kept, truncated: ordered.length - kept.length };
 }
 function rotateIfNeeded(logPath) {
   const lockPath = logPath + ".lock";
@@ -16537,6 +16582,21 @@ function rotateIfNeeded(logPath) {
   }
 }
 
+// src/post-decision.ts
+function isUnattended(env) {
+  return env.WARDEN_UNATTENDED === "true" || env.WARDEN_UNATTENDED === "1";
+}
+function finalizeDecision(result, env) {
+  if (result.decision === "ask" && isUnattended(env)) {
+    return {
+      ...result,
+      decision: "deny",
+      reason: `${result.reason} [unattended: ask not answerable, denied \u2014 allowlist to permit]`
+    };
+  }
+  return result;
+}
+
 // src/copilot.ts
 var EMPTY_PRIVATE_PATHS = { roots: [], rootsReal: [], commands: [] };
 var MAX_STDIN_SIZE = 1024 * 1024;
@@ -16548,7 +16608,8 @@ function output(decision, reason) {
   writeStdout(JSON.stringify(result));
 }
 function askAndExit(reason) {
-  output("ask", reason);
+  const result = finalizeDecision({ decision: "ask", reason, rawReason: reason, details: [] }, process.env);
+  output(result.decision, result.reason);
   process.exit(0);
 }
 function readCommand(toolArgs) {
@@ -16572,6 +16633,7 @@ function readCommand(toolArgs) {
   return command;
 }
 async function main() {
+  const startTime = Date.now();
   const stdin = await readStdin(MAX_STDIN_SIZE);
   if ("tooLarge" in stdin) {
     askAndExit("[warden] Input exceeds size limit");
@@ -16602,12 +16664,20 @@ async function main() {
     output(decision, "[warden] private-path: bash touches a private root");
     process.exit(0);
   }
-  const result = wardenEvalWithConfig(command, config, input.cwd);
+  let result = wardenEvalWithConfig(command, config, input.cwd);
+  const elapsed = Date.now() - startTime;
+  result = finalizeDecision(result, process.env);
+  const hookInput = {
+    session_id: "copilot",
+    hook_event_name: "PreToolUse",
+    cwd: input.cwd,
+    tool_input: { command }
+  };
+  logDecision(config, hookInput, result, elapsed, false);
   output(result.decision, `[warden] ${result.reason}`);
   process.exit(0);
 }
 main().catch((err) => {
   const message = err instanceof Error ? err.message : String(err);
-  output("ask", `[warden] fatal: ${message}`);
-  process.exit(0);
+  askAndExit(`[warden] fatal: ${message}`);
 });

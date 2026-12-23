@@ -16889,6 +16889,21 @@ function writeStdout(text) {
   }
 }
 
+// src/post-decision.ts
+function isUnattended(env) {
+  return env.WARDEN_UNATTENDED === "true" || env.WARDEN_UNATTENDED === "1";
+}
+function finalizeDecision(result, env) {
+  if (result.decision === "ask" && isUnattended(env)) {
+    return {
+      ...result,
+      decision: "deny",
+      reason: `${result.reason} [unattended: ask not answerable, denied \u2014 allowlist to permit]`
+    };
+  }
+  return result;
+}
+
 // src/index.ts
 var EMPTY_PRIVATE_PATHS = { roots: [], rootsReal: [], commands: [] };
 function buildConfigHealthNote(warnings) {
@@ -16913,9 +16928,6 @@ function emitDeny(reason, output) {
       process.exit(2);
     }
   }
-}
-function isUnattended() {
-  return process.env.WARDEN_UNATTENDED === "true" || process.env.WARDEN_UNATTENDED === "1";
 }
 function tooDeepDenyReason(command) {
   const truncated = command.length > 80 ? command.slice(0, 77) + "..." : command;
@@ -17134,13 +17146,7 @@ async function main() {
       process.exit(0);
     }
   }
-  if (result.decision === "ask" && isUnattended()) {
-    result = {
-      ...result,
-      decision: "deny",
-      reason: `${result.reason} [unattended: ask not answerable, denied \u2014 allowlist to permit]`
-    };
-  }
+  result = finalizeDecision(result, process.env);
   if (result.decision === "allow") {
     logDecision(config, input, result, elapsed, false);
     const output2 = {
@@ -17192,7 +17198,7 @@ ${systemMessage}` : systemMessage;
 }
 main().catch((err) => {
   const msg = `[warden] fatal: ${err?.message ?? err}`;
-  if (isUnattended()) {
+  if (isUnattended(process.env)) {
     const reason = `${msg} [unattended: ask not answerable, denied - allowlist to permit]`;
     const output2 = {
       hookSpecificOutput: {
