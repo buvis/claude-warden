@@ -1,6 +1,6 @@
 {
-  "phase": "review",
-  "next_phase": "review",
+  "phase": "build",
+  "next_phase": "build",
   "schema_version": 1,
   "batch": {
     "id": "202612132258",
@@ -247,6 +247,18 @@
         "lane_reason": "card_sized",
         "lane_effective": "fast-track",
         "lane_escalated": null
+      },
+      {
+        "filename": "00121-pick-live-plugin-registry-entry-v1.md",
+        "cycles": 1,
+        "autonomous_decisions": 5,
+        "escalated_decisions": 0,
+        "tasks_completed": 6,
+        "tasks_total": 6,
+        "lane": "fast-track",
+        "lane_reason": "uncardable",
+        "lane_effective": "full",
+        "lane_escalated": null
       }
     ],
     "catchup_completed_at": "2026-12-23T16:03:24Z",
@@ -333,8 +345,8 @@
   "lane": "fast-track",
   "lane_reason": "uncardable",
   "lane_effective": "full",
-  "tasks_total": 6,
-  "tasks_completed": 4,
+  "tasks_total": 0,
+  "tasks_completed": 0,
   "cycle": 1,
   "applied_review_batches": [
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00090-gate-exec-flags-on-always-allowed-tools-v1-review-1.md::decision-gate",
@@ -386,252 +398,5 @@
     "gh": "ok",
     "engram": "ok",
     "checked_at": "2026-12-14T05:40:23Z"
-  },
-  "prd_budget_since": "2026-12-23T21:14:40Z",
-  "design_mode": "skipped",
-  "tasks": [
-    {
-      "name": "Add failing registry-loop tests to diagnose.test.ts",
-      "files": [
-        "src/__tests__/diagnose.test.ts"
-      ],
-      "description": "Add tests for lookupInstalledPlugin covering stale/live registry entry ordering, before implementing the fix.\n\nLocation: src/__tests__/diagnose.test.ts (new test cases), src/diagnose.ts (read-only, for context on lookupInstalledPlugin around line 173-209)\n\nReuse: existing test patterns in src/__tests__/diagnose.test.ts for installed_plugins.json fixtures (temp HOME, never the real registry).\n\nContract (verbatim from PRD):\n- New symbols: `picks_the_live_registry_entry_after_a_stale_one`\n\nDetails:\n- Add a test named `picks_the_live_registry_entry_after_a_stale_one` plus three more covering the other registry shapes:\n  - Registry `[stale, live]` gives an `installed` root equal to the live entry's path.\n  - Registry `[live, stale]` still picks the live one.\n  - Registry `[stale, stale]` gives `not-found` with the current message.\n  - Registry with `entries: []` or a non-array gives the current `not-found`.\n- Use a temp `installed_plugins.json` for each registry shape. Use a temp HOME, never the real registry.\n- Watch the new `picks_the_live_registry_entry_after_a_stale_one` test fail on the unmodified code (current code only reads entries[0]).\n\nAcceptance criteria (verbatim from PRD):\n- `pnpm run test src/__tests__/diagnose.test.ts -t picks_the_live_registry_entry_after_a_stale_one` fails on the unmodified code.\n\nVerify: run `pnpm run test src/__tests__/diagnose.test.ts -t picks_the_live_registry_entry_after_a_stale_one` and confirm it fails (red) before any fix is applied.",
-      "estimated_tokens": 70000,
-      "est_context_peak": 90000,
-      "model": "sonnet",
-      "tier_reason": "test_port",
-      "qwen_eligible": true,
-      "id": "1",
-      "status": "completed",
-      "usage_at_start": 143606,
-      "calls_at_start": 32,
-      "started_at": 1798060639,
-      "attempts": [
-        {
-          "attempt": 1,
-          "model": "sonnet",
-          "outcome": "completed",
-          "review_cycle": null,
-          "cause": null,
-          "implementor": "claude",
-          "preflight_outcome": null,
-          "pipeline": "lean"
-        },
-        {
-          "attempt": 1,
-          "model": "sonnet",
-          "outcome": "completed",
-          "cause": null,
-          "review_cycle": null,
-          "implementor": "claude",
-          "preflight_outcome": null,
-          "pipeline": "lean"
-        }
-      ],
-      "usage_at_done": 190136,
-      "calls_at_done": 47,
-      "done_at": 1798060740
-    },
-    {
-      "name": "Loop over registry entries in lookupInstalledPlugin",
-      "files": [
-        "src/diagnose.ts"
-      ],
-      "description": "Replace the first-entry lookup with a loop over entries so a stale first entry does not mask a later live entry.\n\nLocation: src/diagnose.ts, lookupInstalledPlugin (around line 173-209), specifically the entries[0] read at line 185.\n\nReuse: existing existsSync/installPath checks already in lookupInstalledPlugin; keep the existing not-found inspectError message for the all-stale case.\n\nPremise: src/__tests__/diagnose.test.ts now has a picks_the_live_registry_entry_after_a_stale_one test (and the other three registry-shape tests) that fails against the current entries[0]-only code. Re-verify this before acting; if the prior task's tests are missing, stop and report.\n\nContract (verbatim from PRD):\n- Replace the `first` lookup with a loop over `entries`: take the first entry whose `installPath` is a string and exists on disk, and return it as `installed`. If no entry qualifies, keep the current `not-found` result and message (the all-stale case stays unknown, not a false pass). Skip entries that are not objects.\n\nDetails:\n- Iterate `entries` in order; for each entry, skip it if it is not a non-null object.\n- For the first entry whose `installPath` is a string and `existsSync(installPath)` is true, return `{ mode: 'installed', root: installPath, installPath }`.\n- If no entry qualifies after the loop, return the existing `not-found` PluginRoot with the existing inspectError message (installed_plugins.json has a warden entry but its installPath is missing or does not exist).\n- Do not change the function's outer behavior for the file-absent, parse-error, or no-warden-key cases.\n\nAcceptance criteria (verbatim from PRD):\n- `pnpm run test src/__tests__/diagnose.test.ts` passes.\n- Registry `[stale, live]` gives an `installed` root equal to the live entry's path.\n- Registry `[live, stale]` still picks the live one.\n- Registry `[stale, stale]` gives `not-found` with the current message.\n- Registry with `entries: []` or a non-array gives the current `not-found`.\n\nVerify: run `pnpm run test src/__tests__/diagnose.test.ts` and confirm it passes, including picks_the_live_registry_entry_after_a_stale_one.",
-      "blocked_by": [
-        1
-      ],
-      "estimated_tokens": 65000,
-      "est_context_peak": 85000,
-      "model": "sonnet",
-      "tier_reason": "default",
-      "qwen_eligible": true,
-      "id": "2",
-      "status": "completed",
-      "usage_at_start": 191778,
-      "calls_at_start": 49,
-      "started_at": 1798060752,
-      "attempts": [
-        {
-          "attempt": 1,
-          "model": "sonnet",
-          "outcome": "completed",
-          "cause": null,
-          "review_cycle": null,
-          "implementor": "claude",
-          "preflight_outcome": null,
-          "pipeline": "lean"
-        }
-      ],
-      "usage_at_done": 195308,
-      "calls_at_done": 55,
-      "done_at": 1798060788
-    },
-    {
-      "name": "Add the CHANGELOG line for the diagnose registry-lookup fix",
-      "files": [
-        "CHANGELOG.md"
-      ],
-      "description": "Add the required CHANGELOG entry for this fix under [Unreleased].\n\nLocation: CHANGELOG.md, the [Unreleased] section's ### Fixed category (create the category under [Unreleased] if it does not already exist).\n\nContract (verbatim from PRD):\n- CHANGELOG `[Unreleased]` `### Fixed`: `- **diagnose**: use the first live entry of the plugin registry instead of only the first entry`.\n\nDetails:\n- Add exactly that bullet line under `[Unreleased]` / `### Fixed`.\n\nAcceptance criteria (verbatim from PRD):\n- `rg -n \"first live entry\" CHANGELOG.md` returns a match.\n\nVerify: run `rg -n \"first live entry\" CHANGELOG.md` and confirm it returns a match.",
-      "blocked_by": [
-        2
-      ],
-      "estimated_tokens": 55000,
-      "est_context_peak": 75000,
-      "model": "sonnet",
-      "tier_reason": "default",
-      "qwen_eligible": true,
-      "id": "3",
-      "status": "completed",
-      "usage_at_start": 195688,
-      "calls_at_start": 56,
-      "started_at": 1798060793,
-      "attempts": [
-        {
-          "attempt": 1,
-          "model": "sonnet",
-          "outcome": "completed",
-          "cause": null,
-          "review_cycle": null,
-          "implementor": "claude",
-          "preflight_outcome": null,
-          "pipeline": "lean"
-        }
-      ],
-      "usage_at_done": 197998,
-      "calls_at_done": 61,
-      "done_at": 1798060810
-    },
-    {
-      "name": "Rebuild dist/ as a separate build: commit",
-      "files": [
-        "dist/index.cjs"
-      ],
-      "description": "Rebuild dist/ from the updated src/diagnose.ts and commit the rebuilt bundle in its own build: commit, per this repo's CI model (CI runs vitest against committed dist, no build step).\n\nLocation: dist/index.cjs (generated output of `pnpm run build`, tsup).\n\nPremise: the prior tasks (registry-loop fix in src/diagnose.ts and the CHANGELOG line) are already committed. Re-verify this before acting.\n\nContract (verbatim from PRD):\n- Rebuild `dist/` in a `build:` commit.\n\nDetails:\n- Run `pnpm run build`.\n- Commit the resulting dist/ changes in a separate commit using the `build:` conventional-commit type.\n\nAcceptance criteria (verbatim from PRD):\n- `pnpm run build` followed by that commit leaves `git status --porcelain -- src dist` empty.\n\nVerify: after committing, run `git status --porcelain -- src dist` and confirm it prints nothing.",
-      "blocked_by": [
-        3
-      ],
-      "estimated_tokens": 50000,
-      "est_context_peak": 70000,
-      "model": "sonnet",
-      "tier_reason": "default",
-      "qwen_eligible": true,
-      "id": "4",
-      "status": "completed",
-      "usage_at_start": 198299,
-      "calls_at_start": 62,
-      "started_at": 1798060813,
-      "attempts": [
-        {
-          "attempt": 1,
-          "model": "sonnet",
-          "outcome": "completed",
-          "cause": null,
-          "review_cycle": null,
-          "implementor": "claude",
-          "preflight_outcome": null,
-          "pipeline": "lean"
-        }
-      ],
-      "usage_at_done": 199983,
-      "calls_at_done": 68,
-      "done_at": 1798060830
-    },
-    {
-      "name": "[D1] Tail sweep: src/__tests__/diagnose.test.ts",
-      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/__tests__/diagnose.test.ts:462: `picks_the_live_registry_entry_after_a_stale_one` sets `repoRoot: live` and asserts only `pass` plus `detail` containing that path, so it cannot tell a registry pick from the dev-checkout fallback: if `lookupInstalledPlugin` returned null here, `dev checkout at <live>` would also pass. The must-have \"`installed` root equal to the live entry\" is not pinned. Use a separate empty `repoRoot` (also in the `[live, stale]` test at line 481) and assert `detail` contains `installed plugin at ${live}` (found by: ALICE, BLAKE, BOB)\n- \ud83d\udfe1 src/__tests__/diagnose.test.ts:449: The new \"skip entries that are not objects\" behavior (PRD Solution) has no test. Add a `[null, live]` registry case that expects the live `installed plugin`; without the guard at src/diagnose.ts:186, `null.installPath` throws and the check reports unknown (found by: ALICE, BLAKE)\n",
-      "model": "sonnet",
-      "id": "5",
-      "status": "pending"
-    },
-    {
-      "name": "[D1] Tail sweep: src/diagnose.ts",
-      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/diagnose.ts:184: Simplification: the new loop takes `lookupInstalledPlugin` to 8 nesting levels (limit 4), and `entries.length > 0` is now redundant. Extract a helper that returns early on a non-array, then finds the first `installPath` with `typeof p === 'string' && existsSync(p)`; the caller returns `installed` or the existing `not-found`. Includes the related finding that `installPath` is only cast (`as string`) and truthiness-tested instead of `typeof installPath === 'string'` (found by: ALICE, BLAKE, BOB)\n",
-      "model": "sonnet",
-      "id": "6",
-      "status": "pending"
-    }
-  ],
-  "work_start_sha": "4d52ff60071821241178e8fe9b246ea05f4c0bd2",
-  "review_lenses": {
-    "consensus": "done",
-    "blind": "done",
-    "doubt": "done",
-    "ui": "failed",
-    "fable": "lost"
-  },
-  "doubts_rubric_verdicts": [
-    {
-      "rule_id": "D1",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D2",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D3",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D4",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D5",
-      "verdict": "pass"
-    }
-  ],
-  "autonomous_decisions": [
-    {
-      "issue": "R1/R2/R3 (cycle 1): registry tests cannot distinguish a registry pick from the dev-checkout fallback; lookupInstalledPlugin nesting and missing typeof installPath guard; no non-object-entry test",
-      "severity": "medium",
-      "cycle": 1,
-      "action": "auto-fix via tail sweep",
-      "reason": "mechanical and additive fixes with 2-of-3 or better consensus; no CRITICAL/HIGH, so the cycle converged and the medium tail is swept"
-    },
-    {
-      "issue": "R5-R10 (cycle 1): six single-voice medium/low findings (extra registry-shape test, test-fixture dedup, troubleshooting doc wording, unverifiable build commit, prior-PRD bundle diff, generated bundle size)",
-      "severity": "low",
-      "cycle": 1,
-      "action": "discard",
-      "reason": "single-voice [1/3]; appended to the settled-decisions ledger so a re-raise is auto-dismissed"
-    },
-    {
-      "cycle": 1,
-      "issue": "`picks_the_live_registry_entry_after_a_stale_one` sets `repoRoot: live` and asserts only `pass` plus `detail` containing that path, so it cannot tell a registry pick from the dev-checkout fallback: if `lookupInstalledPlugin` returned null here, `dev checkout at <live>` would also pass. The must-have \"`installed` root equal to the live entry\" is not pinned. Use a separate empty `repoRoot` (also in the `[live, stale]` test at line 481) and assert `detail` contains `installed plugin at ${live}`",
-      "severity": "medium",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 1,
-      "issue": "Simplification: the new loop takes `lookupInstalledPlugin` to 8 nesting levels (limit 4), and `entries.length > 0` is now redundant. Extract a helper that returns early on a non-array, then finds the first `installPath` with `typeof p === 'string' && existsSync(p)`; the caller returns `installed` or the existing `not-found`. Includes the related finding that `installPath` is only cast (`as string`) and truthiness-tested instead of `typeof installPath === 'string'`",
-      "severity": "medium",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 1,
-      "issue": "The new \"skip entries that are not objects\" behavior (PRD Solution) has no test. Add a `[null, live]` registry case that expects the live `installed plugin`; without the guard at src/diagnose.ts:186, `null.installPath` throws and the check reports unknown",
-      "severity": "medium",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    }
-  ],
-  "deferred_decisions": [
-    {
-      "cycle": 1,
-      "issue": "The same stale-first failure remains one level up: the function returns `not-found` inside the first `warden@*` key, so a live entry under a second marketplace key is never read. This is outside the PRD scope (entries of one key); record it as a follow-up",
-      "severity": "\ud83d\udfe1",
-      "file": "src/diagnose.ts:196",
-      "action": "deferred",
-      "reason": "deferred by review-close"
-    }
-  ],
-  "rework_task_ids": [
-    "5",
-    "6"
-  ],
-  "contract_card": "step: review gate, Phase 5 converged -> Tail sweep step 3 (dispatch) | prd: 00121-pick-live-plugin-registry-entry-v1.md, cycle 1 (unchanged)\nqueued sweep tasks: 5, 6 (rework_task_ids=[\"5\",\"6\"], tier sonnet) | review file: docs/dev/project-management/reviews/00121-pick-live-plugin-registry-entry-v1-review-1.md\ninvariants: cycle 1 CONVERGED (no CRITICAL/HIGH, constraint gate exit 0) - do NOT increment cycle, do NOT re-review, do NOT run phase-done --outcome rework; resume at Tail sweep step 3, invoke /autopilot:work in rework mode on tasks 5 and 6, then continue to step 4 (finalize hand-off)\nnext: after /autopilot:work returns, print \"converged (cycle 1): 3 medium/low findings swept\", then the review -> done handoff (autopilot phase-done --outcome converged) and STOP"
+  }
 }
