@@ -205,6 +205,30 @@ describe('rotation', () => {
   });
 });
 
+describe('bounded details', () => {
+  it('audit_line_for_a_huge_chain_stays_small', () => {
+    const chain = 'ls && '.repeat(87000) + 'sudo ls';
+    const details = Array.from({ length: 87001 }, (_, i) =>
+      i === 87000
+        ? { command: 'sudo ls', args: [], decision: 'deny' as const, reason: 'denied', matchedRule: 'sudo:rule' }
+        : { command: 'ls', args: [], decision: 'allow' as const, reason: 'ok', matchedRule: 'ls:rule' },
+    );
+    const result: EvalResult = {
+      decision: 'deny',
+      reason: 'blocked',
+      rawReason: 'blocked',
+      details,
+    };
+    logDecision(makeConfig(), makeInput(chain), result, 5, false);
+    const lines = readLog();
+    expect(lines).toHaveLength(1);
+    const lineBytes = Buffer.byteLength(lines[0], 'utf-8');
+    expect(lineBytes).toBeLessThan(100 * 1024);
+    const entry = JSON.parse(lines[0]);
+    expect(entry.details.some((d: { command: string }) => d.command === 'sudo ls')).toBe(true);
+  });
+});
+
 describe('error handling', () => {
   it('does not crash on invalid path', () => {
     const config = makeConfig({ auditPath: '/nonexistent/deeply/nested/path/audit.jsonl' });
