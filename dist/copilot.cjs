@@ -15465,9 +15465,10 @@ var PYTHON_PATTERNS = [
   { regex: /\bpickle\.Unpickler\b/, level: "dangerous", reason: "pickle deserialization can execute arbitrary code" },
   { regex: /\bimportlib\b/, level: "dangerous", reason: "importlib loads arbitrary modules" },
   // Cautious
-  { regex: /\bopen\s*\([^)]*['"][wax]/, level: "cautious", reason: "opens file for writing" },
-  { regex: /\bPath\s*[\.(].*\.write_text\s*\(/, level: "cautious", reason: "writes to file via Path" },
-  { regex: /\bPath\s*[\.(].*\.write_bytes\s*\(/, level: "cautious", reason: "writes to file via Path" },
+  { regex: /\bopen\s*\((?:(?!\bopen\s*\()[^)])*['"][wax]/, level: "cautious", reason: "opens file for writing" },
+  // The gap is optional because the last head may share its dot with the tail: Path(a); Path.write_text(p, s)
+  { regex: /\bPath\s*(?:[\.(](?:(?!\bPath\s*[\.(]).)*)?\.write_text\s*\(/, level: "cautious", reason: "writes to file via Path" },
+  { regex: /\bPath\s*(?:[\.(](?:(?!\bPath\s*[\.(]).)*)?\.write_bytes\s*\(/, level: "cautious", reason: "writes to file via Path" },
   { regex: /\bsocket\b/, level: "cautious", reason: "uses network sockets" },
   { regex: /\brequests\.(post|put|delete)\s*\(/, level: "cautious", reason: "makes mutating HTTP request" },
   { regex: /\burllib\.request\b/, level: "cautious", reason: "makes HTTP requests" },
@@ -15497,7 +15498,7 @@ var TYPESCRIPT_PATTERNS = [
   { regex: /\.unlinkSync\s*\(/, level: "cautious", reason: "deletes file" },
   { regex: /\.unlink\s*\(/, level: "cautious", reason: "deletes file" },
   { regex: /\.renameSync\s*\(/, level: "cautious", reason: "renames/moves file" },
-  { regex: /\bfetch\s*\([^)]*method\s*:\s*['"]?(POST|PUT|DELETE)/i, level: "cautious", reason: "makes mutating HTTP request" },
+  { regex: /\bfetch\s*\((?:(?!\bfetch\s*\()[^)])*method\s*:\s*['"]?(POST|PUT|DELETE)/i, level: "cautious", reason: "makes mutating HTTP request" },
   { regex: /\bfetch\s*\(/, level: "cautious", reason: "makes HTTP request" },
   { regex: /\bhttps?\.request\s*\(/, level: "cautious", reason: "makes HTTP request" },
   { regex: /\bnet\.(?:connect|createConnection)\s*\(/, level: "cautious", reason: "opens network connection" },
@@ -15516,7 +15517,7 @@ var PERL_PATTERNS = [
   { regex: /\beval\s+"/, level: "dangerous", reason: 'eval "" executes arbitrary code (string eval)' },
   { regex: /\brequire\s+\$/, level: "dangerous", reason: "require with variable loads arbitrary modules" },
   // Cautious
-  { regex: /\bopen\s*\([^)]*['"]?\s*>{1,2}/, level: "cautious", reason: "opens file for writing" },
+  { regex: /\bopen\s*\((?:(?!\bopen\s*\()[^)])*>/, level: "cautious", reason: "opens file for writing" },
   { regex: /\bsocket\b/i, level: "cautious", reason: "uses network sockets" },
   { regex: /\bIO::Socket\b/, level: "cautious", reason: "uses network sockets" },
   { regex: /\bLWP::UserAgent\b/, level: "cautious", reason: "makes HTTP requests" },
@@ -15535,7 +15536,7 @@ var RUBY_PATTERNS = [
   { regex: /\bKernel\./, level: "dangerous", reason: "Kernel methods can execute shell commands" },
   { regex: /\bspawn\s*\(/, level: "dangerous", reason: "spawn() executes shell commands" },
   // Cautious
-  { regex: /\bFile\.open\s*\([^)]*['"][wax+]/, level: "cautious", reason: "opens file for writing" },
+  { regex: /\bFile\.open\s*\((?:(?!\bFile\.open\s*\()[^)])*['"][wax+]/, level: "cautious", reason: "opens file for writing" },
   { regex: /\bFile\.write\b/, level: "cautious", reason: "writes to file" },
   { regex: /\bopen-uri\b/, level: "cautious", reason: "makes HTTP requests" },
   { regex: /\bNet::HTTP\b/, level: "cautious", reason: "makes HTTP requests" }
@@ -15549,7 +15550,7 @@ var PHP_PATTERNS = [
   // Cautious
   { regex: /\bfile_put_contents\b/, level: "cautious", reason: "writes to file" },
   { regex: /\bfwrite\b/, level: "cautious", reason: "writes to file" },
-  { regex: /\bfopen\s*\([^)]*['"][wax+]/, level: "cautious", reason: "opens file for writing" },
+  { regex: /\bfopen\s*\((?:(?!\bfopen\s*\()[^)])*['"][wax+]/, level: "cautious", reason: "opens file for writing" },
   { regex: /\bcurl_exec\b/, level: "cautious", reason: "makes HTTP requests" },
   { regex: /\bfsockopen\b/, level: "cautious", reason: "opens network connection" }
 ];
@@ -15561,6 +15562,7 @@ var PATTERNS_BY_LANGUAGE = {
   php: PHP_PATTERNS
 };
 var MAX_SCRIPT_SIZE = 1024 * 1024;
+var MAX_SCAN_LENGTH = 32768;
 var PYTHON_EVASION_SIGNALS = [
   { regex: /\bgetattr\s*\(/, reason: "getattr enables dynamic attribute dispatch" },
   { regex: /\bchr\s*\(/, reason: "chr()-built strings can hide identifiers" }
@@ -15607,6 +15609,9 @@ var SAFE_SHAPE_PATTERNS = {
   ]
 };
 function scanScriptCode(code, language) {
+  if (code.length > MAX_SCAN_LENGTH) {
+    return { verdict: "unknown", reason: "script too large to scan" };
+  }
   const patterns = PATTERNS_BY_LANGUAGE[language];
   for (const pattern of patterns) {
     if (pattern.level === "dangerous" && pattern.regex.test(code)) {
