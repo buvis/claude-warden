@@ -401,11 +401,19 @@ export function cdChainBases(
   cwd: string,
   env: NodeJS.ProcessEnv,
   assignments: Map<string, ChainAssignment>,
+  maxDistinctBases?: number,
 ): (string | null)[] {
   const bases: (string | null)[] = [];
   let base: string | null = realpathLenient(cwd);
+  const seen = new Set<string | null>([base]);
+  // Once the caller's distinct-base bound is passed, stop resolving further
+  // cd targets (realpath/resolveTarget is the cost a long chain pays per
+  // entry) and keep repeating the last base - the caller's own bound check
+  // fails closed on the base that crossed it, so later entries are moot.
+  let bounded = false;
   for (const [i, cmd] of commands.entries()) {
     bases.push(base);
+    if (bounded) continue;
     if (cmd.command === 'cd' || cmd.command === 'pushd') {
       // First operand that is a directory: `-` (previous dir) or a non-flag.
       // positionals() would drop the literal `-`, so scan the raw args.
@@ -416,6 +424,10 @@ export function cdChainBases(
         base = null; // `cd -`/`pushd` with no dir: cannot follow the destination
       } else {
         base = resolveTarget(arg, base, env, assignmentsBefore(assignments, i));
+      }
+      if (!seen.has(base)) {
+        seen.add(base);
+        if (maxDistinctBases !== undefined && seen.size > maxDistinctBases) bounded = true;
       }
     } else if (cmd.command === 'popd') {
       base = null;

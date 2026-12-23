@@ -10,6 +10,7 @@
 ### Fixed
 
 - **private-paths**: bound the cost of long cd chains so the hook answers inside its timeout; chains with more than 64 distinct directories ask
+- **private-paths**: stop resolving cd targets once a chain passes the 64-base bound, and cap the bases-times-operands work a single command can cost, so a long chain or a long operand list can no longer outrun the hook timeout
 - **suggest**: the `/warden:allow` and `warden suggest` "allow one subcommand" snippets no longer write `default: ask` for a built-in-ruled command, since that now capped every built-in allow pattern of that command; delete any `default: ask` line from a rule pasted from an earlier version of these snippets
 - **copilot**: hide reason text from a project config in the Copilot hook and in warden eval, as the Claude hook already does
 - **hooks**: long or repeated commands no longer produce truncated JSON or repeated reason lines, and a deny still blocks if writing the answer fails

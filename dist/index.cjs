@@ -13569,11 +13569,14 @@ function assignmentsBefore(assignments, index) {
   }
   return inForce;
 }
-function cdChainBases(commands, cwd, env, assignments) {
+function cdChainBases(commands, cwd, env, assignments, maxDistinctBases) {
   const bases = [];
   let base = realpathLenient(cwd);
+  const seen = /* @__PURE__ */ new Set([base]);
+  let bounded = false;
   for (const [i, cmd] of commands.entries()) {
     bases.push(base);
+    if (bounded) continue;
     if (cmd.command === "cd" || cmd.command === "pushd") {
       const arg = cmd.args.find((a) => a === "-" || a !== "" && !a.startsWith("-"));
       if (cmd.command === "cd" && arg === void 0) {
@@ -13582,6 +13585,10 @@ function cdChainBases(commands, cwd, env, assignments) {
         base = null;
       } else {
         base = resolveTarget(arg, base, env, assignmentsBefore(assignments, i));
+      }
+      if (!seen.has(base)) {
+        seen.add(base);
+        if (maxDistinctBases !== void 0 && seen.size > maxDistinctBases) bounded = true;
       }
     } else if (cmd.command === "popd") {
       base = null;
@@ -13857,16 +13864,24 @@ function singleCommandHit(cmd, base, config, env, classifyCache, existsCache) {
 function commandPrivateHit(parsed, cwd, config, env) {
   if (config.roots.length === 0 && config.commands.length === 0) return false;
   if (parsed.parseError) return true;
-  const bases = cdChainBases(parsed.commands, cwd, env, parsed.chainAssignments);
+  const bases = cdChainBases(
+    parsed.commands,
+    cwd,
+    env,
+    parsed.chainAssignments,
+    config.roots.length > 0 ? MAX_BASES : void 0
+  );
   const classifyCache = /* @__PURE__ */ new Map();
   const existsCache = /* @__PURE__ */ new Map();
   const seenBases = /* @__PURE__ */ new Set();
+  const MAX_WORK = MAX_BASES * MAX_BASES;
   const hitFromAnyBase = (cmd, i) => {
     const base = bases[i];
     if (!seenBases.has(base)) {
       if (config.roots.length > 0 && seenBases.size >= MAX_BASES) return true;
       seenBases.add(base);
     }
+    if (config.roots.length > 0 && seenBases.size * cmd.args.length > MAX_WORK) return true;
     for (const b of seenBases) {
       if (singleCommandHit(cmd, b, config, env, classifyCache, existsCache)) return true;
     }

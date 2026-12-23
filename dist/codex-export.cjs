@@ -13492,11 +13492,14 @@ function assignmentsBefore(assignments, index) {
   }
   return inForce;
 }
-function cdChainBases(commands, cwd, env, assignments) {
+function cdChainBases(commands, cwd, env, assignments, maxDistinctBases) {
   const bases = [];
   let base = realpathLenient(cwd);
+  const seen = /* @__PURE__ */ new Set([base]);
+  let bounded = false;
   for (const [i, cmd] of commands.entries()) {
     bases.push(base);
+    if (bounded) continue;
     if (cmd.command === "cd" || cmd.command === "pushd") {
       const arg = cmd.args.find((a) => a === "-" || a !== "" && !a.startsWith("-"));
       if (cmd.command === "cd" && arg === void 0) {
@@ -13505,6 +13508,10 @@ function cdChainBases(commands, cwd, env, assignments) {
         base = null;
       } else {
         base = resolveTarget(arg, base, env, assignmentsBefore(assignments, i));
+      }
+      if (!seen.has(base)) {
+        seen.add(base);
+        if (maxDistinctBases !== void 0 && seen.size > maxDistinctBases) bounded = true;
       }
     } else if (cmd.command === "popd") {
       base = null;

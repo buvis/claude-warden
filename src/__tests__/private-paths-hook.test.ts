@@ -357,6 +357,25 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
       const output = parseOutput(stdout);
       expect(output.hookSpecificOutput.permissionDecision).toBe('ask');
     });
+
+    it('answers_a_2000_cd_chain_in_under_two_seconds', () => {
+      // Past MAX_BASES (64), cdChainBases must stop resolving new cd targets
+      // instead of paying realpath/resolveTarget for every one of 2000 - that
+      // unbounded resolution, not the fail-closed check itself, was what blew
+      // the hook timeout on a long chain.
+      const chain = `${Array(2000).fill('cd sub').join(' && ')} && echo ok`;
+      const start = Date.now();
+      const { stdout, exitCode } = runHook({
+        tool_name: 'Bash',
+        tool_input: { command: chain },
+      });
+      const elapsedMs = Date.now() - start;
+
+      expect(elapsedMs).toBeLessThan(2000);
+      expect(exitCode).toBe(0);
+      const output = parseOutput(stdout);
+      expect(output.hookSpecificOutput.permissionDecision).toBe('ask');
+    });
   });
 
   describe('a thrown error inside the private-path check', () => {

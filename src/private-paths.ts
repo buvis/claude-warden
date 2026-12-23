@@ -386,7 +386,17 @@ export function commandPrivateHit(
 ): boolean {
   if (config.roots.length === 0 && config.commands.length === 0) return false;
   if (parsed.parseError) return true;
-  const bases = cdChainBases(parsed.commands, cwd, env, parsed.chainAssignments);
+  // cdChainBases pays its realpath/resolveTarget cost per cd it resolves, so
+  // pass the same distinct-base bound this function enforces below - past it,
+  // every later cd is judged as a fail-closed hit anyway (seenBases.size
+  // check further down), so resolving it would only burn time for no answer.
+  const bases = cdChainBases(
+    parsed.commands,
+    cwd,
+    env,
+    parsed.chainAssignments,
+    config.roots.length > 0 ? MAX_BASES : undefined,
+  );
   // A cd may not run (`false && cd x`, `(cd x)`, an untaken branch), so each
   // command is judged from every base the chain has passed through so far.
   // The running set is built once while walking the chain (linear in the
@@ -397,6 +407,11 @@ export function commandPrivateHit(
   const classifyCache: ClassifyCache = new Map();
   const existsCache: ExistsCache = new Map();
   const seenBases = new Set<string | null>();
+  // Bound the total (base, operand) pairs one command can make us judge, not
+  // just the distinct bases: a long operand list (e.g. `cat` with thousands
+  // of args) judged against many bases multiplies the same way a long cd
+  // chain does. Past this, fail closed rather than pay the growing cost.
+  const MAX_WORK = MAX_BASES * MAX_BASES;
   const hitFromAnyBase = (cmd: ParsedCommand, i: number) => {
     const base = bases[i];
     if (!seenBases.has(base)) {
@@ -406,6 +421,7 @@ export function commandPrivateHit(
       if (config.roots.length > 0 && seenBases.size >= MAX_BASES) return true;
       seenBases.add(base);
     }
+    if (config.roots.length > 0 && seenBases.size * cmd.args.length > MAX_WORK) return true;
     for (const b of seenBases) {
       if (singleCommandHit(cmd, b, config, env, classifyCache, existsCache)) return true;
     }
