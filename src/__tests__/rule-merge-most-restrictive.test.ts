@@ -3,7 +3,7 @@ import { collectMergedRule, evaluate, evaluateCommand } from '../evaluator';
 import { parseCommand } from '../parser';
 import { formatSystemMessage } from '../suggest';
 import { DEFAULT_CONFIG } from '../defaults';
-import type { WardenConfig, ConfigLayer, ParsedCommand, ArgPattern, ChainAssignment } from '../types';
+import type { WardenConfig, ConfigLayer, CommandRule, ParsedCommand, ArgPattern, ChainAssignment } from '../types';
 
 function layer(overrides: Partial<ConfigLayer> = {}): ConfigLayer {
   return { alwaysAllow: [], alwaysDeny: [], rules: [], ...overrides };
@@ -219,5 +219,68 @@ describe('match-less argPattern', () => {
     const matchless = { decision: 'allow' } as unknown as ArgPattern;
     const rules = layer({ rules: [{ command: 'widget', default: 'deny', argPatterns: [matchless] }] });
     expect(evaluateCommand(cmd('widget', []), config([rules])).decision).toBe('deny');
+  });
+});
+
+/** Real built-in defaults with the given user rules (none: built-ins only) layered on top. */
+function builtInConfig(userRules: CommandRule[] = []): WardenConfig {
+  const defaults = structuredClone(DEFAULT_CONFIG);
+  const userLayers = userRules.length > 0 ? [layer({ rules: userRules })] : [];
+  return { ...defaults, layers: [...userLayers, ...defaults.layers], defaultDecision: 'ask' };
+}
+
+describe('user_default_deny_caps_built_in_allow_patterns', () => {
+  const invocations = [['install'], ['test'], ['whoami'], ['frobnicate']];
+
+  it.each(invocations)('a user deny default on npm denies "npm %s"', (subcommand) => {
+    const cfg = builtInConfig([{ command: 'npm', default: 'deny' }]);
+    expect(evaluateCommand(cmd('npm', [subcommand]), cfg).decision).toBe('deny');
+  });
+
+  it.each(invocations)('a user ask default on npm asks for "npm %s"', (subcommand) => {
+    const cfg = builtInConfig([{ command: 'npm', default: 'ask' }]);
+    expect(evaluateCommand(cmd('npm', [subcommand]), cfg).decision).toBe('ask');
+  });
+
+  it('a user deny default on npm denies bare npm and npm with several arguments', () => {
+    const cfg = builtInConfig([{ command: 'npm', default: 'deny' }]);
+    expect(evaluateCommand(cmd('npm', []), cfg).decision).toBe('deny');
+    expect(evaluateCommand(cmd('npm', ['test', '--', '--watch']), cfg).decision).toBe('deny');
+  });
+});
+
+describe('user_allow_pattern_beats_user_default', () => {
+  const cfg = builtInConfig([{
+    command: 'npm',
+    default: 'deny',
+    argPatterns: [{ match: { anyArgMatches: ['^test$'] }, decision: 'allow' }],
+  }]);
+
+  it('allows the invocation the user pattern matches', () => {
+    expect(evaluateCommand(cmd('npm', ['test']), cfg).decision).toBe('allow');
+  });
+
+  it.each([['install'], ['test-near-miss']])('denies "npm %s", which the user pattern does not match', (subcommand) => {
+    expect(evaluateCommand(cmd('npm', [subcommand]), cfg).decision).toBe('deny');
+  });
+});
+
+describe('override_keeps_built_in_patterns_out', () => {
+  it('a user allow override on npm allows an unrecognized subcommand', () => {
+    const cfg = builtInConfig([{ command: 'npm', default: 'allow', override: true }]);
+    expect(evaluateCommand(cmd('npm', ['frobnicate']), cfg).decision).toBe('allow');
+  });
+});
+
+describe('no_user_rule_keeps_built_in_allow', () => {
+  it.each([['install'], ['test']])('allows "npm %s" when only the built-in rule applies', (subcommand) => {
+    expect(evaluateCommand(cmd('npm', [subcommand]), builtInConfig()).decision).toBe('allow');
+  });
+});
+
+describe('user default on a command whose built-in rule has no allow patterns', () => {
+  it('a user ask default on git asks for "git status"', () => {
+    const cfg = builtInConfig([{ command: 'git', default: 'ask' }]);
+    expect(evaluateCommand(cmd('git', ['status']), cfg).decision).toBe('ask');
   });
 });
