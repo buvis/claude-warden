@@ -16558,19 +16558,34 @@ async function main() {
   try {
     input = JSON.parse(raw);
   } catch {
+    output("ask", "[warden] could not read hook input");
     process.exit(0);
   }
-  if (input.toolName !== "bash") {
+  if (String(input.toolName).toLowerCase() !== "bash") {
     process.exit(0);
   }
   let command;
-  try {
-    const args = JSON.parse(input.toolArgs);
-    command = args.command;
-  } catch {
+  const toolArgs = input.toolArgs;
+  if (typeof toolArgs === "string") {
+    try {
+      const args = JSON.parse(toolArgs);
+      if (args === null || typeof args !== "object" || Array.isArray(args)) {
+        output("ask", "[warden] could not read tool arguments");
+        process.exit(0);
+      }
+      command = args.command;
+    } catch {
+      output("ask", "[warden] could not read tool arguments");
+      process.exit(0);
+    }
+  } else if (toolArgs !== null && typeof toolArgs === "object" && !Array.isArray(toolArgs)) {
+    command = toolArgs.command;
+  } else {
+    output("ask", "[warden] could not read tool arguments");
     process.exit(0);
   }
   if (!command || typeof command !== "string") {
+    output("ask", "[warden] bash call without a command");
     process.exit(0);
   }
   const config = loadConfig(input.cwd);
@@ -16592,4 +16607,8 @@ async function main() {
   output(result.decision, `[warden] ${result.reason}`);
   process.exit(0);
 }
-main().catch(() => process.exit(0));
+main().catch((err) => {
+  const message = err instanceof Error ? err.message : String(err);
+  output("ask", `[warden] fatal: ${message}`);
+  process.exit(0);
+});
