@@ -16531,12 +16531,20 @@ function logPrivateDecision(config, entry) {
 }
 function rotateIfNeeded(logPath) {
   const lockPath = logPath + ".lock";
+  const takeoverPath = lockPath + ".takeover";
   let lockFd = null;
+  let takeoverFd = null;
   try {
     try {
       lockFd = (0, import_fs7.openSync)(lockPath, "wx");
     } catch (err) {
       if (err.code !== EEXIST) throw err;
+      try {
+        takeoverFd = (0, import_fs7.openSync)(takeoverPath, "wx");
+      } catch (takeoverErr) {
+        if (takeoverErr.code === EEXIST) return;
+        throw takeoverErr;
+      }
       if (Date.now() - (0, import_fs7.statSync)(lockPath).mtimeMs > STALE_LOCK_MS) {
         (0, import_fs7.unlinkSync)(lockPath);
         lockFd = (0, import_fs7.openSync)(lockPath, "wx");
@@ -16550,6 +16558,13 @@ function rotateIfNeeded(logPath) {
     }
   } catch {
   } finally {
+    if (takeoverFd !== null) {
+      try {
+        (0, import_fs7.closeSync)(takeoverFd);
+        (0, import_fs7.unlinkSync)(takeoverPath);
+      } catch {
+      }
+    }
     if (lockFd !== null) {
       try {
         (0, import_fs7.closeSync)(lockFd);

@@ -16708,6 +16708,8 @@ var MAX_DETAILS = 50;
 var MAX_DETAIL_ARGS = 10;
 var MAX_DETAIL_ARG_LENGTH = 100;
 var MAX_REASON_LENGTH = 2e3;
+var MAX_DETAIL_COMMAND_LENGTH = 500;
+var MAX_DETAIL_MATCHED_RULE_LENGTH = 200;
 var STALE_LOCK_MS = 10 * 1e3;
 var EEXIST = "EEXIST";
 function logDecision(config, input, result, elapsedMs, yoloActive) {
@@ -16758,19 +16760,29 @@ function boundDetails(details) {
   const ordered = [...deny, ...ask];
   const kept = ordered.slice(0, MAX_DETAILS).map((d) => ({
     ...d,
+    command: d.command.slice(0, MAX_DETAIL_COMMAND_LENGTH),
     args: d.args.slice(0, MAX_DETAIL_ARGS).map((a) => a.slice(0, MAX_DETAIL_ARG_LENGTH)),
-    reason: typeof d.reason === "string" ? d.reason.slice(0, MAX_REASON_LENGTH) : d.reason
+    reason: typeof d.reason === "string" ? d.reason.slice(0, MAX_REASON_LENGTH) : d.reason,
+    ...typeof d.matchedRule === "string" ? { matchedRule: d.matchedRule.slice(0, MAX_DETAIL_MATCHED_RULE_LENGTH) } : {}
   }));
   return { details: kept, truncated: ordered.length - kept.length };
 }
 function rotateIfNeeded(logPath) {
   const lockPath = logPath + ".lock";
+  const takeoverPath = lockPath + ".takeover";
   let lockFd = null;
+  let takeoverFd = null;
   try {
     try {
       lockFd = (0, import_fs6.openSync)(lockPath, "wx");
     } catch (err) {
       if (err.code !== EEXIST) throw err;
+      try {
+        takeoverFd = (0, import_fs6.openSync)(takeoverPath, "wx");
+      } catch (takeoverErr) {
+        if (takeoverErr.code === EEXIST) return;
+        throw takeoverErr;
+      }
       if (Date.now() - (0, import_fs6.statSync)(lockPath).mtimeMs > STALE_LOCK_MS) {
         (0, import_fs6.unlinkSync)(lockPath);
         lockFd = (0, import_fs6.openSync)(lockPath, "wx");
@@ -16784,6 +16796,13 @@ function rotateIfNeeded(logPath) {
     }
   } catch {
   } finally {
+    if (takeoverFd !== null) {
+      try {
+        (0, import_fs6.closeSync)(takeoverFd);
+        (0, import_fs6.unlinkSync)(takeoverPath);
+      } catch {
+      }
+    }
     if (lockFd !== null) {
       try {
         (0, import_fs6.closeSync)(lockFd);
