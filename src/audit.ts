@@ -93,7 +93,7 @@ function boundDetails(details: CommandEvalDetail[]): { details: CommandEvalDetai
   return { details: kept, truncated: ordered.length - kept.length };
 }
 
-function rotateIfNeeded(logPath: string): void {
+export function rotateIfNeeded(logPath: string): void {
   try {
     const stat = statSync(logPath);
     if (stat.size >= MAX_LOG_SIZE) {

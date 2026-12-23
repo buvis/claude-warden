@@ -1,10 +1,87 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { logDecision } from '../audit';
-import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync } from 'fs';
+import { logDecision, rotateIfNeeded } from '../audit';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, utimesSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
+import { Worker } from 'worker_threads';
 import type { WardenConfig, HookInput, EvalResult } from '../types';
 import { DEFAULT_CONFIG } from '../defaults';
+
+const AUDIT_TS_PATH = join(__dirname, '..', 'audit.ts');
+
+// Worker threads start far faster than forked processes (sub-millisecond vs
+// tens of ms), so the real OS-level race window inside rotateIfNeeded's
+// statSync-then-renameSync pair is far more likely to be hit by 16 threads
+// signaled to start at once than by 16 separately-forked processes.
+const workerScriptPath = join(tmpdir(), 'warden-audit-race-worker.cjs');
+writeFileSync(
+  workerScriptPath,
+  `
+  const { parentPort, workerData } = require('worker_threads');
+  const fs = require('fs');
+  // Widen the real statSync-then-renameSync race window so 16 threads that
+  // all observed the over-limit size collide on the rename, instead of
+  // relying on this host's scheduler to interleave two sub-millisecond
+  // syscalls by chance. This patches only this disposable worker's 'fs'
+  // module reference, never production code or its own require of 'fs'.
+  const origStatSync = fs.statSync;
+  fs.statSync = (...args) => {
+    const result = origStatSync(...args);
+    if (result.size >= 5 * 1024 * 1024) {
+      const until = Date.now() + 20;
+      while (Date.now() < until) {}
+    }
+    return result;
+  };
+  const { rotateIfNeeded } = require(workerData.auditPath);
+  parentPort.once('message', msg => {
+    if (msg === 'go') {
+      rotateIfNeeded(workerData.logPath);
+      try {
+        fs.appendFileSync(workerData.logPath, 'x\\n');
+      } catch {}
+      parentPort.postMessage('done');
+    }
+  });
+  parentPort.postMessage('ready');
+  `,
+);
+
+function spawnAllAtOnce(logPath: string, count: number): Promise<void[]> {
+  const workers = Array.from(
+    { length: count },
+    () => new Worker(workerScriptPath, { workerData: { auditPath: AUDIT_TS_PATH, logPath } }),
+  );
+  const ready: Promise<void>[] = workers.map(
+    w =>
+      new Promise(resolve => {
+        const onMsg = (msg: string) => {
+          if (msg === 'ready') {
+            w.off('message', onMsg);
+            resolve();
+          }
+        };
+        w.on('message', onMsg);
+      }),
+  );
+  const done: Promise<void>[] = workers.map(
+    w =>
+      new Promise((resolve, reject) => {
+        const onMsg = (msg: string) => {
+          if (msg === 'done') {
+            w.off('message', onMsg);
+            w.terminate().then(() => resolve());
+          }
+        };
+        w.on('message', onMsg);
+        w.once('error', reject);
+      }),
+  );
+  return Promise.all(ready).then(() => {
+    workers.forEach(w => w.postMessage('go'));
+    return Promise.all(done);
+  });
+}
 
 const tmpDir = join(tmpdir(), 'warden-audit-test-' + Date.now());
 const logPath = join(tmpDir, 'warden-audit.jsonl');
@@ -226,6 +303,51 @@ describe('bounded details', () => {
     expect(lineBytes).toBeLessThan(100 * 1024);
     const entry = JSON.parse(lines[0]);
     expect(entry.details.some((d: { command: string }) => d.command === 'sudo ls')).toBe(true);
+  });
+});
+
+describe('safe rotation under lock', () => {
+  it('rotation_under_parallel_hooks_keeps_the_history', async () => {
+    const lineCount = 90000;
+    const line = JSON.stringify({ ts: '2026-01-01', sid: 'abc', cmd: 'ls', decision: 'ask' });
+    const content = (line + '\n').repeat(lineCount);
+    expect(Buffer.byteLength(content, 'utf-8')).toBeGreaterThanOrEqual(5 * 1024 * 1024);
+
+    const trials = 5;
+    for (let trial = 0; trial < trials; trial++) {
+      if (existsSync(logPath + '.1')) rmSync(logPath + '.1');
+      writeFileSync(logPath, content);
+      const originalLines = content.trim().split('\n').length;
+
+      await spawnAllAtOnce(logPath, 16);
+
+      expect(existsSync(logPath + '.1')).toBe(true);
+      const rotatedLines = readFileSync(logPath + '.1', 'utf-8').trim().split('\n').filter(Boolean).length;
+      expect(rotatedLines).toBeGreaterThanOrEqual(originalLines);
+    }
+  }, 60000);
+
+  it('stale_lock_does_not_block_rotation', () => {
+    writeFileSync(logPath, 'x'.repeat(5 * 1024 * 1024));
+    const lockPath = logPath + '.lock';
+    writeFileSync(lockPath, '');
+    const old = new Date(Date.now() - 20000);
+    utimesSync(lockPath, old, old);
+
+    rotateIfNeeded(logPath);
+
+    expect(existsSync(logPath + '.1')).toBe(true);
+    expect(existsSync(lockPath)).toBe(false);
+  });
+
+  it('unwritable_lock_does_not_block_the_hook', () => {
+    writeFileSync(logPath, 'x'.repeat(5 * 1024 * 1024));
+    const lockPath = logPath + '.lock';
+    mkdirSync(lockPath);
+
+    expect(() => logDecision(makeConfig(), makeInput(), makeResult('ask'), 5, false)).not.toThrow();
+    const content = readFileSync(logPath, 'utf-8');
+    expect(content.length).toBeGreaterThan(5 * 1024 * 1024);
   });
 });
 
