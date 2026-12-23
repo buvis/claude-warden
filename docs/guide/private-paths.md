@@ -65,10 +65,14 @@ hit. For a file-reading command (`cat`, `tac`, `head`, `tail`, `less`,
 `more`, `bat`, `nl`, `wc`, `sort`, `uniq`, `cut`, `grep`, `egrep`, `fgrep`,
 `awk`, `sed`, `jq`, `yq`, `diff`, `cmp`, `file`, `stat`, `strings`, `xxd`,
 `od`, `hexdump`, `base64`, `cp`, `mv`, `scp`, `source`, `.`, `tar`, `unzip`,
-`zip`, `ls`, `open`, `tee`), a bare file name operand (no slash, e.g.
-`cat secret.txt`) also counts as a hit when the directory is unknown this
-way, because the operand is a file read even without a slash; flags and
-`scheme://` URLs are not counted.
+`zip`, `ls`, `open`, `tee`), every non-flag word also counts as a hit when
+the directory is unknown this way - not only a bare file name (`cat
+secret.txt`), but any other word the command receives, including a
+grep-style pattern or a plain number (`grep FAIL`, `head -n 20`) - because
+even a non-path word cannot be ruled out as a file read without knowing the
+directory; flags and `scheme://` URLs are not counted. `npm test | grep
+FAIL` and `git log | head -n 20` are both caught this way when the
+directory is unknown.
 
 With `roots: [~/private]`:
 
