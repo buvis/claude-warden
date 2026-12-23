@@ -16252,12 +16252,14 @@ function evaluateRule(cmd, rule) {
   const { command, args } = cmd;
   const argsJoined = args.join(" ");
   let winner = null;
+  let matchedBuiltinAsk = false;
   for (const pattern of rule.argPatterns ?? []) {
     if (!matchesPattern(pattern, args, argsJoined)) continue;
+    if (pattern.fromBuiltin && pattern.decision === "ask") matchedBuiltinAsk = true;
     if (!winner || DECISION_RANK[pattern.decision] > DECISION_RANK[winner.decision]) winner = pattern;
   }
-  const winnerTiedWithBuiltinAsk = !!winner && !winner.fromBuiltin && winner.decision === "ask" && (rule.argPatterns ?? []).some((p) => p !== winner && p.fromBuiltin && p.decision === "ask" && matchesPattern(p, args, argsJoined));
-  if (winner && (winner.fromBuiltin || winnerTiedWithBuiltinAsk) && rule.default !== void 0 && !rule.defaultFromBuiltin && DECISION_RANK[rule.default] > DECISION_RANK[winner.decision]) {
+  const cappable = !!winner && (winner.fromBuiltin || winner.decision === "ask" && matchedBuiltinAsk);
+  if (winner && cappable && rule.default !== void 0 && !rule.defaultFromBuiltin && DECISION_RANK[rule.default] > DECISION_RANK[winner.decision]) {
     return {
       command,
       args,
