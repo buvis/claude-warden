@@ -8,6 +8,7 @@ import { evaluate } from '../evaluator';
 import { DEFAULT_CONFIG } from '../defaults';
 import {
   allowedRoots, writeTargets, writeScopeBreach, writeScopeState, breachReason, DISARM_LINE,
+  writeScopeDeny,
 } from '../write-scope';
 import type { WardenConfig } from '../types';
 
@@ -379,6 +380,55 @@ describe('evaluate(): three-state arming', () => {
     const cmd = parseCommand(`echo x > ${join(repo, 'x.txt')}`).commands;
     expect(writeScopeBreach(cmd, [], repo)).toContain('no usable write scope');
     expect(writeScopeBreach(parseCommand('rg foo src').commands, [], repo)).toBeNull();
+  });
+});
+
+describe('writeScopeDeny: too-deep command', () => {
+  const tooDeepCommand = '('.repeat(201) + 'true' + ')'.repeat(201);
+
+  it('denies (non-null reason) when armed', () => {
+    const result = writeScopeDeny(tooDeepCommand, repo, { ...process.env, CLAUDE_UNATTENDED: '1' });
+    expect(typeof result).toBe('string');
+    expect(result).toBeTruthy();
+  });
+
+  it('returns null when not armed, for the same too-deep command', () => {
+    expect(writeScopeDeny(tooDeepCommand, repo, { ...process.env, CLAUDE_UNATTENDED: '' })).toBeNull();
+  });
+
+  // Hook-level regressions for bypass modes writeScopeDeny itself cannot see
+  // (no permission_mode/session-id in its signature). Session-yolo coverage
+  // for the armed-fence-plus-too-deep combination already exists end to end
+  // in too-deep-bypass.test.ts, so it is not duplicated here.
+  function runDenyCheck(extraPayload: Record<string, unknown>, extraEnv: Record<string, string>) {
+    const input = JSON.stringify({
+      session_id: 'test-write-scope-too-deep',
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Bash',
+      tool_input: { command: tooDeepCommand },
+      cwd: repo,
+      permission_mode: 'auto',
+      ...extraPayload,
+    });
+    const env = {
+      ...process.env,
+      HOME: home, USERPROFILE: home, TMPDIR: tmp, WARDEN_YOLO: '',
+      _AUTOPILOT_WRITE_SCOPE: '', _AUTOPILOT_WRITE_SCOPE_EXTRA: '', CLAUDE_UNATTENDED: '1',
+      ...extraEnv,
+    };
+    return spawnSync(process.execPath, [HOOK_BIN], {
+      input, env, encoding: 'utf-8', timeout: 5000, stdio: ['pipe', 'pipe', 'pipe'],
+    });
+  }
+
+  it('still denies a too-deep command under bypassPermissions with the fence armed', () => {
+    const proc = runDenyCheck({ permission_mode: 'bypassPermissions' }, {});
+    expect(proc.status).toBe(2);
+  });
+
+  it('still denies a too-deep command under WARDEN_YOLO with the fence armed', () => {
+    const proc = runDenyCheck({}, { WARDEN_YOLO: '1' });
+    expect(proc.status).toBe(2);
   });
 });
 
