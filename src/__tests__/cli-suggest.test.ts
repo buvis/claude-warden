@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { execFileSync } from 'child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, chmodSync } from 'fs';
 import { tmpdir } from 'os';
 import { resolve, join } from 'path';
 
@@ -184,6 +184,37 @@ describe('CLI: warden suggest', () => {
     const { exitCode, stderr } = cliWithEnv({ HOME: fakeHome }, 'suggest', '--cwd');
     expect(exitCode).toBe(1);
     expect(stderr).toBe('Error: --cwd requires a value\n');
+  });
+
+  it('suggest_reports_an_audit_path_that_is_a_directory', () => {
+    const auditDir = mkdtempSync(join(tmpDir, 'audit-dir-'));
+    writeFileSync(
+      join(fakeHome, '.claude', 'warden.yaml'),
+      `auditPath: ${auditDir}\n`,
+    );
+    const { exitCode, stdout, stderr } = cliWithEnv({ HOME: fakeHome }, 'suggest', '--cwd', tmpDir);
+    expect(exitCode).toBe(1);
+    expect(stdout).toBe('');
+    expect(stderr).toBe(
+      `warden suggest: cannot read the audit log at ${auditDir} (EISDIR). Run "warden diagnose" to check the audit settings.\n`,
+    );
+  });
+
+  it('suggest_reports_an_unreadable_audit_file', () => {
+    if (process.getuid && process.getuid() === 0) return;
+    const unreadableFile = join(tmpDir, 'unreadable-audit.jsonl');
+    writeFileSync(unreadableFile, 'some content\n');
+    chmodSync(unreadableFile, 0o000);
+    writeFileSync(
+      join(fakeHome, '.claude', 'warden.yaml'),
+      `auditPath: ${unreadableFile}\n`,
+    );
+    const { exitCode, stdout, stderr } = cliWithEnv({ HOME: fakeHome }, 'suggest', '--cwd', tmpDir);
+    expect(exitCode).toBe(1);
+    expect(stdout).toBe('');
+    expect(stderr).toBe(
+      `warden suggest: cannot read the audit log at ${unreadableFile} (EACCES). Run "warden diagnose" to check the audit settings.\n`,
+    );
   });
 
   it('produces byte-identical output on repeated runs (determinism)', () => {

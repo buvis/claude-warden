@@ -259,10 +259,22 @@
         "lane_reason": "uncardable",
         "lane_effective": "full",
         "lane_escalated": null
+      },
+      {
+        "filename": "00122-share-post-decision-step-with-copilot-v1.md",
+        "cycles": 1,
+        "autonomous_decisions": 2,
+        "escalated_decisions": 0,
+        "tasks_completed": 5,
+        "tasks_total": 5,
+        "lane": "fast-track",
+        "lane_reason": "uncardable",
+        "lane_effective": "full",
+        "lane_escalated": null
       }
     ],
-    "catchup_completed_at": "2026-12-23T16:03:24Z",
-    "catchup_head_sha": "77d4b2d9edb25726c462e9967fdb0101e37f2450",
+    "catchup_completed_at": "2026-12-23T21:46:00Z",
+    "catchup_head_sha": "0da92fcb2dc42d94bcc5bd90d91f54b12d943c31",
     "parks_consecutive": 0,
     "minted_stubs": [
       "00132-triage-cycle-2-cap-out-with-regressions-introdu-v1.md",
@@ -336,7 +348,7 @@
       }
     ]
   },
-  "prd": "00121-pick-live-plugin-registry-entry-v1.md",
+  "prd": "00122-share-post-decision-step-with-copilot-v1.md",
   "catchup_mode": "run",
   "doubt_reviewer": "codex",
   "consensus_engine": "legacy",
@@ -389,7 +401,8 @@
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00120-group-suggest-by-decision-v1-review-1.md::decision-gate",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00120-group-suggest-by-decision-v1-review-1.md::tail-sweep",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00121-pick-live-plugin-registry-entry-v1-review-1.md::decision-gate",
-    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00121-pick-live-plugin-registry-entry-v1-review-1.md::tail-sweep"
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00121-pick-live-plugin-registry-entry-v1-review-1.md::tail-sweep",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00122-share-post-decision-step-with-copilot-v1-review-1.md::decision-gate"
   ],
   "phases_completed": [],
   "replan_count": 0,
@@ -398,5 +411,6 @@
     "gh": "ok",
     "engram": "ok",
     "checked_at": "2026-12-14T05:40:23Z"
-  }
+  },
+  "contract_card": "step: PRD 00122 done, per-PRD reset applied -> build gate Phase 0 for next PRD\ninvariants: batch 202612132258 preserved in full (catchup_completed_at/head_sha carry over); wip/ is empty, backlog/ holds 9 PRDs (00123-00131); tasks cleared\nnext: Phase 0 selection in references/phase-build.md - pick next PRD from backlog (00123 first by number)"
 }
