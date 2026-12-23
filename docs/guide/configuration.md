@@ -20,7 +20,9 @@ directory first. The walk stops at, and includes, the repository root (the
 first ancestor holding a `.git` entry); it never reads a config above that
 root, and it never crosses into or above the home directory even when home
 itself holds a `.git`. When no `.git` ancestor exists, only `cwd` itself is
-checked, as before.
+checked, as before. A malformed config at the nearest directory stops the
+walk there, so a broken nested file also hides any parent project config's
+denies and asks.
 
 This only tightens what applies: project config can narrow or deny, never
 allow (see "Config priority" below), so a deeper subdirectory now inheriting

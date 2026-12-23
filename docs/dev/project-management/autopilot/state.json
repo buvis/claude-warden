@@ -152,9 +152,9 @@
   "lane": "fast-track",
   "lane_reason": "card_sized",
   "lane_effective": "fast-track",
-  "tasks_total": 8,
-  "tasks_completed": 4,
-  "cycle": 1,
+  "tasks_total": 9,
+  "tasks_completed": 8,
+  "cycle": 2,
   "applied_review_batches": [
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00090-gate-exec-flags-on-always-allowed-tools-v1-review-1.md::decision-gate",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00091-parse-search-operands-for-private-paths-v1-review-1.md::decision-gate",
@@ -170,7 +170,9 @@
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00099-restore-user-allow-advice-with-override-v1-review-1.md::decision-gate",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00100-ask-when-user-config-fails-to-parse-v1-review-1.md::decision-gate",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00101-correct-deny-advice-per-cause-v1-review-1.md::decision-gate",
-    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00104-find-project-config-from-subdirectory-v1-review-1.md::decision-gate"
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00104-find-project-config-from-subdirectory-v1-review-1.md::decision-gate",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00104-find-project-config-from-subdirectory-v1-review-2.md::decision-gate",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00104-find-project-config-from-subdirectory-v1-review-2.md::tail-sweep"
   ],
   "phases_completed": [],
   "replan_count": 0,
@@ -345,33 +347,115 @@
       "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/rules.ts:205: A malformed or non-mapping nearest project config no longer means \"no project config\". findConfigFile (src/rules.ts:178-194) records the failure for project files too and continues to the next candidate. The next candidate is now a farther ancestor's config, where before it was only the sibling warden.json. So a broken `p2/src/.claude/warden.yaml` silently hands control to `p2/.claude/warden.yaml`, which breaks \"nearest wins, other not merged\". The effect only tightens, since project config cannot allow. Either stop the walk at the first existing candidate that fails, or add a test and doc line for the fall-through. (found by: ALICE, BLAKE)\n- \ud83d\udfe0 src/rules.ts:115: The walk resolves `cwd` and home, but the final config paths can still resolve to the user config through a symlink. Check each resolved candidate against the home exclusion before loading it. Add a regression test for a linked `.claude` directory. (found by: BOB)\n",
       "model": "sonnet",
       "id": "5",
-      "status": "pending"
+      "status": "completed",
+      "usage_at_start": 149923,
+      "calls_at_start": 6,
+      "started_at": 1798018813,
+      "attempts": [
+        {
+          "outcome": "completed",
+          "model": "sonnet",
+          "pipeline": "lean",
+          "cause": null,
+          "review_cycle": 1,
+          "implementor": "orchestrator",
+          "red_check": "n/a:micro-lane",
+          "micro_lane": "ok",
+          "self_deslop": "skipped:trivial",
+          "style_gate": "clean"
+        }
+      ],
+      "usage_at_done": 195113,
+      "calls_at_done": 45,
+      "done_at": 1798019196
     },
     {
       "name": "[D1] src/__tests__/cli.test.ts",
       "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/__tests__/cli.test.ts: The PRD requires that `warden validate --cwd p2/src` and `warden diagnose --cwd p2/src` use the same lookup. Both call loadConfig (src/cli.ts:146, src/cli.ts:262, src/diagnose.ts:411), so they do share the walk. The PRD names src/__tests__/cli.test.ts as a test location, but no CLI-level test from a subdirectory was added. Add one `--cwd <root>/src` case for validate or eval. (found by: ALICE, BLAKE)\n",
       "model": "sonnet",
       "id": "6",
-      "status": "pending"
+      "status": "completed",
+      "usage_at_start": 195535,
+      "calls_at_start": 46,
+      "started_at": 1798019202,
+      "attempts": [
+        {
+          "outcome": "completed",
+          "model": "sonnet",
+          "pipeline": "lean",
+          "cause": null,
+          "review_cycle": 1,
+          "implementor": "claude",
+          "red_check": "n/a:test-only-task",
+          "self_deslop": "skipped:trivial",
+          "style_gate": "clean"
+        }
+      ],
+      "usage_at_done": 207871,
+      "calls_at_done": 56,
+      "done_at": 1798019286
     },
     {
       "name": "[D1] src/__tests__/rules-project-gate.test.ts",
       "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/__tests__/rules-project-gate.test.ts:2717: `does_not_read_config_above_the_repository_root` passes against the pre-change code, because the old lookup never walked up. The test guards the stop rule and fails if the `break` at src/rules.ts:123 is removed. `never_reads_a_project_config_above_the_home_directory` is the same kind of guard and also passes pre-change. Both are legitimate over-reach guards that the PRD asked for, so I do not count them as tautological. Mutation reasoning only; I did not run the mutation. (found by: ALICE, BOB)\n",
       "model": "sonnet",
       "id": "7",
-      "status": "pending"
+      "status": "completed",
+      "usage_at_start": 208250,
+      "calls_at_start": 57,
+      "started_at": 1798019291,
+      "attempts": [
+        {
+          "outcome": "completed",
+          "model": "sonnet",
+          "pipeline": "lean",
+          "cause": null,
+          "review_cycle": 1,
+          "implementor": "claude",
+          "red_check": "n/a:test-only-task",
+          "self_deslop": "skipped:trivial",
+          "style_gate": "clean"
+        }
+      ],
+      "usage_at_done": 212088,
+      "calls_at_done": 63,
+      "done_at": 1798019332
     },
     {
       "name": "[D1] prose",
       "description": "### Findings (verbatim)\n- \u26aa docs/guide/configuration.md:2565: The new docs section uses em dashes (\"stops at \u2014 and includes \u2014 the repository root\", \"hatch \u2014 it still matches\"). The user's global writing rule says to use regular dashes, commas or periods. (found by: ALICE, BLAKE)\n",
       "model": "sonnet",
       "id": "8",
+      "status": "completed",
+      "usage_at_start": 212805,
+      "calls_at_start": 65,
+      "started_at": 1798019345,
+      "attempts": [
+        {
+          "outcome": "completed",
+          "model": "sonnet",
+          "pipeline": "lean",
+          "cause": null,
+          "review_cycle": 1,
+          "implementor": "claude",
+          "red_check": "n/a:docs-only-task"
+        }
+      ],
+      "usage_at_done": 216152,
+      "calls_at_done": 69,
+      "done_at": 1798019366
+    },
+    {
+      "name": "[D2] Tail sweep: prose",
+      "description": "### Findings (verbatim)\n- \ud83d\udfe1 docs/guide/configuration.md:19: The docs do not say that a malformed nearest project config now stops the walk, so a broken nested file also hides the parent's denies and asks. Add one sentence to the subdirectory lookup section. (found by: ALICE, BLAKE)\n",
+      "model": "sonnet",
+      "id": "9",
       "status": "pending"
     }
   ],
   "work_start_sha": "10a8ba8fcac2eb61bd59c53095255550aae11735",
   "repo_root": "/Users/bob/git/src/github.com/buvis/claude-warden",
-  "contract_card": "step: review phase / Phase 6 Dispatch rework, cycle 1, queued and handed off (tasks 5, 6, 7, 8 in state.rework_task_ids, tier sonnet) | invariants: cycle 1 did NOT converge - R5 is an unresolved \ud83d\udfe0 HIGH (project config candidate paths are not realpath-checked against the home exclusion, src/rules.ts:115); no \ud83d\udd34 row, so no rework design doc exists and none is needed; eight single-voice medium/low rows were discarded into reviews/00104-find-project-config-from-subdirectory-v1-ledger.json and must not be re-raised; Carl failed both dispatches (copilot: model gemini-3.8-flash not available) and is NOT latched for the batch | next: resume at Phase 4's skip (this cycle's review file exists and rework_task_ids names unfinished tasks) -> Phase 6 \"Dispatch rework\", invoke /autopilot:work in rework mode, do NOT re-review, then `autopilot phase-done --outcome rework` and hand off to cycle 2 (rework_cap 2, so cycle 2 is the last)",
+  "contract_card": "step: review phase / cycle 2 CONVERGED (no \ud83d\udd34/\ud83d\udfe0); tail sweep queued, handed off before any fix ran | invariants: do NOT increment state.cycle, do NOT run another review cycle, do NOT re-review; rework_task_ids = [\"9\"] (task 9 = [D2] Tail sweep, sonnet, fixes R1: document that a malformed nearest project config stops the walk, docs/guide/configuration.md); 9 single-voice rows R2-R10 discarded to the settled ledger | next: resume at phase-review.md Tail sweep step 3 - invoke /autopilot:work in rework mode on task 9, then step 4 Finalize: print the converged line and hand off review -> done with `autopilot phase-done --outcome converged`",
   "review_lenses": {
     "consensus": "done",
     "blind": "done",
@@ -402,10 +486,7 @@
     }
   ],
   "rework_task_ids": [
-    "5",
-    "6",
-    "7",
-    "8"
+    "9"
   ],
   "autonomous_decisions": [
     {
@@ -470,6 +551,34 @@
       "cycle": 1,
       "action": "logged and continued with Alice, Blake and Bob (graceful degradation); no batch-level latch, since exit 1 is a runtime failure and not the exit-4 permanent-unavailability contract",
       "reason": "Safety Checks: a single transient reviewer error must not break an unattended run"
+    },
+    {
+      "issue": "rules-project-gate.test.ts mutation-reasoning guard (does_not_read_config_above_the_repository_root / never_reads_a_project_config_above_the_home_directory) claimed legitimate without running the mutation",
+      "severity": "medium",
+      "cycle": 1,
+      "action": "verified empirically: removed the repo-root break, re-ran the two guard tests, does_not_read_config_above_the_repository_root failed as expected, then restored the code and confirmed green",
+      "reason": "confirms the tests are real guards, not tautological; no code change needed"
+    },
+    {
+      "issue": "Cycle 2 single-voice findings R2-R10 (9 rows, all [1/3] medium/low)",
+      "severity": "medium",
+      "cycle": 2,
+      "action": "discarded",
+      "reason": "single-voice medium/low per the decision gate's Classification rule; each appended to the settled-decisions ledger so a re-raise is auto-dismissed"
+    },
+    {
+      "issue": "Cycle 2 R1 [2/3] medium: docs do not state that a malformed nearest project config stops the walk",
+      "severity": "medium",
+      "cycle": 2,
+      "action": "swept into one tail-sweep task at the converged cycle 2",
+      "reason": "auto-fix, clear mechanical documentation change; the only multi-voice medium/low row, so the only row the tail sweep selects"
+    },
+    {
+      "cycle": 2,
+      "issue": "The docs do not say that a malformed nearest project config now stops the walk, so a broken nested file also hides the parent's denies and asks. Add one sentence to the subdirectory lookup section.",
+      "severity": "medium",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
     }
   ]
 }
