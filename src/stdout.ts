@@ -14,10 +14,10 @@ interface SocketWithHandle extends Socket {
 // blocking the write forever. Uses an unofficial but stable Node internal
 // (net.Socket's handle); best-effort - if it ever stops working, the loop
 // below silently degrades to the pre-existing (blocking) behavior.
-let stdoutNonBlocking = false;
+let nonBlockingAttempted = false;
 function ensureStdoutNonBlocking(): void {
-  if (stdoutNonBlocking) return;
-  stdoutNonBlocking = true;
+  if (nonBlockingAttempted) return;
+  nonBlockingAttempted = true;
   try {
     (new Socket({ fd: 1 }) as SocketWithHandle)._handle?.setBlocking(false);
   } catch {
