@@ -1,6 +1,6 @@
 {
-  "phase": "build",
-  "next_phase": "build",
+  "phase": "done",
+  "next_phase": "done",
   "schema_version": 1,
   "batch": {
     "id": "202612132258",
@@ -276,7 +276,7 @@
       }
     ]
   },
-  "prd": "00115-fix-npm-package-files-list-v1.md",
+  "prd": "00117-fix-readme-npx-eval-command-v1.md",
   "catchup_mode": "run",
   "doubt_reviewer": "codex",
   "consensus_engine": "legacy",
@@ -284,9 +284,9 @@
   "rework_cap": 2,
   "lane": "solo",
   "lane_reason": "no_production_code",
-  "lane_effective": "full",
-  "tasks_total": 0,
-  "tasks_completed": 0,
+  "lane_effective": "solo",
+  "tasks_total": 2,
+  "tasks_completed": 2,
   "cycle": 1,
   "applied_review_batches": [
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00090-gate-exec-flags-on-always-allowed-tools-v1-review-1.md::decision-gate",
@@ -324,7 +324,9 @@
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00115-fix-npm-package-files-list-v1-review-1.md::decision-gate",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00115-fix-npm-package-files-list-v1-review-1.md::tail-sweep"
   ],
-  "phases_completed": [],
+  "phases_completed": [
+    "review"
+  ],
   "replan_count": 0,
   "catchup_probe": {
     "batch_id": "202612132258",
@@ -332,5 +334,57 @@
     "engram": "ok",
     "checked_at": "2026-12-14T05:40:23Z"
   },
-  "contract_card": "step: PRD 00115 finalized and moved to done/. Batch 202612132258 continues (16 PRDs done so far).\ninvariants: phase/next_phase are \"build\" for the next PRD - start fresh at build-gate Phase 0 (selection).\nnext: run Phase 0 selection (autopilot enter) - next candidate per `autopilot select` is 00117-fix-readme-npx-eval-command-v1.md from backlog/."
+  "contract_card": "step: PRD 00115 finalized and moved to done/. Batch 202612132258 continues (16 PRDs done so far).\ninvariants: phase/next_phase are \"build\" for the next PRD - start fresh at build-gate Phase 0 (selection).\nnext: run Phase 0 selection (autopilot enter) - next candidate per `autopilot select` is 00117-fix-readme-npx-eval-command-v1.md from backlog/.",
+  "prd_budget_since": "2026-12-23T19:37:53Z",
+  "design_mode": "skip",
+  "work_start_sha": "f56212b0df11c82121f87f2cc9735938ffcb88fa",
+  "repo_root": "/Users/bob/git/src/github.com/buvis/claude-warden",
+  "tasks": [
+    {
+      "name": "Replace the five command strings - Acceptance: rg -n \"npx @buvis/claude-warden\" README.md docs/guide returns nothing.",
+      "id": "1",
+      "status": "completed",
+      "usage_at_start": 120708,
+      "calls_at_start": 12,
+      "started_at": 1798054711,
+      "attempts": [
+        {
+          "attempt": 1,
+          "model": "sonnet",
+          "outcome": "completed",
+          "review_cycle": null,
+          "cause": null,
+          "implementor": "orchestrator",
+          "preflight_outcome": null,
+          "pipeline": "solo"
+        }
+      ],
+      "usage_at_done": 124564,
+      "calls_at_done": 20,
+      "done_at": 1798054747
+    },
+    {
+      "name": "Run the four README examples with node dist/cli.cjs (depends on: previous task) - Acceptance: outputs match the README comments.",
+      "id": "2",
+      "status": "completed",
+      "usage_at_start": 124859,
+      "calls_at_start": 21,
+      "started_at": 1798054750,
+      "attempts": [
+        {
+          "attempt": 1,
+          "model": "sonnet",
+          "outcome": "completed",
+          "review_cycle": null,
+          "cause": null,
+          "implementor": "orchestrator",
+          "preflight_outcome": null,
+          "pipeline": "solo"
+        }
+      ],
+      "usage_at_done": 128168,
+      "calls_at_done": 28,
+      "done_at": 1798054784
+    }
+  ]
 }
