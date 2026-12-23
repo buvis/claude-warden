@@ -46,6 +46,10 @@ function emitDeny(reason: string, output: HookOutput): never {
   }
 }
 
+function isUnattended(): boolean {
+  return process.env.WARDEN_UNATTENDED === 'true' || process.env.WARDEN_UNATTENDED === '1';
+}
+
 function tooDeepDenyReason(command: string): string {
   const truncated = command.length > 80 ? command.slice(0, 77) + '...' : command;
   return `BLOCKED: '${truncated}' nests deeper than the parser's depth cap; it cannot be evaluated, so yolo and skip-permissions cannot allow it.`;
@@ -341,10 +345,7 @@ async function main() {
   // and `deny` are untouched, so warden's catch is preserved; allowlist any
   // safe command (warden.yaml / `/warden:allow`) so it resolves to `allow` and
   // is permitted even here.
-  if (
-    result.decision === 'ask'
-    && (process.env.WARDEN_UNATTENDED === 'true' || process.env.WARDEN_UNATTENDED === '1')
-  ) {
+  if (result.decision === 'ask' && isUnattended()) {
     result = {
       ...result,
       decision: 'deny',
@@ -410,7 +411,7 @@ async function main() {
 
 main().catch((err) => {
   const msg = `[warden] fatal: ${err?.message ?? err}`;
-  if (process.env.WARDEN_UNATTENDED === 'true' || process.env.WARDEN_UNATTENDED === '1') {
+  if (isUnattended()) {
     const reason = `${msg} [unattended: ask not answerable, denied - allowlist to permit]`;
     const output: HookOutput = {
       hookSpecificOutput: {
