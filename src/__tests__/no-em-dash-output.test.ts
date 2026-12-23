@@ -10,25 +10,23 @@ const HOOK_BIN = resolve(__dirname, '../../dist/index.cjs');
 
 const EM_DASH = '\u2014';
 
-function cliWithEnv(env: Record<string, string>, ...args: string[]): { stdout: string; stderr: string; exitCode: number } {
-  const result = spawnSync(process.execPath, [CLI_BIN, ...args], {
+function runNode(env: Record<string, string>, argv: string[], input?: string): { stdout: string; stderr: string; exitCode: number } {
+  const result = spawnSync(process.execPath, argv, {
     encoding: 'utf-8',
     timeout: 5000,
     stdio: ['pipe', 'pipe', 'pipe'],
     env: { ...process.env, ...env },
+    ...(input !== undefined ? { input } : {}),
   });
   return { stdout: result.stdout ?? '', stderr: result.stderr ?? '', exitCode: result.status ?? 1 };
 }
 
+function cliWithEnv(env: Record<string, string>, ...args: string[]): { stdout: string; stderr: string; exitCode: number } {
+  return runNode(env, [CLI_BIN, ...args]);
+}
+
 function hookWithEnv(env: Record<string, string>, input: unknown): { stdout: string; stderr: string; exitCode: number } {
-  const result = spawnSync(process.execPath, [HOOK_BIN], {
-    encoding: 'utf-8',
-    timeout: 5000,
-    input: JSON.stringify(input),
-    stdio: ['pipe', 'pipe', 'pipe'],
-    env: { ...process.env, ...env },
-  });
-  return { stdout: result.stdout ?? '', stderr: result.stderr ?? '', exitCode: result.status ?? 1 };
+  return runNode(env, [HOOK_BIN], JSON.stringify(input));
 }
 
 function makeAuditEntry(ts: string, cmd: string, command: string, args: string[], decision: 'ask' | 'deny'): string {
@@ -160,7 +158,8 @@ function findEmDashViolations(file: string, content: string): string[] {
         ts.isNoSubstitutionTemplateLiteral(node) ||
         ts.isTemplateHead(node) ||
         ts.isTemplateMiddle(node) ||
-        ts.isTemplateTail(node)) &&
+        ts.isTemplateTail(node) ||
+        ts.isRegularExpressionLiteral(node)) &&
       node.text.includes(EM_DASH)
     ) {
       const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
