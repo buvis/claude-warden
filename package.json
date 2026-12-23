@@ -31,12 +31,11 @@
   "files": [
     "dist",
     ".claude-plugin",
-    ".claude",
     ".github/hooks",
     ".codex",
     "hooks",
     "config",
-    "marketplace.json",
+    "commands",
     "README.md",
     "LICENSE"
   ],
