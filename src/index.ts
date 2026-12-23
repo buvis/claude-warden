@@ -379,6 +379,17 @@ async function main() {
 
 main().catch((err) => {
   const msg = `[warden] fatal: ${err?.message ?? err}`;
+  if (process.env.WARDEN_UNATTENDED === 'true' || process.env.WARDEN_UNATTENDED === '1') {
+    const reason = `${msg} [unattended: ask not answerable, denied - allowlist to permit]`;
+    const output: HookOutput = {
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: reason,
+      },
+    };
+    emitDeny(reason, output);
+  }
   process.stderr.write(`${msg}\n`);
   const output = {
     hookSpecificOutput: {
