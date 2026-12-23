@@ -55,6 +55,7 @@
 - **private-paths**: `rg`/`grep` no longer fail open on a long value flag outside the recognized vocabulary (`--type`, `--max-count`, `--context`/`--after-context`/`--before-context`, `--replace`, `--threads`, `--max-depth`); `--files` is detected only at an actual flag position instead of anywhere in the args, so it can't be misread from another flag's value; `tree`/`find`/`ls` keep their existence-filtered fallback check instead of inheriting `rg`/`fd`/`grep`'s length-based one
 - **private-paths**: `rg`, `fd` and `grep -r` run above a private root now ask when a flag takes the next word as its value (`rg -nA 3 pat`, `rg --color never pat`, `fd -He md pat`) or when warden does not know the flag, instead of reading the pattern as a search folder and allowing; `rg --files -l <pattern>`, `fd -C<private dir>` and `fd -C <dir> <pattern> <path that leads into a private root>` now ask too
 - **evaluator**: a user's own matching `allow` argPattern exception now survives a same-command project `ask`/`deny` pattern (previously the project pattern could fall back to the rule's `default` and discard the user's exception outright)
+- **audit**: bound the size of one audit line and rotate the log under a lock, so parallel hooks no longer lose the history
 
 ## [0.14.2] - 2026-12-10
 
