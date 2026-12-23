@@ -4497,6 +4497,20 @@ function dropHeredocsIfMultiple(input, commands) {
     for (const cmd of commands) delete cmd.heredoc;
   }
 }
+function maxNestingDepth(input) {
+  let depth = 0;
+  let max = 0;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (ch === "(" || ch === "{" || ch === "[") {
+      depth++;
+      if (depth > max) max = depth;
+    } else if (ch === ")" || ch === "}" || ch === "]") {
+      depth = depth > 0 ? depth - 1 : 0;
+    }
+  }
+  return max;
+}
 function parseCommand(input) {
   if (!input || !input.trim()) {
     return {
@@ -4507,8 +4521,17 @@ function parseCommand(input) {
       chainAssignments: /* @__PURE__ */ new Map()
     };
   }
+  if (maxNestingDepth(input) > MAX_NESTING_DEPTH) {
+    return TOO_DEEP_RESULT;
+  }
   const preprocessed = preprocessPathParentheses(input);
-  const ast = parse(preprocessed);
+  let ast;
+  try {
+    ast = parse(preprocessed);
+  } catch (err) {
+    if (err instanceof RangeError) return TOO_DEEP_RESULT;
+    throw err;
+  }
   if (ast.errors?.length) {
     return {
       commands: [],
@@ -4524,26 +4547,31 @@ function parseCommand(input) {
     subshellCommands: [],
     chainAssignments: /* @__PURE__ */ new Map()
   };
-  for (const stmt of ast.commands) {
-    const before = result.commands.length;
-    walkNode(stmt, result);
-    if (result.commands.length === before && typeof stmt.pos === "number" && typeof stmt.end === "number") {
-      const slice = preprocessed.slice(stmt.pos, stmt.end);
-      const bareWrites = bareRedirectTargets(slice);
-      const bareReads = bareReadRedirectTargets(slice);
-      if (bareWrites.length > 0 || bareReads.length > 0) {
-        const synthetic = {
-          command: "",
-          originalCommand: "",
-          args: [],
-          envPrefixes: [],
-          raw: [...bareWrites, ...bareReads].join(" ")
-        };
-        if (bareWrites.length > 0) synthetic.writeRedirects = bareWrites;
-        if (bareReads.length > 0) synthetic.readRedirects = bareReads;
-        result.commands.push(synthetic);
+  try {
+    for (const stmt of ast.commands) {
+      const before = result.commands.length;
+      walkNode(stmt, result);
+      if (result.commands.length === before && typeof stmt.pos === "number" && typeof stmt.end === "number") {
+        const slice = preprocessed.slice(stmt.pos, stmt.end);
+        const bareWrites = bareRedirectTargets(slice);
+        const bareReads = bareReadRedirectTargets(slice);
+        if (bareWrites.length > 0 || bareReads.length > 0) {
+          const synthetic = {
+            command: "",
+            originalCommand: "",
+            args: [],
+            envPrefixes: [],
+            raw: [...bareWrites, ...bareReads].join(" ")
+          };
+          if (bareWrites.length > 0) synthetic.writeRedirects = bareWrites;
+          if (bareReads.length > 0) synthetic.readRedirects = bareReads;
+          result.commands.push(synthetic);
+        }
       }
     }
+  } catch (err) {
+    if (err instanceof RangeError) return TOO_DEEP_RESULT;
+    throw err;
   }
   dropHeredocsIfMultiple(input, result.commands);
   return {
@@ -4556,7 +4584,7 @@ function parseCommand(input) {
     incompleteNodeTypes: result.incompleteNodeTypes
   };
 }
-var import_path, import_os, NO_COMMAND_NODE_TYPES, VAR_REF_REGEX, KNOWN_VALUELESS_LONG_FLAGS, KNOWN_VALUE_TAKING_LONG_FLAGS, KNOWN_VALUE_TAKING_SHORT_FLAGS;
+var import_path, import_os, NO_COMMAND_NODE_TYPES, VAR_REF_REGEX, KNOWN_VALUELESS_LONG_FLAGS, KNOWN_VALUE_TAKING_LONG_FLAGS, KNOWN_VALUE_TAKING_SHORT_FLAGS, MAX_NESTING_DEPTH, TOO_DEEP_RESULT;
 var init_parser2 = __esm({
   "src/parser.ts"() {
     "use strict";
@@ -4571,6 +4599,15 @@ var init_parser2 = __esm({
     KNOWN_VALUELESS_LONG_FLAGS = /* @__PURE__ */ new Set(["--norc", "--noprofile", "--login"]);
     KNOWN_VALUE_TAKING_LONG_FLAGS = /* @__PURE__ */ new Set(["--rcfile", "--init-file"]);
     KNOWN_VALUE_TAKING_SHORT_FLAGS = /* @__PURE__ */ new Set(["-o", "+o", "-O", "+O"]);
+    MAX_NESTING_DEPTH = 200;
+    TOO_DEEP_RESULT = {
+      commands: [],
+      hasSubshell: false,
+      subshellCommands: [],
+      parseError: true,
+      chainAssignments: /* @__PURE__ */ new Map(),
+      tooDeep: true
+    };
   }
 });
 

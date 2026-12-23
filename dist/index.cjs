@@ -4508,6 +4508,20 @@ function dropHeredocsIfMultiple(input, commands) {
     for (const cmd of commands) delete cmd.heredoc;
   }
 }
+function maxNestingDepth(input) {
+  let depth = 0;
+  let max = 0;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (ch === "(" || ch === "{" || ch === "[") {
+      depth++;
+      if (depth > max) max = depth;
+    } else if (ch === ")" || ch === "}" || ch === "]") {
+      depth = depth > 0 ? depth - 1 : 0;
+    }
+  }
+  return max;
+}
 function parseCommand(input) {
   if (!input || !input.trim()) {
     return {
@@ -4518,8 +4532,17 @@ function parseCommand(input) {
       chainAssignments: /* @__PURE__ */ new Map()
     };
   }
+  if (maxNestingDepth(input) > MAX_NESTING_DEPTH) {
+    return TOO_DEEP_RESULT;
+  }
   const preprocessed = preprocessPathParentheses(input);
-  const ast = parse(preprocessed);
+  let ast;
+  try {
+    ast = parse(preprocessed);
+  } catch (err) {
+    if (err instanceof RangeError) return TOO_DEEP_RESULT;
+    throw err;
+  }
   if (ast.errors?.length) {
     return {
       commands: [],
@@ -4535,26 +4558,31 @@ function parseCommand(input) {
     subshellCommands: [],
     chainAssignments: /* @__PURE__ */ new Map()
   };
-  for (const stmt of ast.commands) {
-    const before = result.commands.length;
-    walkNode(stmt, result);
-    if (result.commands.length === before && typeof stmt.pos === "number" && typeof stmt.end === "number") {
-      const slice = preprocessed.slice(stmt.pos, stmt.end);
-      const bareWrites = bareRedirectTargets(slice);
-      const bareReads = bareReadRedirectTargets(slice);
-      if (bareWrites.length > 0 || bareReads.length > 0) {
-        const synthetic = {
-          command: "",
-          originalCommand: "",
-          args: [],
-          envPrefixes: [],
-          raw: [...bareWrites, ...bareReads].join(" ")
-        };
-        if (bareWrites.length > 0) synthetic.writeRedirects = bareWrites;
-        if (bareReads.length > 0) synthetic.readRedirects = bareReads;
-        result.commands.push(synthetic);
+  try {
+    for (const stmt of ast.commands) {
+      const before = result.commands.length;
+      walkNode(stmt, result);
+      if (result.commands.length === before && typeof stmt.pos === "number" && typeof stmt.end === "number") {
+        const slice = preprocessed.slice(stmt.pos, stmt.end);
+        const bareWrites = bareRedirectTargets(slice);
+        const bareReads = bareReadRedirectTargets(slice);
+        if (bareWrites.length > 0 || bareReads.length > 0) {
+          const synthetic = {
+            command: "",
+            originalCommand: "",
+            args: [],
+            envPrefixes: [],
+            raw: [...bareWrites, ...bareReads].join(" ")
+          };
+          if (bareWrites.length > 0) synthetic.writeRedirects = bareWrites;
+          if (bareReads.length > 0) synthetic.readRedirects = bareReads;
+          result.commands.push(synthetic);
+        }
       }
     }
+  } catch (err) {
+    if (err instanceof RangeError) return TOO_DEEP_RESULT;
+    throw err;
   }
   dropHeredocsIfMultiple(input, result.commands);
   return {
@@ -4567,7 +4595,7 @@ function parseCommand(input) {
     incompleteNodeTypes: result.incompleteNodeTypes
   };
 }
-var import_path, import_os, NO_COMMAND_NODE_TYPES, VAR_REF_REGEX, KNOWN_VALUELESS_LONG_FLAGS, KNOWN_VALUE_TAKING_LONG_FLAGS, KNOWN_VALUE_TAKING_SHORT_FLAGS;
+var import_path, import_os, NO_COMMAND_NODE_TYPES, VAR_REF_REGEX, KNOWN_VALUELESS_LONG_FLAGS, KNOWN_VALUE_TAKING_LONG_FLAGS, KNOWN_VALUE_TAKING_SHORT_FLAGS, MAX_NESTING_DEPTH, TOO_DEEP_RESULT;
 var init_parser2 = __esm({
   "src/parser.ts"() {
     "use strict";
@@ -4582,6 +4610,15 @@ var init_parser2 = __esm({
     KNOWN_VALUELESS_LONG_FLAGS = /* @__PURE__ */ new Set(["--norc", "--noprofile", "--login"]);
     KNOWN_VALUE_TAKING_LONG_FLAGS = /* @__PURE__ */ new Set(["--rcfile", "--init-file"]);
     KNOWN_VALUE_TAKING_SHORT_FLAGS = /* @__PURE__ */ new Set(["-o", "+o", "-O", "+O"]);
+    MAX_NESTING_DEPTH = 200;
+    TOO_DEEP_RESULT = {
+      commands: [],
+      hasSubshell: false,
+      subshellCommands: [],
+      parseError: true,
+      chainAssignments: /* @__PURE__ */ new Map(),
+      tooDeep: true
+    };
   }
 });
 
@@ -13548,6 +13585,10 @@ function quoted(paths) {
 function breachReason(resolved, roots) {
   return `BLOCKED: autopilot write-scope fence: '${resolved}' is outside the allowed scope (${quoted(roots)}). Write inside the session's repo, its docs/dev/tmp, or a temp dir; add a root via ${EXTRA_ROOTS_VAR}, or set ${KILL_SWITCH}=off to disarm.`;
 }
+function tooDeepReason(command) {
+  const truncated = command.length > 80 ? command.slice(0, 77) + "..." : command;
+  return `BLOCKED: autopilot write-scope fence: '${truncated}' nests deeper than the parser's depth cap; it cannot be scope-checked and is refused.`;
+}
 function unresolvableReason(target, command, roots) {
   return `BLOCKED: autopilot write-scope fence: cannot resolve the write target '${target}' of \`${command}\` (shell expression, unset variable, ~user, or a directory change the fence could not follow); use a literal path inside the allowed scope (${quoted(roots)}), or set ${KILL_SWITCH}=off to disarm.`;
 }
@@ -13619,6 +13660,7 @@ function writeScopeDeny(command, cwd, env = process.env) {
   if (!state.armed) return null;
   const { parseCommand: parseCommand2 } = (init_parser2(), __toCommonJS(parser_exports));
   const parsed = parseCommand2(command);
+  if (parsed.tooDeep) return tooDeepReason(command);
   if (parsed.parseError) return null;
   return writeScopeBreach(parsed.commands, state.roots, sessionCwd, env, parsed.chainAssignments);
 }
@@ -17196,6 +17238,17 @@ ${systemMessage}` : systemMessage;
 }
 main().catch((err) => {
   const msg = `[warden] fatal: ${err?.message ?? err}`;
+  if (process.env.WARDEN_UNATTENDED === "true" || process.env.WARDEN_UNATTENDED === "1") {
+    const reason = `${msg} [unattended: ask not answerable, denied - allowlist to permit]`;
+    const output2 = {
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: reason
+      }
+    };
+    emitDeny(reason, output2);
+  }
   process.stderr.write(`${msg}
 `);
   const output = {
