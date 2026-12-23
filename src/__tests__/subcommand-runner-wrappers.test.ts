@@ -697,4 +697,50 @@ describe('transparent command-runner bypass (PRD 00023)', () => {
       expect(result.reason).toContain('could not be resolved safely');
     });
   });
+
+  describe('a too-deep inner shell -c body fails safe instead of falling back to the shell itself (D1)', () => {
+    // 10000 levels of nested `if true; then ... fi` reliably throws a
+    // RangeError in unbash's AST recursion when parsed directly in-process
+    // (measured directly against parseCommand: 5000 still parses cleanly,
+    // 10000+ reliably overflows to tooDeep/parseError).
+    const TOO_DEEP_INNER = `${'if true; then '.repeat(10000)}echo hi${'; fi'.repeat(10000)}`;
+
+    it('xargs sh -c "<too-deep inner>" asks, not the bare-sh decision', () => {
+      const wrapped = eval_(`xargs sh -c "${TOO_DEEP_INNER}"`);
+      expect(wrapped.decision).toBe('ask');
+      expect(wrapped.reason).toContain('could not be resolved safely');
+
+      const bareSh = eval_('xargs sh');
+      expect(wrapped.decision === bareSh.decision && wrapped.reason === bareSh.reason).toBe(false);
+    });
+
+    it('timeout 5 sh -c "<too-deep inner>" asks, not the bare-sh decision', () => {
+      const wrapped = eval_(`timeout 5 sh -c "${TOO_DEEP_INNER}"`);
+      expect(wrapped.decision).toBe('ask');
+      expect(wrapped.reason).toContain('could not be resolved safely');
+
+      const bareSh = eval_('timeout 5 sh');
+      expect(wrapped.decision === bareSh.decision && wrapped.reason === bareSh.reason).toBe(false);
+    });
+
+    it('watch\'s own joined-string reparse already fails safe on a too-deep body (contrast, no fix needed here)', () => {
+      // watch (without -x) joins its args into one string and reparses it
+      // (the singleStringArg path) - this is the already-correct sibling
+      // behavior this task's fix must match, not change.
+      const result = eval_(`watch "${TOO_DEEP_INNER}"`);
+      expect(result.decision).toBe('ask');
+      expect(result.reason).toContain('could not be resolved safely');
+    });
+
+    it('xargs sh -c "<safe, parseable inner>" still evaluates the inner command, no regression', () => {
+      // Not too deep: a plain, cleanly parseable inner body. Using a
+      // sudo payload (as the existing "still unwraps ... behind xargs"
+      // tests above already do for bash) proves the wrapper judges the
+      // inner content itself, not sh as an opaque command - a wrong
+      // implementation that always falls back to judging sh would ask
+      // or allow here instead of denying.
+      const result = eval_('xargs sh -c "sudo rm -rf /"');
+      expect(result.decision).toBe('deny');
+    });
+  });
 });
