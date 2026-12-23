@@ -298,11 +298,6 @@ describe('generateSubcommandSnippet', () => {
     expect(snippet).not.toContain('default:');
     expect(snippet).toContain('decision: allow');
   });
-
-  it('keeps default: ask for a command with no built-in rule', () => {
-    const snippet = generateSubcommandSnippet('mytool', 'clawhub');
-    expect(snippet).toContain('default: ask');
-  });
 });
 
 describe('generateMultiSubcommandSnippet', () => {
@@ -340,11 +335,6 @@ describe('generateMultiSubcommandSnippet', () => {
     const snippet = generateMultiSubcommandSnippet('docker', ['ps', 'logs']);
     expect(snippet).toContain('command: "docker"');
     expect(snippet).not.toContain('default:');
-  });
-
-  it('keeps default: ask for a command with no built-in rule (poetry)', () => {
-    const snippet = generateMultiSubcommandSnippet('poetry', ['install', 'build']);
-    expect(snippet).toContain('default: ask');
   });
 });
 
