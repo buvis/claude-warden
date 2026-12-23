@@ -146,10 +146,15 @@ export function formatSystemMessage(
 
   if (decision === 'ask') {
     // Compact 1-line reason - use resolved name if available
-    const parts = relevant.map(d => {
+    const seenReasons = new Set<string>();
+    const parts: string[] = [];
+    for (const d of relevant) {
+      const key = JSON.stringify([d.command, displayReason(d)]);
+      if (seenReasons.has(key)) continue;
+      seenReasons.add(key);
       const displayName = d.resolvedFrom ? `${d.command} (via ${d.resolvedFrom})` : d.command;
-      return `${displayName}: ${displayReason(d)}`;
-    });
+      parts.push(`${displayName}: ${displayReason(d)}`);
+    }
     const cmds = [...new Set(relevant.map(d => d.command))];
     const allowHint = cmds.length === 1 ? `/warden:allow ${cmds[0]}` : '/warden:allow';
     const body = parts.length > 0 ? parts.join('; ') : (fallbackReason || '');
@@ -157,7 +162,10 @@ export function formatSystemMessage(
 
     // Verbose help in systemMessage - use resolved command name for allow hints
     const helpLines: string[] = ['To auto-allow, add to ~/.claude/warden.yaml:'];
+    const advisedCmds = new Set<string>();
     for (const d of relevant) {
+      if (advisedCmds.has(d.command)) continue;
+      advisedCmds.add(d.command);
       helpLines.push(`- Allow all \`${d.command}\` → \`/warden:allow ${d.command}\``);
       if (d.args.length > 0) {
         const sub = d.args[0];
