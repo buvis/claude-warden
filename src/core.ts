@@ -25,6 +25,7 @@ export function wardenEvalWithConfig(command: string, config: WardenConfig, cwd?
       ...result,
       decision: 'ask',
       reason: USER_CONFIG_FAILED_REASON,
+      rawReason: USER_CONFIG_FAILED_REASON,
     };
   }
   return result;

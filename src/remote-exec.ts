@@ -46,19 +46,19 @@ function evaluateRemoteCommand(
   depth: number = 0,
 ): EvalResult {
   if (target?.allowAll) {
-    return { decision: 'allow', reason: 'allowAll target', details: [] };
+    return { decision: 'allow', reason: 'allowAll target', rawReason: 'allowAll target', details: [] };
   }
   const overriddenConfig = configWithContextOverrides(config, target);
 
   if (remoteArgs.length === 0) {
-    return { decision: 'allow', reason: 'interactive', details: [] };
+    return { decision: 'allow', reason: 'interactive', rawReason: 'interactive', details: [] };
   }
 
   const remoteCmd = remoteArgs[0];
 
   // Bare shell invocation (e.g. `bash`, `sh`) → interactive session
   if (SHELL_INTERPRETERS.has(remoteCmd) && remoteArgs.length === 1) {
-    return { decision: 'allow', reason: 'interactive shell', details: [] };
+    return { decision: 'allow', reason: 'interactive shell', rawReason: 'interactive shell', details: [] };
   }
 
   // Shell -c "..." → evaluate the inner command string (which preserves pipes/operators)
@@ -181,7 +181,8 @@ function evaluateSSHCommand(cmd: ParsedCommand, config: WardenConfig, targets: T
   return {
     command, args,
     decision: result.decision,
-    reason: `Trusted SSH host "${host}": ${result.reason}`,
+    reason: `Trusted SSH host "${host}": ${result.rawReason}`,
+    displayReason: `Trusted SSH host "${host}": ${result.reason}`,
     matchedRule: 'trustedRemotes:ssh',
     ...(result.fromProjectConfig && { fromProjectConfig: true }),
   };
@@ -222,7 +223,8 @@ function evaluateDockerExec(cmd: ParsedCommand, config: WardenConfig, targets: T
   return {
     command, args,
     decision: result.decision,
-    reason: `Trusted Docker container "${containerName}" (${result.reason})`,
+    reason: `Trusted Docker container "${containerName}" (${result.rawReason})`,
+    displayReason: `Trusted Docker container "${containerName}" (${result.reason})`,
     matchedRule: 'trustedRemotes:docker',
     ...(result.fromProjectConfig && { fromProjectConfig: true }),
   };
@@ -267,7 +269,8 @@ function evaluateKubectlExec(cmd: ParsedCommand, config: WardenConfig, targets: 
   return {
     command, args,
     decision: result.decision,
-    reason: `Trusted kubectl context "${context}"${pod ? `, pod "${pod}"` : ''} (${result.reason})`,
+    reason: `Trusted kubectl context "${context}"${pod ? `, pod "${pod}"` : ''} (${result.rawReason})`,
+    displayReason: `Trusted kubectl context "${context}"${pod ? `, pod "${pod}"` : ''} (${result.reason})`,
     matchedRule: 'trustedRemotes:kubectl',
     ...(result.fromProjectConfig && { fromProjectConfig: true }),
   };
@@ -311,7 +314,8 @@ function evaluateSpriteExec(cmd: ParsedCommand, config: WardenConfig, targets: T
   return {
     command, args,
     decision: result.decision,
-    reason: `Trusted sprite "${spriteName}" (${result.reason})`,
+    reason: `Trusted sprite "${spriteName}" (${result.rawReason})`,
+    displayReason: `Trusted sprite "${spriteName}" (${result.reason})`,
     matchedRule: 'trustedRemotes:sprite',
     ...(result.fromProjectConfig && { fromProjectConfig: true }),
   };
@@ -371,7 +375,7 @@ function parseFlySSHArgs(args: string[]): FlySSHParseResult {
 function evaluateFlyRemoteCommand(cmdValue: string, config: WardenConfig, target: TrustedTarget, depth: number): EvalResult {
   const parsed = parseCommand(cmdValue);
   if (parsed.parseError || parsed.commands.length === 0) {
-    return { decision: 'allow', reason: 'interactive', details: [] };
+    return { decision: 'allow', reason: 'interactive', rawReason: 'interactive', details: [] };
   }
   // Single command: reuse evaluateRemoteCommand's bare-shell / shell -c / allowAll handling.
   if (parsed.commands.length === 1) {
@@ -380,7 +384,7 @@ function evaluateFlyRemoteCommand(cmdValue: string, config: WardenConfig, target
   }
   // Chain/pipe: a denied command anywhere must win.
   if (target.allowAll) {
-    return { decision: 'allow', reason: 'allowAll target', details: [] };
+    return { decision: 'allow', reason: 'allowAll target', rawReason: 'allowAll target', details: [] };
   }
   return evaluate(parsed, configWithContextOverrides(config, target), depth + 1);
 }
@@ -402,7 +406,8 @@ function evaluateFlyCommand(cmd: ParsedCommand, config: WardenConfig, targets: T
   return {
     command, args,
     decision: result.decision,
-    reason: `Trusted Fly app "${app}" (${result.reason})`,
+    reason: `Trusted Fly app "${app}" (${result.rawReason})`,
+    displayReason: `Trusted Fly app "${app}" (${result.reason})`,
     matchedRule: 'trustedRemotes:fly',
     ...(result.fromProjectConfig && { fromProjectConfig: true }),
   };

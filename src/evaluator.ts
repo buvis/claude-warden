@@ -64,11 +64,11 @@ const MAX_RECURSION_DEPTH = 10;
 
 export function evaluate(parsed: ParseResult, config: WardenConfig, depth: number = 0, cwd?: string, inheritedPathTampered: boolean = false): EvalResult {
   if (depth > MAX_RECURSION_DEPTH) {
-    return { decision: 'ask', reason: 'too many nested commands', details: [] };
+    return { decision: 'ask', reason: 'too many nested commands', rawReason: 'too many nested commands', details: [] };
   }
 
   if (parsed.parseError) {
-    return { decision: 'ask', reason: 'unparseable command', details: [] };
+    return { decision: 'ask', reason: 'unparseable command', rawReason: 'unparseable command', details: [] };
   }
 
   if (parsed.incomplete) {
@@ -76,7 +76,7 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
     const reason = types && types.length
       ? `unrecognized shell construct: ${types.join(', ')}`
       : 'unrecognized shell construct';
-    return { decision: 'ask', reason, details: [] };
+    return { decision: 'ask', reason, rawReason: reason, details: [] };
   }
 
   // Autopilot write-scope fence: armed by CLAUDE_UNATTENDED=1 only. Checked
@@ -88,7 +88,7 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
   const scope = writeScopeState(sessionCwd);
   if (scope.armed) {
     const breach = writeScopeBreach(parsed.commands, scope.roots, sessionCwd, process.env, parsed.chainAssignments);
-    if (breach) return { decision: 'deny', reason: breach, details: [] };
+    if (breach) return { decision: 'deny', reason: breach, rawReason: breach, details: [] };
   }
 
   // Computed before the substitution loop: `PATH=/x; echo $(mytool)` runs the
@@ -101,19 +101,31 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
       const subParsed = parseCommand(subCmd);
       const subResult = evaluate(subParsed, config, depth + 1, cwd, pathTampered);
       if (subResult.decision === 'deny') {
-        return { decision: 'deny', reason: `Subshell command: ${subResult.reason}`, details: subResult.details };
+        return {
+          decision: 'deny',
+          reason: `Subshell command: ${subResult.reason}`,
+          rawReason: `Subshell command: ${subResult.rawReason}`,
+          details: subResult.details,
+          ...(subResult.fromProjectConfig && { fromProjectConfig: true }),
+        };
       }
       if (subResult.decision === 'ask') {
-        return { decision: 'ask', reason: `Subshell command: ${subResult.reason}`, details: subResult.details };
+        return {
+          decision: 'ask',
+          reason: `Subshell command: ${subResult.reason}`,
+          rawReason: `Subshell command: ${subResult.rawReason}`,
+          details: subResult.details,
+          ...(subResult.fromProjectConfig && { fromProjectConfig: true }),
+        };
       }
     }
   } else if (parsed.hasSubshell && parsed.subshellCommands.length === 0 && config.askOnSubshell) {
     // Unparseable subshell (heredocs, complex constructs) - fall back to ask
-    return { decision: 'ask', reason: 'contains subshell', details: [] };
+    return { decision: 'ask', reason: 'contains subshell', rawReason: 'contains subshell', details: [] };
   }
 
   if (parsed.commands.length === 0) {
-    return { decision: 'allow', reason: 'Empty command', details: [] };
+    return { decision: 'allow', reason: 'Empty command', rawReason: 'Empty command', details: [] };
   }
 
   const details: CommandEvalDetail[] = [];
@@ -129,6 +141,10 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
     return {
       decision: 'deny',
       reason: denied.map(d => `${d.command}: ${displayReason(d)}`).join('; '),
+      // The raw composite: each detail's own `.reason`, never displayReason(d).
+      // A wrapper building its own detail around this EvalResult reads this
+      // field, not `reason`, so `details[].reason` stays raw all the way up.
+      rawReason: denied.map(d => `${d.command}: ${d.reason}`).join('; '),
       details,
       // The join already redacts each project-sourced segment via displayReason;
       // `some` just marks the result when any segment was project-sourced.
@@ -141,12 +157,13 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
     return {
       decision: 'ask',
       reason: asked.map(d => `${d.command}: ${displayReason(d)}`).join('; '),
+      rawReason: asked.map(d => `${d.command}: ${d.reason}`).join('; '),
       details,
       ...(asked.some(d => d.fromProjectConfig) && { fromProjectConfig: true }),
     };
   }
 
-  return { decision: 'allow', reason: 'ok', details };
+  return { decision: 'allow', reason: 'ok', rawReason: 'ok', details };
 }
 
 /** Everything a decision layer needs. Built once per command in evaluateCommand. */
@@ -368,8 +385,13 @@ export function evaluateCommand(cmd: ParsedCommand, config: WardenConfig, depth:
     for (const token of tokens) {
       const name = matchesDangerousEnv(token);
       if (name) {
+        // Built-in warning text, never project-authored - drop any
+        // fromProjectConfig/displayReason carried by the pre-override result,
+        // or displayReason() would redact this warning into "project rule
+        // for X" and hide it from Copilot/eval/Claude.
+        const { fromProjectConfig: _unused, displayReason: _unusedDisplay, ...rest } = result;
         result = {
-          ...result,
+          ...rest,
           decision: 'ask',
           reason: `dangerous environment variable: ${name}`,
           matchedRule: 'dangerousEnvPrefix',

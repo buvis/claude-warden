@@ -80,7 +80,8 @@ function evaluateUvCommand(cmd: ParsedCommand, config: WardenConfig, depth: numb
   return {
     command, args,
     decision: result.decision,
-    reason: `uv run: ${result.reason}`,
+    reason: `uv run: ${result.rawReason}`,
+    displayReason: `uv run: ${result.reason}`,
     matchedRule: 'uv:run',
     ...(result.fromProjectConfig && { fromProjectConfig: true }),
   };
@@ -207,7 +208,8 @@ function evaluateXargsCommand(cmd: ParsedCommand, config: WardenConfig, depth: n
     command,
     args,
     decision: result.decision,
-    reason: `xargs subcommand "${subcommand.command}": ${result.reason}`,
+    reason: `xargs subcommand "${subcommand.command}": ${result.rawReason}`,
+    displayReason: `xargs subcommand "${subcommand.command}": ${result.reason}`,
     matchedRule: 'xargs:subcommand',
     ...(result.fromProjectConfig && { fromProjectConfig: true }),
   };
@@ -256,7 +258,13 @@ function judgeExecCommands(cmd: ParsedCommand, execCommands: ParsedCommand[], la
   for (const execCmd of execCommands) {
     const result = evaluate(asParseResult(execCmd), config, depth + 1, cwd, pathTampered);
     if (result.decision === 'allow') continue;
-    const detail: CommandEvalDetail = { command, args, decision: result.decision, reason: `${label}: ${result.reason}`, matchedRule: `${command}:exec`, ...(result.fromProjectConfig && { fromProjectConfig: true }) };
+    const detail: CommandEvalDetail = {
+      command, args, decision: result.decision,
+      reason: `${label}: ${result.rawReason}`,
+      displayReason: `${label}: ${result.reason}`,
+      matchedRule: `${command}:exec`,
+      ...(result.fromProjectConfig && { fromProjectConfig: true }),
+    };
     if (result.decision === 'deny') return detail;
     firstAsk ??= detail;
   }
@@ -331,6 +339,10 @@ function evaluatePkgRunnerSubcommand(cmd: ParsedCommand, config: WardenConfig, d
     ...(subResult.fromProjectConfig && { fromProjectConfig: true }),
   };
 }
+
+// evaluateCommand (used above via subResult) returns a CommandEvalDetail, not
+// an EvalResult - it has no rawReason/reason split, so this site is exempt
+// from the rawReason rule the EvalResult-returning sites below follow.
 
 // ─── Transparent command-runner recursive evaluation (command/env/time/timeout/nohup/nice/watch) ───
 
@@ -550,7 +562,8 @@ function evaluateRunnerCommand(cmd: ParsedCommand, spec: RunnerSpec, config: War
   return {
     command, args,
     decision: result.decision,
-    reason: `${command} "${innerName}": ${result.reason}`,
+    reason: `${command} "${innerName}": ${result.rawReason}`,
+    displayReason: `${command} "${innerName}": ${result.reason}`,
     matchedRule: `${command}:subcommand`,
     ...(result.fromProjectConfig && { fromProjectConfig: true }),
   };

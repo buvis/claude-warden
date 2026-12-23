@@ -201,6 +201,13 @@ export interface WardenConfig {
 export interface EvalResult {
   decision: Decision;
   reason: string;
+  /** The same composite as `reason`, built from each detail's raw `.reason`
+   *  instead of the display-redacted `displayReason(d)`. A wrapper (uv run,
+   *  xargs, find -exec, npx/bunx, command/env/time/timeout/nohup/nice/watch,
+   *  ssh/docker/kubectl/sprite/fly) that rebuilds its own `CommandEvalDetail`
+   *  around a nested `evaluate()` call must read `rawReason` for that detail's
+   *  own `.reason` field, so `details[].reason` stays raw all the way up. */
+  rawReason: string;
   details: CommandEvalDetail[];
   /** Set when every detail contributing to `reason` is project-config-sourced
    *  (see `CommandEvalDetail.fromProjectConfig`), so a wrapper that rebuilds
@@ -228,6 +235,13 @@ export interface CommandEvalDetail {
    *  from a user- or project-written one (not liftable; the user must remove
    *  their own entry). */
   matchedLayer?: 'user' | 'project' | 'default';
+  /** Precomputed display-safe text for a detail built by a wrapper around a
+   *  nested `evaluate()` result (see `EvalResult.rawReason`). When set,
+   *  `suggest.ts`'s `displayReason()` returns it verbatim instead of the
+   *  whole-string `fromProjectConfig` swap — the nested composite may mix a
+   *  raw user-rule segment with an already-redacted project-rule segment, and
+   *  a whole-string swap would discard the user segment. */
+  displayReason?: string;
 }
 
 export interface HookInput {

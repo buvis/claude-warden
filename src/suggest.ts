@@ -133,6 +133,7 @@ export interface FormattedMessage {
 }
 
 export function displayReason(d: CommandEvalDetail): string {
+  if (d.displayReason !== undefined) return d.displayReason;
   return d.fromProjectConfig ? `project rule for ${d.command}` : d.reason;
 }
 
