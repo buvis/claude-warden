@@ -1,7 +1,7 @@
 import { readFileSync, existsSync } from 'fs';
 import { parse as parseYaml } from 'yaml';
 import { homedir } from 'os';
-import { join } from 'path';
+import { join, dirname, resolve } from 'path';
 import type {
   WardenConfig, ConfigLayer, ConfigWarning, TrustedTarget,
   TrustedRemote, RemoteContext, TargetPolicy, PathPolicy, DatabasePolicy, EndpointPolicy,
@@ -95,6 +95,29 @@ const PROJECT_CONFIG_NAMES = [
   '.claude/warden.json',
 ];
 
+// Project config candidates, nearest first: every directory from cwd up to
+// the repository root (the nearest directory holding a `.git` dir or file).
+// Without a repository root only cwd is searched. The home directory is never
+// a candidate (its .claude/warden.* is the user config) and the walk never
+// goes above it.
+function projectConfigPaths(cwd: string): string[] {
+  const home = homedir();
+  const dirs: string[] = [];
+  let dir = resolve(cwd);
+  let foundRoot = false;
+  while (dir !== home) {
+    dirs.push(dir);
+    if (existsSync(join(dir, '.git'))) {
+      foundRoot = true;
+      break;
+    }
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return (foundRoot ? dirs : dirs.slice(0, 1)).flatMap(d => PROJECT_CONFIG_NAMES.map(n => join(d, n)));
+}
+
 const PROJECT_ALLOW_DROPPED_MESSAGE = 'project config cannot allow; entry ignored (use ~/.claude/warden.yaml or trustedProjects)';
 
 /** The shared allow-filter for a project-sourced ConfigLayer. Drops
@@ -182,7 +205,7 @@ export function loadConfig(cwd?: string): WardenConfig {
 
     const { found: userResult, failed: userConfigFailed } = findConfigFile(USER_CONFIG_PATHS, false);
     if (userConfigFailed) config.userConfigFailed = true;
-    const projectPaths = cwd ? PROJECT_CONFIG_NAMES.map(n => join(cwd, n)) : [];
+    const projectPaths = cwd ? projectConfigPaths(cwd) : [];
     const { found: workspaceResult } = findConfigFile(projectPaths, true);
 
     // Reset provenance to the user file before resolving the hatch: the
