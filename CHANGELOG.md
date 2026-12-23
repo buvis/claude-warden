@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- **copilot**: hide reason text from a project config in the Copilot hook and in warden eval, as the Claude hook already does
 - **hooks**: long or repeated commands no longer produce truncated JSON or repeated reason lines, and a deny still blocks if writing the answer fails
 - **config**: find the project warden.yaml from a subdirectory of the project, up to the repository root
 - **rules**: a user or project rule for a built-in always-allowed command (cat, ls) now takes effect
