@@ -13696,7 +13696,7 @@ function longestExistingAncestorRealpath(litAbsPath, hops = 0) {
 }
 function isMissingComponentError(err) {
   const code = err?.code;
-  return code === "ENOENT" || code === "ENOTDIR";
+  return code === "ENOENT" || code === "ENOTDIR" || code === "ENAMETOOLONG";
 }
 function classifyPath(candidate, cwd, config, env) {
   if (config.roots.length === 0) return "outside";
