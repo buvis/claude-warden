@@ -599,7 +599,7 @@ function evaluateRule(cmd: ParsedCommand, rule: CommandRule): CommandEvalDetail 
   // A user or project default caps a winning built-in pattern. Patterns the
   // user or project wrote are never capped here - except the tied-ask case above.
   if (
-    (winner?.fromBuiltin || winnerTiedWithBuiltinAsk) && rule.default !== undefined && !rule.defaultFromBuiltin &&
+    winner && (winner.fromBuiltin || winnerTiedWithBuiltinAsk) && rule.default !== undefined && !rule.defaultFromBuiltin &&
     DECISION_RANK[rule.default] > DECISION_RANK[winner.decision]
   ) {
     return {
