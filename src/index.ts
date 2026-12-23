@@ -10,6 +10,7 @@ import { readStdin } from './stdin';
 import { writeStdout } from './stdout';
 import { writeScopeState, writeScopeDeny, DISARM_LINE } from './write-scope';
 import { parseCommand } from './parser';
+import { finalizeDecision, isUnattended } from './post-decision';
 import { toolPrivateHit, commandPrivateHit, privateDecision } from './private-paths';
 import type { PrivatePathsConfig } from './private-paths';
 import type { ConfigWarning, HookInput, HookOutput, WardenConfig } from './types';
@@ -44,10 +45,6 @@ function emitDeny(reason: string, output: HookOutput): never {
       process.exit(2);
     }
   }
-}
-
-function isUnattended(): boolean {
-  return process.env.WARDEN_UNATTENDED === 'true' || process.env.WARDEN_UNATTENDED === '1';
 }
 
 function tooDeepDenyReason(command: string): string {
@@ -348,20 +345,7 @@ async function main() {
     }
   }
 
-  // Unattended mode (e.g. the autopilot loop): no human can answer an
-  // interactive permission prompt, so an `ask` would block the run forever — a
-  // subagent's `chmod +x` deadlocked an autopilot loop 1h51m on 2026-06-30.
-  // Convert `ask` -> `deny` so the run fails fast instead of hanging. `allow`
-  // and `deny` are untouched, so warden's catch is preserved; allowlist any
-  // safe command (warden.yaml / `/warden:allow`) so it resolves to `allow` and
-  // is permitted even here.
-  if (result.decision === 'ask' && isUnattended()) {
-    result = {
-      ...result,
-      decision: 'deny',
-      reason: `${result.reason} [unattended: ask not answerable, denied — allowlist to permit]`,
-    };
-  }
+  result = finalizeDecision(result, process.env);
 
   if (result.decision === 'allow') {
     logDecision(config, input, result, elapsed, false);
@@ -421,7 +405,7 @@ async function main() {
 
 main().catch((err) => {
   const msg = `[warden] fatal: ${err?.message ?? err}`;
-  if (isUnattended()) {
+  if (isUnattended(process.env)) {
     const reason = `${msg} [unattended: ask not answerable, denied - allowlist to permit]`;
     const output: HookOutput = {
       hookSpecificOutput: {
