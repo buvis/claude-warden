@@ -251,6 +251,30 @@ describe('privatePaths: a cd inside the chain moves the base', () => {
       expect(hit(`${chain} && cd ${fx.bim} && cat secret.md`)).toBe(true);
     });
 
+    it('pins the MAX_BASES boundary at exactly 64 distinct bases', () => {
+      // 63 cds plus the trailing command visit 64 distinct bases in total -
+      // at the bound, not past it - so the chain still resolves on its own
+      // merits (outside every root).
+      const atBound = Array.from({ length: 63 }, (_, i) => `cd sub${i}`).join(' && ');
+      expect(hit(`${atBound} && cat notes.txt`)).toBe(false);
+      // One more cd pushes the trailing command's base to the 65th distinct
+      // value, past MAX_BASES: it fails closed even though the destination
+      // is still outside every root. A `>=` loosened to `>`, or a MAX_BASES
+      // raised past 64, would let this slip through unnoticed.
+      const pastBound = Array.from({ length: 64 }, (_, i) => `cd sub${i}`).join(' && ');
+      expect(hit(`${pastBound} && cat notes.txt`)).toBe(true);
+    });
+
+    it('never fails closed on base count alone when no root is configured', () => {
+      // The bound guard is gated on config.roots.length > 0: a commands-only
+      // config has no path roots to bound a cd chain against, so hundreds of
+      // distinct cds must not manufacture a hit by themselves.
+      const manyBases = Array.from({ length: 100 }, (_, i) => `cd sub${i}`).join(' && ');
+      expect(hit(`${manyBases} && echo hi`, fx.project, fx.env, fx.commandOnly)).toBe(false);
+      // The command-rule config is still live underneath the long chain.
+      expect(hit(`${manyBases} && op read item`, fx.project, fx.env, fx.commandOnly)).toBe(true);
+    });
+
     it('fails closed when the command cannot be parsed', () => {
       expect(hit('wc -l "unterminated')).toBe(true);
       expect(hit('wc -l notes/x.md')).toBe(false);
