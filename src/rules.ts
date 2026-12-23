@@ -1,7 +1,7 @@
 import { readFileSync, existsSync } from 'fs';
 import { parse as parseYaml } from 'yaml';
 import { homedir } from 'os';
-import { join, dirname, resolve } from 'path';
+import { join, dirname, sep } from 'path';
 import type {
   WardenConfig, ConfigLayer, ConfigWarning, TrustedTarget,
   TrustedRemote, RemoteContext, TargetPolicy, PathPolicy, DatabasePolicy, EndpointPolicy,
@@ -19,6 +19,7 @@ import {
 } from './config-schema';
 import { parsePrivatePaths } from './private-paths';
 import { realpathLenient } from './write-scope';
+import { findProjectRoot } from './project-cli';
 import { DECISION_RANK } from './decision-rank';
 
 // Expands a leading `~`, `$HOME`, or `${HOME}` token in a user-scope-only
@@ -96,26 +97,22 @@ const PROJECT_CONFIG_NAMES = [
 ];
 
 // Project config candidates, nearest first: every directory from cwd up to
-// the repository root (the nearest directory holding a `.git` dir or file).
-// Without a repository root only cwd is searched. The home directory is never
-// a candidate (its .claude/warden.* is the user config) and the walk never
-// goes above it.
+// the repository root (findProjectRoot: the nearest directory holding a `.git`
+// dir or file). Without a repository root only cwd is searched. Paths are
+// compared after symlink resolution. The home directory and its ancestors are
+// never candidates (home's .claude/warden.* is the user config), so the walk
+// stops at home and a cwd at or above home searches nothing.
 function projectConfigPaths(cwd: string): string[] {
-  const home = homedir();
+  const home = realpathLenient(homedir());
+  const start = realpathLenient(cwd);
+  const root = findProjectRoot(start) ?? start;
+  const atOrAboveHome = (d: string) => d === home || home.startsWith(d.endsWith(sep) ? d : d + sep);
   const dirs: string[] = [];
-  let dir = resolve(cwd);
-  let foundRoot = false;
-  while (dir !== home) {
+  for (let dir = start; !atOrAboveHome(dir); dir = dirname(dir)) {
     dirs.push(dir);
-    if (existsSync(join(dir, '.git'))) {
-      foundRoot = true;
-      break;
-    }
-    const parent = dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
+    if (dir === root) break;
   }
-  return (foundRoot ? dirs : dirs.slice(0, 1)).flatMap(d => PROJECT_CONFIG_NAMES.map(n => join(d, n)));
+  return dirs.flatMap(d => PROJECT_CONFIG_NAMES.map(n => join(d, n)));
 }
 
 const PROJECT_ALLOW_DROPPED_MESSAGE = 'project config cannot allow; entry ignored (use ~/.claude/warden.yaml or trustedProjects)';
