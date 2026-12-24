@@ -230,6 +230,19 @@ describe('CLI: warden suggest', () => {
     expect(exitCode).toBe(0);
     const result = JSON.parse(stdout);
     expect(result.auditPath).toBe(userAuditPath);
+
+    // Second case: a populated user-level audit log must still report the
+    // user-level auditPath (not the project-level one), tied to the log
+    // actually read (non-zero totalAskDeny), not a coincidentally-matching default.
+    const lines = [
+      makeAuditEntry('2026-06-01T10:00:00Z', 'mkdocs build', 'mkdocs', ['build'], 'ask'),
+    ];
+    writeFileSync(userAuditPath, lines.join('\n') + '\n');
+    const { exitCode: exitCode2, stdout: stdout2 } = cliWithEnv({ HOME: fakeHome }, 'suggest', '--json', '--cwd', projectDir);
+    expect(exitCode2).toBe(0);
+    const result2 = JSON.parse(stdout2);
+    expect(result2.auditPath).toBe(userAuditPath);
+    expect(result2.totalAskDeny).toBeGreaterThan(0);
   });
 
   it('produces byte-identical output on repeated runs (determinism)', () => {
