@@ -70,6 +70,7 @@
 - **private-paths**: `rg`, `fd` and `grep -r` run above a private root now ask when a flag takes the next word as its value (`rg -nA 3 pat`, `rg --color never pat`, `fd -He md pat`) or when warden does not know the flag, instead of reading the pattern as a search folder and allowing; `rg --files -l <pattern>`, `fd -C<private dir>` and `fd -C <dir> <pattern> <path that leads into a private root>` now ask too
 - **evaluator**: a user's own matching `allow` argPattern exception now survives a same-command project `ask`/`deny` pattern (previously the project pattern could fall back to the rule's `default` and discard the user's exception outright)
 - **audit**: bound the size of one audit line and rotate the log under a lock, so parallel hooks no longer lose the history
+- **private-paths**: an absolute Glob pattern that does not reach a private root no longer asks because the session cwd is above one
 
 ## [0.14.2] - 2026-12-10
 
