@@ -307,6 +307,18 @@
         "lane_reason": "uncardable",
         "lane_effective": "full",
         "lane_escalated": null
+      },
+      {
+        "filename": "00126-print-resolved-audit-path-in-suggest-json-v1.md",
+        "cycles": 1,
+        "autonomous_decisions": 10,
+        "escalated_decisions": 0,
+        "tasks_completed": 4,
+        "tasks_total": 4,
+        "lane": "fast-track",
+        "lane_reason": "uncardable",
+        "lane_effective": "full",
+        "lane_escalated": null
       }
     ],
     "catchup_completed_at": "2026-12-23T21:46:00Z",
@@ -384,7 +396,7 @@
       }
     ]
   },
-  "prd": "00125-remove-em-dashes-from-cli-output-v1.md",
+  "prd": "00126-print-resolved-audit-path-in-suggest-json-v1.md",
   "catchup_mode": "run",
   "doubt_reviewer": "codex",
   "consensus_engine": "legacy",
@@ -452,5 +464,8 @@
     "gh": "ok",
     "engram": "ok",
     "checked_at": "2026-12-14T05:40:23Z"
-  }
+  },
+  "catchup": "done",
+  "design": "skip",
+  "contract_card": "step: PRD 00126 finalized (done -> done gate), PRD-to-PRD reset applied, handing off to build gate | invariants: batch 202612132258 preserved in full (26 completed_prds); next PRD selection starts fresh at Phase 0 | next: build gate Phase 0 - select next PRD from backlog/ (5 untriaged: 00127-00131)"
 }

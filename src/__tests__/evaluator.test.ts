@@ -755,6 +755,40 @@ describe('evaluator', () => {
     });
   });
 
+  describe('default-reason wording', () => {
+    it('rule_default_deny_says_blocked_by_rule', () => {
+      const userLayer: ConfigLayer = {
+        alwaysAllow: [],
+        alwaysDeny: [],
+        rules: [{ command: 'curl', default: 'deny' }],
+      };
+      const config: WardenConfig = {
+        ...structuredClone(DEFAULT_CONFIG),
+        layers: [userLayer, DEFAULT_CONFIG.layers[0]],
+      };
+      const result = evaluate(parseCommand('curl x'), config);
+      expect(result.decision).toBe('deny');
+      expect(result.details[0].reason).toBe('blocked by rule');
+      expect(result.details[0].matchedRule).toBe('curl:default');
+    });
+
+    it('rule_default_ask_says_needs_review', () => {
+      const userLayer: ConfigLayer = {
+        alwaysAllow: [],
+        alwaysDeny: [],
+        rules: [{ command: 'git', default: 'ask' }],
+      };
+      const config: WardenConfig = {
+        ...structuredClone(DEFAULT_CONFIG),
+        layers: [userLayer, DEFAULT_CONFIG.layers[0]],
+      };
+      const result = evaluate(parseCommand('git push'), config);
+      expect(result.decision).toBe('ask');
+      expect(result.details[0].reason).toBe('needs review');
+      expect(result.details[0].matchedRule).toBe('git:default');
+    });
+  });
+
   describe('R12: a project argPattern floors at the user\'s own resolved decision, not rule.default', () => {
     it('user default: deny + matching user allow argPattern + matching project ask argPattern resolves to ask', () => {
       const userLayer: ConfigLayer = {
