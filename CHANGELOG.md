@@ -10,6 +10,7 @@
 
 ### Fixed
 
+- **cli**: eval, validate and diagnose now reject --cwd without a value, as suggest does
 - **cli**: correct the suggest exit codes in --help
 - **suggest**: print the audit log path that was read, and correct review-decisions, which pointed at an ignored project auditPath
 - **output**: remove em dashes from validate, suggest, diagnose and hook messages
