@@ -25,9 +25,9 @@ Run the warden CLI's `suggest` subcommand. It reads the configured audit log (`~
 node "${CLAUDE_PLUGIN_ROOT}/dist/cli.cjs" suggest --json
 ```
 
-If `warden` is on your PATH, `warden suggest --json` is equivalent. Useful flags: `--top N` (limit the list), `--since 7d` (only recent entries), `--cwd DIR` (load a project's `.claude/warden.yaml` for its `auditPath`).
+If `warden` is on your PATH, `warden suggest --json` is equivalent. Useful flags: `--top N` (limit the list), `--since 7d` (only recent entries), `--cwd DIR` (load a project's `.claude/warden.yaml` for its other settings; a project `auditPath` is ignored).
 
-The JSON has `period {from, to}`, `totalAskDeny`, `distinctGroups`, `top[]` (each `{command, argShape, count, sampleReason, ...}`), and `snippet` (the suggested `warden.yaml` additions). These are authoritative - do not recount or regroup them.
+The JSON has `auditPath` (the path warden actually read), `period {from, to}`, `totalAskDeny`, `distinctGroups`, `top[]` (each `{command, argShape, count, sampleReason, ...}`), and `snippet` (the suggested `warden.yaml` additions). These are authoritative - do not recount or regroup them.
 
 The snippet is safety-first: only un-gated recurring asks become allow rules. Commands gated by a rule, denied, or resolved by a specialized evaluator are emitted as `# review manually` comments, never allow snippets - so a frequently-asked-but-dangerous command is flagged, not auto-allowed.
 
@@ -35,12 +35,9 @@ The snippet is safety-first: only un-gated recurring asks become allow rules. Co
 
 Skip this section when allow decisions are not logged (the warning in step 1).
 
-Resolve the configured audit path the same way `loadConfig` does (project
-`.claude/warden.yaml` `auditPath:` overrides user `~/.claude/warden.yaml`
-`auditPath:`, which overrides the default `~/.claude/warden-audit.jsonl`).
-Read `~/.claude/warden.yaml` and, when present, `.claude/warden.yaml` in the
-current project; use the last `auditPath:` value found in that merge order,
-or the default when neither sets one. Call the resolved path `$AUDIT_PATH`.
+The path warden actually read is `auditPath` in the `suggest --json` output.
+Use that path for the dangerous-allow grep. A project `auditPath` is ignored
+by warden. Call that resolved path `$AUDIT_PATH`.
 
 When allows ARE logged, scan both the live log and its rotation for
 dangerous commands that slipped through. Pre-filter with `jq`, selecting on

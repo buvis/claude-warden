@@ -124,7 +124,7 @@ notifyOnDeny: true
 
 # Audit logging
 audit: true
-auditPath: ~/.claude/warden-audit.jsonl
+auditPath: ~/.claude/warden-audit.jsonl   # user-level only; a project warden.yaml's auditPath is ignored
 auditAllowDecisions: false    # also log allow decisions (default: only ask/deny)
 ```
 
