@@ -15814,7 +15814,7 @@ function formatSuggestionReport(groups, opts) {
   const topGroups = groups.slice(0, topN);
   if (groups.length === 0) {
     if (opts?.json) {
-      return JSON.stringify({ period: { from: null, to: null }, totalAskDeny: 0, distinctGroups: 0, top: [], snippet: "" });
+      return JSON.stringify({ auditPath: opts.auditPath, period: { from: null, to: null }, totalAskDeny: 0, distinctGroups: 0, top: [], snippet: "" });
     }
     return "No recurring ask/deny entries found.";
   }
@@ -15830,7 +15830,7 @@ function formatSuggestionReport(groups, opts) {
   const hint = projectCliHint(groups);
   const snippet = buildAllowlistSnippet(topGroups, hint);
   if (opts?.json) {
-    return JSON.stringify({ period: { from, to }, totalAskDeny, distinctGroups, top: topGroups, snippet });
+    return JSON.stringify({ auditPath: opts.auditPath, period: { from, to }, totalAskDeny, distinctGroups, top: topGroups, snippet });
   }
   const lines = [];
   lines.push(`Warden suggest - ${from} .. ${to}`);
@@ -17251,7 +17251,7 @@ function runSuggest(argv) {
     process.exit(1);
   }
   const groups = aggregateAsks(entries);
-  const out = formatSuggestionReport(groups, { top, json });
+  const out = formatSuggestionReport(groups, { top, json, auditPath: config.auditPath });
   process.stdout.write(out + (out.endsWith("\n") ? "" : "\n"));
   process.exit(0);
 }
