@@ -216,6 +216,22 @@ describe('CLI: warden suggest', () => {
     );
   });
 
+  it('suggest_json_names_the_audit_path_it_read', () => {
+    const userAuditPath = join(tmpDir, 'audit.jsonl');
+    writeFileSync(join(tmpDir, 'audit.jsonl'), '');
+    const projectDir = mkdtempSync(join(tmpDir, 'project-'));
+    mkdirSync(join(projectDir, '.claude'), { recursive: true });
+    const projectAuditPath = join(tmpDir, 'project-audit.jsonl');
+    writeFileSync(
+      join(projectDir, '.claude', 'warden.yaml'),
+      `auditPath: ${projectAuditPath}\n`,
+    );
+    const { exitCode, stdout } = cliWithEnv({ HOME: fakeHome }, 'suggest', '--json', '--cwd', projectDir);
+    expect(exitCode).toBe(0);
+    const result = JSON.parse(stdout);
+    expect(result.auditPath).toBe(userAuditPath);
+  });
+
   it('produces byte-identical output on repeated runs (determinism)', () => {
     const lines = [
       makeAuditEntry('2026-06-01T10:00:00Z', 'mkdocs build', 'mkdocs', ['build'], 'ask'),

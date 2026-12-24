@@ -1,6 +1,6 @@
 {
-  "phase": "review",
-  "next_phase": "review",
+  "phase": "build",
+  "next_phase": "build",
   "schema_version": 1,
   "batch": {
     "id": "202612132258",
@@ -295,6 +295,18 @@
         "lane_reason": "no_production_code",
         "lane_effective": "solo",
         "lane_escalated": null
+      },
+      {
+        "filename": "00125-remove-em-dashes-from-cli-output-v1.md",
+        "cycles": 2,
+        "autonomous_decisions": 10,
+        "escalated_decisions": 0,
+        "tasks_completed": 6,
+        "tasks_total": 6,
+        "lane": "fast-track",
+        "lane_reason": "uncardable",
+        "lane_effective": "full",
+        "lane_escalated": null
       }
     ],
     "catchup_completed_at": "2026-12-23T21:46:00Z",
@@ -381,9 +393,9 @@
   "lane": "fast-track",
   "lane_reason": "uncardable",
   "lane_effective": "full",
-  "tasks_total": 6,
-  "tasks_completed": 5,
-  "cycle": 2,
+  "tasks_total": 0,
+  "tasks_completed": 0,
+  "cycle": 1,
   "applied_review_batches": [
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00090-gate-exec-flags-on-always-allowed-tools-v1-review-1.md::decision-gate",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00091-parse-search-operands-for-private-paths-v1-review-1.md::decision-gate",
@@ -440,312 +452,5 @@
     "gh": "ok",
     "engram": "ok",
     "checked_at": "2026-12-14T05:40:23Z"
-  },
-  "prd_budget_since": "2026-12-23T23:13:37Z",
-  "design_mode": "skip",
-  "tasks": [
-    {
-      "name": "Add failing em-dash scan test",
-      "description": "Add cli_and_hook_output_has_no_em_dash; watch it fail\n\nLocation: src/__tests__/no-em-dash-output.test.ts (new file)\n\nReuse: existing spawn-based CLI test patterns in src/__tests__ (e.g. cli.test.ts, copilot.test.ts) for spawning dist/cli.cjs and dist/index.cjs in a temp HOME.\n\nContract (verbatim from the PRD):\n- Add src/__tests__/no-em-dash-output.test.ts: spawn dist/cli.cjs for validate, suggest, diagnose and eval \"ls\", and dist/index.cjs for one deny and one ask input, in a temp HOME, and assert that neither stdout nor stderr contains \u2014. Seed the audit log with an ask so suggest prints a report, and send one SessionStart input to dist/index.cjs. Add a second assertion that no non-comment line in src/*.ts contains the character, because most diagnose strings appear only on failures.\n\nDetails:\n- Run against the committed dist/ binaries, not source.\n- Use a temp HOME per the project's existing test convention so no real user config leaks in.\n\nAcceptance criteria:\n- The scan test fails on the current build and passes after the change.\n\nVerify: pnpm run test src/__tests__/no-em-dash-output.test.ts fails on the unmodified code (dist/ and src/ still contain em dashes).",
-      "files": [
-        "src/__tests__/no-em-dash-output.test.ts"
-      ],
-      "estimated_tokens": 57000,
-      "est_context_peak": 77000,
-      "model": "sonnet",
-      "tier_reason": "test_port",
-      "qwen_eligible": true,
-      "id": "1",
-      "status": "completed",
-      "usage_at_start": 200461,
-      "calls_at_start": 39,
-      "started_at": 1798067863,
-      "attempts": [
-        {
-          "attempt": 1,
-          "model": "sonnet",
-          "outcome": "completed",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": null,
-          "implementor": "claude",
-          "preflight_outcome": null,
-          "red_check": "n/a:test-only-task",
-          "self_deslop": "skipped:test-only",
-          "style_gate": "clean",
-          "review": "skipped:test-only"
-        }
-      ],
-      "usage_at_done": 241384,
-      "calls_at_done": 63,
-      "done_at": 1798068132
-    },
-    {
-      "name": "Replace runtime em dashes and update tests/docs that assert the old text",
-      "description": "Replace the runtime strings and update the tests that assert them (depends on: previous task)\n\nLocation: src/diagnose.ts, src/cli.ts, src/suggest.ts, src/defaults.ts (SessionStart guidance), src/post-decision.ts (the unattended suffix), docs/guide/configuration.md, src/__tests__/unattended.test.ts (the SUFFIX constant and any other dash-text assertions)\n\nReuse: none - plain string edits.\n\nContract (verbatim from the PRD):\n- Replace the em dash in every string a user or a model reads at runtime (hook reasons, validate, suggest, diagnose, eval output, warnings in rules.ts and config-schema.ts) with \" - \" (a spaced hyphen) or a colon where the sentence reads better. Leave comments alone.\n- Update tests that assert the old text.\n\nDetails:\n- Known runtime em-dash sites found by `rg -n \"\\u2014\" src --glob '!__tests__'`: src/suggest.ts:345 ('Warden suggest \u2014 ...'), src/diagnose.ts:501/510/521/533/540/568/575 (detail/fix strings), src/cli.ts:136 ('ok \u2014 no config problems'), src/defaults.ts:121 (SessionStart guidance bullet), src/post-decision.ts:19 (the unattended deny suffix). src/rules.ts and src/config-schema.ts only have em dashes in comments as of this PRD's writing - re-check with the same rg command and fix any runtime string found there too, leave comments alone.\n- Update src/__tests__/unattended.test.ts's SUFFIX constant (currently ' [unattended: ask not answerable, denied \\u2014 allowlist to permit]') to use ' - ' instead of the em dash, and any other test in src/__tests__ asserting the old em-dash text (e.g. a literal 'ok \u2014 no config problems' or 'Warden suggest \u2014' assertion).\n- Update docs/guide/configuration.md's 'A clean config prints `ok \u2014 no config problems`' line to match the new text.\n- Re-run the full `rg -n \"\\u2014\" src --glob '!__tests__'` sweep after editing to confirm no runtime (non-comment) string still carries the character; leave every comment-only hit alone.\n\nAcceptance criteria:\n- warden validate prints 'ok - no config problems' (or a colon form).\n- The full suite passes with updated expectations.\n\nVerify: pnpm run test passes; pnpm run test src/__tests__/no-em-dash-output.test.ts passes.",
-      "files": [
-        "src/suggest.ts",
-        "src/diagnose.ts",
-        "src/cli.ts",
-        "src/defaults.ts",
-        "src/post-decision.ts",
-        "src/__tests__/unattended.test.ts",
-        "docs/guide/configuration.md"
-      ],
-      "blocked_by": [
-        1
-      ],
-      "estimated_tokens": 88000,
-      "est_context_peak": 108000,
-      "model": "sonnet",
-      "tier_reason": "default",
-      "qwen_eligible": false,
-      "qwen_excluded_reason": "files",
-      "id": "2",
-      "status": "completed",
-      "usage_at_start": 246186,
-      "calls_at_start": 66,
-      "started_at": 1798068156,
-      "attempts": [
-        {
-          "attempt": 1,
-          "model": "sonnet",
-          "outcome": "completed",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": null,
-          "implementor": "claude",
-          "preflight_outcome": null,
-          "red_check": "n/a:test-only-task",
-          "self_deslop": "skipped:trivial",
-          "style_gate": "clean"
-        }
-      ],
-      "usage_at_done": 275903,
-      "calls_at_done": 105,
-      "done_at": 1798068449
-    },
-    {
-      "name": "Add the CHANGELOG line",
-      "description": "Add the CHANGELOG line (depends on: previous task)\n\nLocation: CHANGELOG.md\n\nContract (verbatim from the PRD):\n- CHANGELOG [Unreleased] ### Fixed: \"- **output**: remove em dashes from validate, suggest, diagnose and hook messages\".\n\nAcceptance criteria:\n- rg -n \"remove em dashes\" CHANGELOG.md returns a match.\n\nVerify: rg -n \"remove em dashes\" CHANGELOG.md returns a match; the line sits under [Unreleased] -> ### Fixed.",
-      "files": [
-        "CHANGELOG.md"
-      ],
-      "blocked_by": [
-        2
-      ],
-      "estimated_tokens": 68000,
-      "est_context_peak": 88000,
-      "model": "sonnet",
-      "tier_reason": "default",
-      "qwen_eligible": true,
-      "id": "3",
-      "status": "completed",
-      "usage_at_start": 276248,
-      "calls_at_start": 106,
-      "started_at": 1798068454,
-      "attempts": [
-        {
-          "attempt": 1,
-          "model": "sonnet",
-          "outcome": "completed",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": null,
-          "implementor": "claude",
-          "preflight_outcome": null,
-          "red_check": "n/a:docs-only-task",
-          "self_deslop": "skipped:trivial",
-          "style_gate": "clean"
-        }
-      ],
-      "usage_at_done": 279659,
-      "calls_at_done": 111,
-      "done_at": 1798068485
-    },
-    {
-      "name": "Rebuild dist in a build: commit",
-      "description": "Rebuild dist/ in a build: commit (depends on: previous task)\n\nLocation: dist/index.cjs, dist/cli.cjs, dist/copilot.cjs\n\nContract (verbatim from the PRD):\n- Rebuild dist/ in a build: commit.\n\nAcceptance criteria:\n- pnpm run build followed by that commit leaves git status --porcelain -- src dist empty.\n\nVerify: run pnpm run build, then git status --porcelain -- src dist is empty before committing the rebuilt dist as its own build: commit (per the repo's existing dist-rebuild convention used by prior PRDs in this batch).",
-      "files": [
-        "dist/index.cjs",
-        "dist/cli.cjs",
-        "dist/copilot.cjs"
-      ],
-      "blocked_by": [
-        3
-      ],
-      "estimated_tokens": 56000,
-      "est_context_peak": 76000,
-      "model": "sonnet",
-      "tier_reason": "default",
-      "qwen_eligible": false,
-      "qwen_excluded_reason": "files",
-      "id": "4",
-      "status": "completed",
-      "usage_at_start": 279998,
-      "calls_at_start": 112,
-      "started_at": 1798068490,
-      "attempts": [
-        {
-          "attempt": 1,
-          "model": "sonnet",
-          "outcome": "completed",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": null,
-          "implementor": "claude",
-          "preflight_outcome": null,
-          "red_check": "n/a:config-only-task",
-          "self_deslop": "skipped:trivial",
-          "style_gate": "clean"
-        }
-      ],
-      "usage_at_done": 281860,
-      "calls_at_done": 118,
-      "done_at": 1798068514
-    },
-    {
-      "name": "[D1] src/__tests__/no-em-dash-output.test.ts",
-      "description": "### Findings (verbatim)\n- \ud83d\udfe0 src/__tests__/no-em-dash-output.test.ts:187: Source scan silently skips runtime code. `stripCommentCode` treats the `/*` inside the string `scripts/*.pl` (src/script-eval.ts:230) as a block-comment opener, and the next `*/` is on line 328, so lines 230-328 are never checked, including the Perl, Ruby and PHP hook reasons (line 20 has the same trap, and `//` inside a string truncates its line). An em dash added there would pass, against the PRD assertion on every non-comment line. Fix by parsing with the existing `typescript` devDependency (`ts.createSourceFile`, then check string-literal and template node text) in place of the hand-written stripper (found by: ALICE, BLAKE, BOB)\n- \ud83d\udfe1 src/__tests__/no-em-dash-output.test.ts:20: The stderr assertions cannot fail on a successful run. Both helpers return a hard-coded `stderr: ''` when `execFileSync` succeeds, so stderr from suggest, eval, the ask hook and SessionStart is discarded, although the PRD requires checking it. Replace `cliWithEnv` and `hookWithEnv` with one `spawnSync` runner that returns the real stdout, stderr and status (found by: ALICE, BLAKE, BOB)\n- \u26aa src/__tests__/no-em-dash-output.test.ts:62: The PRD and task 1 name a test `cli_and_hook_output_has_no_em_dash` (\"New symbols\", \"The named test passes\"), but no test or describe block has that name. Rename the first describe block to it (found by: ALICE, BLAKE)\n",
-      "model": "sonnet",
-      "id": "5",
-      "status": "completed",
-      "usage_at_start": 150760,
-      "calls_at_start": 7,
-      "started_at": 1798069034,
-      "attempts": [
-        {
-          "outcome": "completed",
-          "implementor": "claude",
-          "model": "sonnet",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": 1,
-          "preflight_outcome": null,
-          "qwen_excluded_reason": null,
-          "red_check": "n/a:test-only-task",
-          "self_deslop": "skipped:trivial",
-          "style_gate": "clean",
-          "split_hygiene": "skipped:no-tests",
-          "review": "failed:runner_unavailable"
-        }
-      ],
-      "usage_at_done": 191045,
-      "calls_at_done": 33,
-      "done_at": 1798069253
-    },
-    {
-      "name": "[D2] Tail sweep: src/__tests__/no-em-dash-output.test.ts",
-      "description": "### Findings (verbatim)\n- \u26aa src/__tests__/no-em-dash-output.test.ts:158: The source scan skips regex literals, so an em dash in one on a non-comment line now passes. This falls short of the PRD assertion, and the replaced line stripper would have caught it unless a string-borne `/*` or `//` hid the line. A TypeScript parser probe confirmed that a `RegularExpressionLiteral` carries the character; no current source line does this. Add `ts.isRegularExpressionLiteral(node)` to the condition. (R3, same defect: include `ts.isRegularExpressionLiteral(node)` in the predicate.) (found by: ALICE, BLAKE, BOB)\n- \ud83d\udfe1 src/__tests__/no-em-dash-output.test.ts:13: `cliWithEnv` and `hookWithEnv` are now near-identical copies of the same `spawnSync` call and result mapping; they differ only in the binary, args and `input`. The cycle-1 stderr finding asked for one runner. Use one `runNode(env, argv, input?)` helper that both call. (R6, same defect: the rework captures real stderr but retains two nearly identical subprocess implementations; use the single runner specified by task 5, accepting the binary, arguments, environment and optional stdin.) (found by: ALICE, BOB)\n",
-      "model": "sonnet",
-      "id": "6",
-      "status": "pending"
-    }
-  ],
-  "work_start_sha": "bfa04d2bfc7bfe6dfd83f3cd179cf3f3368a101c",
-  "contract_card": "step: cycle 2 converged (no CRITICAL/HIGH; constraint gate exit 0); tail sweep queued task 6 ([D2] Tail sweep, sonnet) via review-close --batch-id tail-sweep; handing off before any sweep fix runs | invariants: resume at Tail sweep step 3 of phase-review.md (Phase 4 skip fires: review-2.md exists and rework_task_ids names unfinished task 6); do NOT run phase-done --outcome rework and do NOT increment state.cycle - the cycle converged; after /autopilot:work returns go straight to the finalize hand-off (phase-done --outcome converged) | next: fresh session invokes /autopilot:work in rework mode on task 6, then Tail sweep step 4 -> finalize hand-off to the done gate",
-  "review_lenses": {
-    "consensus": "done",
-    "blind": "done",
-    "doubt": "done",
-    "ui": "failed",
-    "fable": "skipped"
-  },
-  "doubts_rubric_verdicts": [
-    {
-      "rule_id": "D1",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D2",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D3",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D4",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D5",
-      "verdict": "pass"
-    }
-  ],
-  "rework_task_ids": [
-    "6"
-  ],
-  "autonomous_decisions": [
-    {
-      "cycle": 1,
-      "issue": "Source scan silently skips runtime code. `stripCommentCode` treats the `/*` inside the string `scripts/*.pl` (src/script-eval.ts:230) as a block-comment opener, and the next `*/` is on line 328, so lines 230-328 are never checked, including the Perl, Ruby and PHP hook reasons (line 20 has the same trap, and `//` inside a string truncates its line). An em dash added there would pass, against the PRD assertion on every non-comment line. Fix by parsing with the existing `typescript` devDependency (`ts.createSourceFile`, then check string-literal and template node text) in place of the hand-written stripper",
-      "severity": "high",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 1,
-      "issue": "The stderr assertions cannot fail on a successful run. Both helpers return a hard-coded `stderr: ''` when `execFileSync` succeeds, so stderr from suggest, eval, the ask hook and SessionStart is discarded, although the PRD requires checking it. Replace `cliWithEnv` and `hookWithEnv` with one `spawnSync` runner that returns the real stdout, stderr and status",
-      "severity": "medium",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 1,
-      "issue": "The PRD and task 1 name a test `cli_and_hook_output_has_no_em_dash` (\"New symbols\", \"The named test passes\"), but no test or describe block has that name. Rename the first describe block to it",
-      "severity": "low",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "issue": "R1/R2/R3: em-dash source scan skips string-literal regions, stderr assertions are hard-coded empty, and the PRD-named test is missing",
-      "severity": "high",
-      "cycle": 1,
-      "action": "auto-fix: one [D1] rework task (id 5) at sonnet",
-      "reason": "3/3 and 2/3 consensus, fixes are bounded and test-local; no signature, schema or public API change"
-    },
-    {
-      "issue": "R4-R10: seven single-voice medium/low findings (validate assertion, WARDEN_UNATTENDED inheritance, makeAuditEntry arity, commands/allow.md em dash, duplicate test-name row, two multi-command VERIFY items)",
-      "severity": "medium",
-      "cycle": 1,
-      "action": "discarded, recorded in the settled-decisions ledger",
-      "reason": "single-voice [1/3] medium/low; the two VERIFY items also fail the queue one-command shape rule"
-    },
-    {
-      "issue": "R1/R3 source scan skips regex literals (em dash in a regex literal passes)",
-      "severity": "low",
-      "cycle": 2,
-      "action": "swept to tail sweep as a fix task",
-      "reason": "two defect voices across ALICE, BLAKE and BOB; additive one-line predicate change"
-    },
-    {
-      "issue": "R2/R6 cliWithEnv and hookWithEnv duplicate one spawnSync runner",
-      "severity": "medium",
-      "cycle": 2,
-      "action": "swept to tail sweep as a fix task",
-      "reason": "raised by ALICE and BOB independently; behaviour-preserving simplification task 5 already specified"
-    },
-    {
-      "issue": "R4 the new scanner is never exercised against an offending fixture; R5 the spawn helpers discard result.error; R7 the ts parameter shadows the ts namespace import",
-      "severity": "medium",
-      "cycle": 2,
-      "action": "discarded",
-      "reason": "each raised by a single reviewer (single-voice Medium/Low rule); recorded in the settled-decisions ledger"
-    },
-    {
-      "cycle": 2,
-      "issue": "The source scan skips regex literals, so an em dash in one on a non-comment line now passes. This falls short of the PRD assertion, and the replaced line stripper would have caught it unless a string-borne `/*` or `//` hid the line. A TypeScript parser probe confirmed that a `RegularExpressionLiteral` carries the character; no current source line does this. Add `ts.isRegularExpressionLiteral(node)` to the condition. (R3, same defect: include `ts.isRegularExpressionLiteral(node)` in the predicate.)",
-      "severity": "low",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 2,
-      "issue": "`cliWithEnv` and `hookWithEnv` are now near-identical copies of the same `spawnSync` call and result mapping; they differ only in the binary, args and `input`. The cycle-1 stderr finding asked for one runner. Use one `runNode(env, argv, input?)` helper that both call. (R6, same defect: the rework captures real stderr but retains two nearly identical subprocess implementations; use the single runner specified by task 5, accepting the binary, arguments, environment and optional stdin.)",
-      "severity": "medium",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    }
-  ]
+  }
 }
