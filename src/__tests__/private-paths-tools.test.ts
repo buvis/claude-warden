@@ -89,7 +89,12 @@ describe('privatePaths: a Glob with no path judges the cwd only for a relative p
     expect(globFrom(fx.outside, '*.txt')).toBe(false);
     // a `..` segment can leave the literal prefix, so the cwd still counts
     expect(globFrom(fx.priv, join('..', 'outside', 'x.md'))).toBe(true);
+    // a relative pattern can climb from an outside cwd into the root
+    expect(globFrom(fx.outside, join('..', 'work', 'priv', '*.md'))).toBe(true);
     // template, not join(): join() would collapse the `..`
     expect(globFrom(fx.priv, `${fx.outside}/*/../x.md`)).toBe(true);
+    // the `..` counts anywhere: as the last segment, and after a `**`
+    expect(globFrom(fx.priv, `${fx.outside}/*/..`)).toBe(true);
+    expect(globFrom(fx.priv, `${fx.outside}/**/../x.md`)).toBe(true);
   });
 });
