@@ -58,6 +58,15 @@ function printHelp(): void {
 
 const EXIT_CODES: Record<Decision, number> = { allow: 0, ask: 1, deny: 2 };
 
+function takeCwd(argv: string[], i: number): string {
+  const value = argv[i + 1];
+  if (!value || value.startsWith('--')) {
+    process.stderr.write('Error: --cwd requires a value\n');
+    process.exit(1);
+  }
+  return value;
+}
+
 function runEval(argv: string[]): void {
   let cwd = process.cwd();
   let json = false;
@@ -65,8 +74,8 @@ function runEval(argv: string[]): void {
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '--cwd' && argv[i + 1]) {
-      cwd = argv[i + 1];
+    if (arg === '--cwd') {
+      cwd = takeCwd(argv, i);
       i++;
     } else if (arg === '--json') {
       json = true;
@@ -101,8 +110,8 @@ function parseValidateArgs(argv: string[]): { cwd: string; json: boolean } {
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '--cwd' && argv[i + 1]) {
-      cwd = argv[i + 1];
+    if (arg === '--cwd') {
+      cwd = takeCwd(argv, i);
       i++;
     } else if (arg === '--json') {
       json = true;
@@ -162,8 +171,8 @@ function parseDiagnoseArgs(argv: string[]): { cwd: string; json: boolean } {
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '--cwd' && argv[i + 1]) {
-      cwd = argv[i + 1];
+    if (arg === '--cwd') {
+      cwd = takeCwd(argv, i);
       i++;
     } else if (arg === '--json') {
       json = true;
@@ -224,14 +233,17 @@ function runSuggest(argv: string[]): void {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if ((VALUE_FLAGS as readonly string[]).includes(arg)) {
+      if (arg === '--cwd') {
+        cwd = takeCwd(argv, i);
+        i++;
+        continue;
+      }
       const value = argv[i + 1];
       if (value === undefined) {
         process.stderr.write(`Error: ${arg} requires a value\n`);
         process.exit(1);
       }
-      if (arg === '--cwd') {
-        cwd = value;
-      } else if (arg === '--top') {
+      if (arg === '--top') {
         const parsed = parseInt(value, 10);
         if (!/^\d+$/.test(value) || parsed <= 0) {
           process.stderr.write('Error: invalid --top value\n');
