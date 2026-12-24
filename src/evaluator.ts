@@ -574,8 +574,9 @@ function resolveUserDecision(rule: CommandRule, args: string[], argsJoined: stri
 }
 
 // The reason text for a decision reached via a rule's `default` (never a
-// matched argPattern). `allow` cannot reach this path today, but is covered
-// for completeness.
+// matched argPattern). `allow` is live here: many built-in rules (curl, git,
+// make) default to `allow`, so an unmatched command can reach this branch
+// with `decision: 'allow'`.
 function defaultReason(decision: Decision): string {
   if (decision === 'deny') return 'blocked by rule';
   if (decision === 'allow') return 'allowed by rule';
