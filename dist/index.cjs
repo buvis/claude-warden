@@ -13782,10 +13782,11 @@ function toolPrivateHit(toolName, toolInput, cwd, config, env) {
       return cls(toolInput.notebook_path) === "inside";
     case "Grep":
     case "Glob": {
-      if (reaches(toolInput.path ?? cwd)) return true;
-      const pattern = toolInput.pattern;
-      if (toolName !== "Glob" || typeof pattern !== "string") return false;
-      const prefix = globLiteralPrefix(expandHome2(pattern, env.HOME));
+      const pattern = toolName === "Glob" && typeof toolInput.pattern === "string" ? expandHome2(toolInput.pattern, env.HOME) : null;
+      const ignoresCwd = pattern !== null && (0, import_path4.isAbsolute)(pattern) && !pattern.includes("..");
+      if (reaches(toolInput.path ?? (ignoresCwd ? void 0 : cwd))) return true;
+      if (pattern === null) return false;
+      const prefix = globLiteralPrefix(pattern);
       return prefix !== null && reaches(prefix);
     }
   }
