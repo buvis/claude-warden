@@ -54,15 +54,42 @@ describe('privatePaths: a Glob with no path judges the cwd only for a relative p
     expect(globFrom(fx.work, join(fx.outside, 'y.txt'))).toBe(false);
     // control: an absolute pattern into the root is still a hit
     expect(globFrom(fx.work, join(fx.priv, 'secret.md'))).toBe(true);
+    // the root decides, not the file name
+    expect(globFrom(fx.work, join(fx.priv, 'other.md'))).toBe(true);
+    expect(globFrom(fx.work, join(fx.outside, 'secret.md'))).toBe(false);
+    // a different configured root flips both answers
+    const { config: moved } = parsePrivatePaths({ roots: [fx.outside] }, fx.env);
+    expect(toolPrivateHit('Glob', { pattern: join(fx.outside, 'x.md') }, fx.work, moved, fx.env)).toBe(true);
+    expect(toolPrivateHit('Glob', { pattern: join(fx.priv, 'secret.md') }, fx.work, moved, fx.env)).toBe(false);
+    // a home-prefixed pattern is absolute after expansion (HOME is the work dir)
+    for (const home of ['~', '$HOME', '${HOME}']) {
+      expect(globFrom(fx.work, `${home}/priv/*.md`), home).toBe(true);
+      expect(globFrom(fx.work, `${home}/plain.txt`), home).toBe(false);
+    }
+    // an explicit `path` is still judged, whatever the pattern
+    expect(toolPrivateHit(
+      'Glob', { path: fx.priv, pattern: join(fx.outside, 'x.md') }, fx.outside, fx.config, fx.env,
+    )).toBe(true);
+    // a Grep pattern is a regex, not a path, so it never skips the cwd
+    expect(toolPrivateHit('Grep', { pattern: '/etc/.*' }, fx.work, fx.config, fx.env)).toBe(true);
   });
 
   it('wildcard_glob_from_above_a_root_still_asks', () => {
     expect(globFrom(fx.work, '/**/id_rsa')).toBe(true);
+    // the literal prefix is the root itself
+    expect(globFrom(fx.work, join(fx.priv, '*.md'))).toBe(true);
+    // control: a literal prefix outside every root is no hit
+    expect(globFrom(fx.work, join(fx.outside, '*.md'))).toBe(false);
   });
 
   it('relative_glob_keeps_the_cwd_check', () => {
     expect(globFrom(fx.work, '*.txt')).toBe(true);
+    expect(globFrom(fx.priv, '*.md')).toBe(true);
     // control: the same pattern is no hit from a cwd outside every root
     expect(globFrom(fx.outside, '*.txt')).toBe(false);
+    // a `..` segment can leave the literal prefix, so the cwd still counts
+    expect(globFrom(fx.priv, join('..', 'outside', 'x.md'))).toBe(true);
+    // template, not join(): join() would collapse the `..`
+    expect(globFrom(fx.priv, `${fx.outside}/*/../x.md`)).toBe(true);
   });
 });
