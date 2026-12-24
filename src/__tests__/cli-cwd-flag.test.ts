@@ -33,51 +33,44 @@ function withTempHome(fn: (home: string) => void): void {
   }
 }
 
+const COMMAND_ARGS: Record<string, string[]> = {
+  eval: ['eval'],
+  validate: ['validate'],
+  diagnose: ['diagnose'],
+  suggest: ['suggest'],
+};
+
+const TRAILING_ARGS: Record<string, string[]> = {
+  eval: ['ls'],
+  validate: [],
+  diagnose: [],
+  suggest: [],
+};
+
+const INVALID_CWD_CASES: Array<{ label: string; cwdArgs: string[] }> = [
+  { label: 'no value at all', cwdArgs: ['--cwd'] },
+  { label: 'an empty string value', cwdArgs: ['--cwd', ''] },
+  { label: 'the --json flag, not a path', cwdArgs: ['--cwd', '--json'] },
+];
+
 describe('every_command_rejects_cwd_without_a_value', () => {
-  it('eval rejects --cwd with no value at all', () => {
-    withTempHome(home => {
-      const { stdout, stderr, exitCode } = run(['eval', '--cwd'], home);
-      expect(stderr).toBe('Error: --cwd requires a value\n');
-      expect(stdout).toBe('');
-      expect(exitCode).toBe(1);
-    });
-  });
-
-  it('eval rejects --cwd when the next token is the --json flag, not a path', () => {
-    withTempHome(home => {
-      const { stdout, stderr, exitCode } = run(['eval', '--cwd', '--json', 'ls'], home);
-      expect(stderr).toBe('Error: --cwd requires a value\n');
-      expect(stdout).toBe('');
-      expect(exitCode).toBe(1);
-    });
-  });
-
-  it('validate rejects --cwd with no value at all', () => {
-    withTempHome(home => {
-      const { stdout, stderr, exitCode } = run(['validate', '--cwd'], home);
-      expect(stderr).toBe('Error: --cwd requires a value\n');
-      expect(stdout).toBe('');
-      expect(exitCode).toBe(1);
-    });
-  });
-
-  it('diagnose rejects --cwd with no value at all', () => {
-    withTempHome(home => {
-      const { stdout, stderr, exitCode } = run(['diagnose', '--cwd'], home);
-      expect(stderr).toBe('Error: --cwd requires a value\n');
-      expect(stdout).toBe('');
-      expect(exitCode).toBe(1);
-    });
-  });
-
-  it('suggest rejects --cwd with no value at all (existing behavior, positive control)', () => {
-    withTempHome(home => {
-      const { stdout, stderr, exitCode } = run(['suggest', '--cwd'], home);
-      expect(stderr).toBe('Error: --cwd requires a value\n');
-      expect(stdout).toBe('');
-      expect(exitCode).toBe(1);
-    });
-  });
+  for (const command of Object.keys(COMMAND_ARGS)) {
+    for (const { label, cwdArgs } of INVALID_CWD_CASES) {
+      it(`${command} rejects --cwd with ${label}`, () => {
+        withTempHome(home => {
+          // A bare trailing --cwd with no value swallows the next token as its
+          // value, so only append the command's trailing args when --cwd is
+          // followed by something (an empty string or --json) to reject.
+          const trailing = cwdArgs.length > 1 ? TRAILING_ARGS[command] : [];
+          const args = [...COMMAND_ARGS[command], ...cwdArgs, ...trailing];
+          const { stdout, stderr, exitCode } = run(args, home);
+          expect(stderr).toBe('Error: --cwd requires a value\n');
+          expect(stdout).toBe('');
+          expect(exitCode).toBe(1);
+        });
+      });
+    }
+  }
 
   it('eval still evaluates in the given directory when --cwd has a real value', () => {
     withTempHome(home => {

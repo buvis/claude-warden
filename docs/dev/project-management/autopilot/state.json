@@ -453,7 +453,7 @@
   "lane": "fast-track",
   "lane_reason": "uncardable",
   "lane_effective": "full",
-  "tasks_total": 4,
+  "tasks_total": 5,
   "tasks_completed": 4,
   "cycle": 1,
   "applied_review_batches": [
@@ -509,7 +509,9 @@
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00129-ignore-implicit-cwd-for-absolute-glob-pattern-v1-review-1.md::decision-gate",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00129-ignore-implicit-cwd-for-absolute-glob-pattern-v1-review-1.md::tail-sweep",
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00130-correct-suggest-exit-code-help-v1-review-1.md::decision-gate",
-    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00130-correct-suggest-exit-code-help-v1-review-1.md::tail-sweep"
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00130-correct-suggest-exit-code-help-v1-review-1.md::tail-sweep",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00131-require-cwd-value-in-every-cli-command-v1-review-1.md::decision-gate",
+    "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00131-require-cwd-value-in-every-cli-command-v1-review-1.md::tail-sweep"
   ],
   "phases_completed": [],
   "replan_count": 0,
@@ -521,7 +523,7 @@
   },
   "catchup": "done",
   "design": "skipped",
-  "contract_card": "step: PRD 00131 build complete (4/4 tasks, lane escalated fast-track->full: uncardable); phase-done tasks_done applied | invariants: full suite green (2784/2784), typecheck clean, work_start_sha captured; review-rework loop owns lenses next | next: fresh session enters review gate for cycle 1 (consensus+blind+doubt)",
+  "contract_card": "step: PRD 00131 review cycle 1 CONVERGED (no critical/high; constraint gate exit 0); tail sweep queued task id 5 ([D1] Tail sweep), handed off before any fix ran | invariants: do NOT increment state.cycle, do NOT run another review cycle, Phase 5 never reopens after convergence; rework_task_ids = [\"5\"] | next: resume at phase-review.md Tail sweep step 3 \u2014 invoke /autopilot:work in rework mode on task 5 at its own tier, then step 4 finalize hand-off (review -> done, phase-done --outcome converged)",
   "prd_budget_since": "2026-12-24T01:55:24Z",
   "design_mode": "skip",
   "tasks": [
@@ -659,6 +661,76 @@
       "usage_at_done": 247098,
       "calls_at_done": 66,
       "done_at": 1798077761
+    },
+    {
+      "name": "[D1] Tail sweep: src/__tests__/cli-cwd-flag.test.ts",
+      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/__tests__/cli-cwd-flag.test.ts:46: Parts of the new rule have no test. No test covers an empty value (`--cwd \"\"`), and only eval has the `--cwd --json` case, although task 1 asked for it on each command. suggest newly rejects both inputs, yet removing its takeCwd branch would leave the suite green, because its only new test passed on the old code. Fix: table-drive eval, validate, diagnose and suggest over no value, `\"\"` and `--json`. (found by: ALICE, BOB)\n",
+      "model": "sonnet",
+      "id": "5",
+      "status": "pending"
     }
+  ],
+  "work_start_sha": "edffcf9",
+  "review_lenses": {
+    "consensus": "lost",
+    "blind": "lost",
+    "doubt": "lost",
+    "ui": "lost",
+    "fable": "lost"
+  },
+  "doubts_rubric_verdicts": [
+    {
+      "rule_id": "D1",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D2",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D3",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D4",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D5",
+      "verdict": "pass"
+    }
+  ],
+  "autonomous_decisions": [
+    {
+      "issue": "R1 (2/3, medium): --cwd rule partly untested - no empty-value case, --cwd --json only on eval",
+      "severity": "medium",
+      "cycle": 1,
+      "action": "swept as a tail-sweep fix task",
+      "reason": "two-voice actionable medium on the converged cycle; auto-fix is additive test coverage"
+    },
+    {
+      "issue": "R12 (1/3, low): confirm the dedicated build commit and reproducible bundle",
+      "severity": "low",
+      "cycle": 1,
+      "action": "routed to verification: pnpm run build && git status --porcelain -- src dist",
+      "reason": "names an exact runnable check; queued in checks-1.json and run by the sweep work pass step 7"
+    },
+    {
+      "issue": "R2-R11 (1/3 each, medium/low): ten single-voice findings on the converged cycle",
+      "severity": "low",
+      "cycle": 1,
+      "action": "discarded as single-voice; recorded in the settled-decisions ledger",
+      "reason": "Classification: a single-voice medium or low is discarded, never a task"
+    },
+    {
+      "cycle": 1,
+      "issue": "Parts of the new rule have no test. No test covers an empty value (`--cwd \"\"`), and only eval has the `--cwd --json` case, although task 1 asked for it on each command. suggest newly rejects both inputs, yet removing its takeCwd branch would leave the suite green, because its only new test passed on the old code. Fix: table-drive eval, validate, diagnose and suggest over no value, `\"\"` and `--json`.",
+      "severity": "medium",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    }
+  ],
+  "rework_task_ids": [
+    "5"
   ]
 }
