@@ -54,7 +54,7 @@ claude --plugin-dir $(npm root -g)/@buvis/claude-warden
 ```bash
 git clone https://github.com/buvis/claude-warden.git
 cd claude-warden && npm install && npm run build
-claude --plugin-dir ./claude-warden
+claude --plugin-dir .
 ```
 
 ## Codex CLI

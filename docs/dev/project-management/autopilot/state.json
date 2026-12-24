@@ -1,6 +1,6 @@
 {
-  "phase": "review",
-  "next_phase": "review",
+  "phase": "build",
+  "next_phase": "build",
   "schema_version": 1,
   "batch": {
     "id": "202612132258",
@@ -319,6 +319,18 @@
         "lane_reason": "uncardable",
         "lane_effective": "full",
         "lane_escalated": null
+      },
+      {
+        "filename": "00127-say-blocked-by-rule-for-rule-default-deny-v1.md",
+        "cycles": 1,
+        "autonomous_decisions": 7,
+        "escalated_decisions": 0,
+        "tasks_completed": 6,
+        "tasks_total": 6,
+        "lane": "fast-track",
+        "lane_reason": "uncardable",
+        "lane_effective": "full",
+        "lane_escalated": null
       }
     ],
     "catchup_completed_at": "2026-12-23T21:46:00Z",
@@ -405,8 +417,8 @@
   "lane": "fast-track",
   "lane_reason": "uncardable",
   "lane_effective": "full",
-  "tasks_total": 6,
-  "tasks_completed": 4,
+  "tasks_total": 0,
+  "tasks_completed": 0,
   "cycle": 1,
   "applied_review_batches": [
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00090-gate-exec-flags-on-always-allowed-tools-v1-review-1.md::decision-gate",
@@ -468,268 +480,5 @@
     "checked_at": "2026-12-14T05:40:23Z"
   },
   "catchup": "done",
-  "design": "skip",
-  "contract_card": "step: PRD 00127 review cycle 1 CONVERGED (no critical/high, constraint gate certified). Tail sweep queued tasks 5 and 6 (3 medium findings: R1 wrong comment premise at src/evaluator.ts:577, R2 missing reason assertions at the capped and floor sites, R3 use the existing evalWith helper). Handed off before any sweep fix ran. | invariants: resume at Tail sweep step 3 (invoke /autopilot:work in rework mode on ids 5,6 at their own tier) and then go to step 4 finalize; do NOT increment state.cycle, do NOT hand off review -> review, do NOT re-run a review cycle; no checks file this cycle so there are no queued verify checks to escape; Carl unavailable (copilot model gemini-3.8-flash rejected, exit 1, retry spent) and not latched; work_start_sha=ecbe202b | next: fresh session enters Phase 4's skip, dispatches the sweep, then the review -> done finalize hand-off (phase-done --outcome converged)",
-  "prd_budget_since": "2026-12-24T00:20:54Z",
-  "design_mode": "skip",
-  "tasks": [
-    {
-      "name": "Add failing test rule_default_deny_says_blocked_by_rule",
-      "files": [
-        "src/__tests__/evaluator.test.ts"
-      ],
-      "description": "Add a test named rule_default_deny_says_blocked_by_rule to src/__tests__/evaluator.test.ts and confirm it fails on the unmodified code.\n\nLocation: src/__tests__/evaluator.test.ts (near the existing evaluateRule/default-reason tests), src/evaluator.ts (read-only, to find the rule-default-return sites at the current evaluateRule function).\n\nReuse: existing test helpers in this file for building a WardenConfig with a user-layer rule and calling evaluate()/evaluateCommand().\n\nContract (verbatim):\n- Add one function in src/evaluator.ts: defaultReason(decision) returns 'blocked by rule' for deny and 'needs review' for ask (and for allow, which cannot reach it, 'allowed by rule').\n- Keep matchedRule as <cmd>:default.\n\nDetails:\n- Test case: a user layer rule `{ command: 'curl', default: 'deny' }`. Evaluate `curl x` and assert decision is 'deny', reason is 'blocked by rule', and matchedRule is 'curl:default'.\n- Add a control test for `default: 'ask'` (e.g. `{ command: 'git', default: 'ask' }`) asserting the reason stays 'needs review'.\n- Do NOT implement defaultReason yet in this task - only add the test(s). The new deny-reason assertion must fail against the current code (which still returns 'needs review' for a deny default).\n\nAcceptance criteria:\n- pnpm run test src/__tests__/evaluator.test.ts -t rule_default_deny_says_blocked_by_rule fails on the unmodified code.\n\nVerify: run `pnpm run test src/__tests__/evaluator.test.ts -t rule_default_deny_says_blocked_by_rule` and confirm it fails (red) before any src/evaluator.ts change.",
-      "estimated_tokens": 70000,
-      "est_context_peak": 90000,
-      "model": "sonnet",
-      "tier_reason": "test_port",
-      "qwen_eligible": true,
-      "id": "1",
-      "status": "completed",
-      "usage_at_start": 211675,
-      "calls_at_start": 41,
-      "started_at": 1798071860,
-      "attempts": [
-        {
-          "attempt": 1,
-          "model": "sonnet",
-          "outcome": "completed",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": null,
-          "implementor": "claude",
-          "preflight_outcome": null,
-          "red_check": "n/a:test-only-task",
-          "self_deslop": "skipped:test-only",
-          "review": "skipped:test-only"
-        }
-      ],
-      "usage_at_done": 228709,
-      "calls_at_done": 68,
-      "done_at": 1798072040
-    },
-    {
-      "name": "Add defaultReason and use it at the rule-default-return sites",
-      "blocked_by": [
-        1
-      ],
-      "files": [
-        "src/evaluator.ts",
-        "src/__tests__/evaluator.test.ts"
-      ],
-      "description": "Add defaultReason(decision) in src/evaluator.ts and use it at every rule-default-return site (evaluateRule returns a rule.default decision with reason: 'needs review' at three current sites), making rule_default_deny_says_blocked_by_rule (task 1) pass.\n\nLocation: src/evaluator.ts (the evaluateRule function's rule-default-return sites), src/__tests__/evaluator.test.ts (existing tests pinning 'needs review' for a deny-default decision).\n\nReuse: the existing matchedRule construction (`${command}:default`) at each site stays unchanged.\n\nContract (verbatim):\n- Add one function in src/evaluator.ts: defaultReason(decision) returns 'blocked by rule' for deny and 'needs review' for ask (and for allow, which cannot reach it, 'allowed by rule').\n- Use it at both sites, and at the third site that PRD 00108 adds.\n- Keep matchedRule as <cmd>:default.\n\nDetails:\n- Every evaluateRule return that currently has `reason: 'needs review'` paired with `decision: rule.default` must instead compute `reason: defaultReason(rule.default)` (there are three such sites in the current code).\n- Do not change the reason at sites where the decision is NOT the rule default (e.g. a matched argPattern's own reason), and do not change the hardcoded 'needs review' reasons used in unrelated ask fixtures elsewhere in the test suite.\n- Update every existing test assertion that pinned the literal string 'needs review' for a decision that is actually 'deny' via a rule default, to the new 'blocked by rule' text. Tests asserting 'needs review' for a default of 'ask' are left unchanged.\n- `src/suggest.ts` and `src/audit-analyze.ts` do not read the reason text for grouping (confirmed via `rg -n \"needs review\" src docs commands`), so no change is needed there.\n\nAcceptance criteria:\n- pnpm run test src/__tests__/evaluator.test.ts passes after updating tests that pinned the old deny text.\n\nVerify: run `pnpm run test src/__tests__/evaluator.test.ts` and confirm the rule_default_deny_says_blocked_by_rule test and the full file pass (green).",
-      "estimated_tokens": 85000,
-      "est_context_peak": 105000,
-      "model": "sonnet",
-      "tier_reason": "default",
-      "qwen_eligible": false,
-      "qwen_excluded_reason": "files",
-      "id": "2",
-      "status": "completed",
-      "usage_at_start": 229264,
-      "calls_at_start": 70,
-      "started_at": 1798072047,
-      "attempts": [
-        {
-          "attempt": 1,
-          "model": "sonnet",
-          "outcome": "completed",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": null,
-          "implementor": "claude",
-          "preflight_outcome": null,
-          "red_check": "skipped:earlier_task_red_checked",
-          "self_deslop": "skipped:trivial",
-          "style_gate": "clean",
-          "split_hygiene": "skipped:no-tests",
-          "review": "failed:keychain_oauth"
-        }
-      ],
-      "usage_at_done": 245626,
-      "calls_at_done": 101,
-      "done_at": 1798072253
-    },
-    {
-      "name": "Add the CHANGELOG line",
-      "blocked_by": [
-        2
-      ],
-      "files": [
-        "CHANGELOG.md"
-      ],
-      "description": "Add the CHANGELOG `[Unreleased]` `### Changed` entry for this fix.\n\nLocation: CHANGELOG.md, under the `[Unreleased]` heading's `### Changed` section (create the subsection if it does not already exist under `[Unreleased]`).\n\nContract (verbatim):\n- CHANGELOG `[Unreleased]` `### Changed`: `- **evaluator**: a rule default that denies now says \"blocked by rule\" instead of \"needs review\"`\n\nDetails:\n- Add exactly that line under `[Unreleased]` / `### Changed`.\n\nAcceptance criteria:\n- rg -n \"blocked by rule\" CHANGELOG.md returns a match.\n\nVerify: run `rg -n \"blocked by rule\" CHANGELOG.md` and confirm it matches.",
-      "estimated_tokens": 60000,
-      "est_context_peak": 80000,
-      "model": "sonnet",
-      "tier_reason": "default",
-      "qwen_eligible": true,
-      "id": "3",
-      "status": "completed",
-      "usage_at_start": 246529,
-      "calls_at_start": 103,
-      "started_at": 1798072260,
-      "attempts": [
-        {
-          "attempt": 1,
-          "model": "sonnet",
-          "outcome": "completed",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": null,
-          "implementor": "claude",
-          "preflight_outcome": null,
-          "red_check": "n/a:docs-only-task",
-          "self_deslop": "skipped:trivial",
-          "style_gate": "clean",
-          "review": "skipped:test-only"
-        }
-      ],
-      "usage_at_done": 251261,
-      "calls_at_done": 109,
-      "done_at": 1798072291
-    },
-    {
-      "name": "Rebuild dist in a build commit",
-      "blocked_by": [
-        3
-      ],
-      "files": [
-        "dist/index.cjs",
-        "dist/cli.cjs",
-        "dist/copilot.cjs"
-      ],
-      "description": "Rebuild the committed dist/ bundles so CI (which runs vitest against committed dist with no build step) reflects the src/evaluator.ts change.\n\nLocation: dist/ (built output of src/evaluator.ts via pnpm run build), run from the repo root.\n\nDetails:\n- Run `pnpm run build`.\n- Commit the resulting dist/ changes in a dedicated `build:` commit, separate from the src/test/CHANGELOG commits.\n\nAcceptance criteria:\n- pnpm run build followed by that commit leaves `git status --porcelain -- src dist` empty.\n\nVerify: run `pnpm run build`, then `git status --porcelain -- src dist` and confirm it prints nothing after the build commit.",
-      "estimated_tokens": 65000,
-      "est_context_peak": 85000,
-      "model": "sonnet",
-      "tier_reason": "default",
-      "qwen_eligible": false,
-      "qwen_excluded_reason": "files",
-      "id": "4",
-      "status": "completed",
-      "usage_at_start": 251984,
-      "calls_at_start": 111,
-      "started_at": 1798072298,
-      "attempts": [
-        {
-          "attempt": 1,
-          "model": "sonnet",
-          "outcome": "completed",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": null,
-          "implementor": "claude",
-          "preflight_outcome": null,
-          "red_check": "n/a:config-only-task",
-          "self_deslop": "skipped:trivial",
-          "style_gate": "clean",
-          "review": "skipped:test-only"
-        }
-      ],
-      "usage_at_done": 253803,
-      "calls_at_done": 117,
-      "done_at": 1798072318
-    },
-    {
-      "name": "[D1] Tail sweep: src/__tests__/evaluator.test.ts",
-      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/__tests__/evaluator.test.ts:771: `defaultReason` is only asserted through the final fall-through site: no test checks the reason when a `deny` default caps a winning built-in pattern (src/evaluator.ts:618) or floors a project pattern (src/evaluator.ts:635), and none checks the reachable `allow` text (src/evaluator.ts:581), so reverting either of those two sites to 'needs review' would not fail the new 'blocked by rule' assertion; add one reason assertion for each (found by: ALICE, BLAKE)\n- \ud83d\udfe1 src/__tests__/evaluator.test.ts:426: Simplification: both new tests hand-build a `WardenConfig` and call `evaluate(parseCommand(...))`, which the file's `evalWith(cmd, overrides)` helper (src/__tests__/evaluator.test.ts:22) already does; replace each setup with `evalWith('curl x', { layers: [userLayer, DEFAULT_CONFIG.layers[0]] })` and the matching `git push` call (found by: ALICE, BOB)\n",
-      "model": "sonnet",
-      "id": "5",
-      "status": "pending"
-    },
-    {
-      "name": "[D1] Tail sweep: src/evaluator.ts",
-      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/evaluator.ts:577: The new comment says \"`allow` cannot reach this path today\", which is false: the final rule-default return passes `rule.default` to `defaultReason`, and many built-in rules (curl, git, make) default to `allow`, so `node dist/cli.cjs eval \"make build\" --json` returns detail reason \"allowed by rule\" (previously \"needs review\"); the false premise is copied from the PRD, so fix the comment to say the branch is live, since a maintainer who trusts it could delete the branch and label allowed commands \"needs review\" (found by: ALICE, BLAKE)\n",
-      "model": "sonnet",
-      "id": "6",
-      "status": "pending"
-    }
-  ],
-  "work_start_sha": "ecbe202b3ddfcd825d23a93d2b85bdaffe787d2e",
-  "repo_root": "/Users/bob/git/src/github.com/buvis/claude-warden",
-  "review_lenses": {
-    "consensus": "done",
-    "blind": "done",
-    "doubt": "done",
-    "ui": "failed",
-    "fable": "lost"
-  },
-  "doubts_rubric_verdicts": [
-    {
-      "rule_id": "D1",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D2",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D3",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D4",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D5",
-      "verdict": "pass"
-    }
-  ],
-  "rework_task_ids": [
-    "5",
-    "6"
-  ],
-  "autonomous_decisions": [
-    {
-      "cycle": 1,
-      "issue": "The new comment says \"`allow` cannot reach this path today\", which is false: the final rule-default return passes `rule.default` to `defaultReason`, and many built-in rules (curl, git, make) default to `allow`, so `node dist/cli.cjs eval \"make build\" --json` returns detail reason \"allowed by rule\" (previously \"needs review\"); the false premise is copied from the PRD, so fix the comment to say the branch is live, since a maintainer who trusts it could delete the branch and label allowed commands \"needs review\"",
-      "severity": "medium",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 1,
-      "issue": "`defaultReason` is only asserted through the final fall-through site: no test checks the reason when a `deny` default caps a winning built-in pattern (src/evaluator.ts:618) or floors a project pattern (src/evaluator.ts:635), and none checks the reachable `allow` text (src/evaluator.ts:581), so reverting either of those two sites to 'needs review' would not fail the new 'blocked by rule' assertion; add one reason assertion for each",
-      "severity": "medium",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "cycle": 1,
-      "issue": "Simplification: both new tests hand-build a `WardenConfig` and call `evaluate(parseCommand(...))`, which the file's `evalWith(cmd, overrides)` helper (src/__tests__/evaluator.test.ts:22) already does; replace each setup with `evalWith('curl x', { layers: [userLayer, DEFAULT_CONFIG.layers[0]] })` and the matching `git push` call",
-      "severity": "medium",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    },
-    {
-      "issue": "R1 (cycle 1): the src/evaluator.ts:577 comment claims allow cannot reach the rule-default path, which is false for built-in allow-default rules",
-      "severity": "medium",
-      "cycle": 1,
-      "action": "auto-fix, swept into tail-sweep task",
-      "reason": "2/3 consensus, mechanical comment correction, no behavior change"
-    },
-    {
-      "issue": "R2 (cycle 1): defaultReason is asserted only at the final fall-through site, so the capped built-in pattern site and the project-pattern floor site are unpinned",
-      "severity": "medium",
-      "cycle": 1,
-      "action": "auto-fix, swept into tail-sweep task",
-      "reason": "2/3 consensus, additive test-only change"
-    },
-    {
-      "issue": "R3 (cycle 1): both new tests hand-build a WardenConfig instead of using the file's existing evalWith helper",
-      "severity": "medium",
-      "cycle": 1,
-      "action": "auto-fix, swept into tail-sweep task",
-      "reason": "2/3 consensus, behavior-preserving simplification against an existing helper"
-    },
-    {
-      "issue": "R4-R10 (cycle 1): seven single-voice medium/low findings (project-pattern floor coverage, two pre-existing size-limit facts, the CHANGELOG allow-half omission, the task-1 red-check record, the by-design ask control, generated bundle size)",
-      "severity": "low",
-      "cycle": 1,
-      "action": "discarded, recorded in the settled-decisions ledger",
-      "reason": "single-voice (1/3) medium or low, per the decision gate's single-voice rule; R4 is also covered by R2's swept assertion work"
-    }
-  ]
+  "design": "skip"
 }
