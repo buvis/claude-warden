@@ -573,6 +573,15 @@ function resolveUserDecision(rule: CommandRule, args: string[], argsJoined: stri
   return undefined;
 }
 
+// The reason text for a decision reached via a rule's `default` (never a
+// matched argPattern). `allow` cannot reach this path today, but is covered
+// for completeness.
+function defaultReason(decision: Decision): string {
+  if (decision === 'deny') return 'blocked by rule';
+  if (decision === 'allow') return 'allowed by rule';
+  return 'needs review';
+}
+
 // Most-restrictive matching argPattern wins (not first-match); with no match,
 // the rule default applies, or null when the rule defines none.
 function evaluateRule(cmd: ParsedCommand, rule: CommandRule): CommandEvalDetail | null {
@@ -606,7 +615,7 @@ function evaluateRule(cmd: ParsedCommand, rule: CommandRule): CommandEvalDetail 
     return {
       command, args,
       decision: rule.default,
-      reason: 'needs review',
+      reason: defaultReason(rule.default),
       matchedRule: `${command}:default`,
       ...(rule.defaultFromProject && { fromProjectConfig: true }),
     };
@@ -623,7 +632,7 @@ function evaluateRule(cmd: ParsedCommand, rule: CommandRule): CommandEvalDetail 
       return {
         command, args,
         decision: floor,
-        reason: 'needs review',
+        reason: defaultReason(floor),
         matchedRule: `${command}:default`,
         ...(userDecision === undefined && rule.defaultFromProject && { fromProjectConfig: true }),
       };
@@ -642,7 +651,7 @@ function evaluateRule(cmd: ParsedCommand, rule: CommandRule): CommandEvalDetail 
   return {
     command, args,
     decision: rule.default,
-    reason: 'needs review',
+    reason: defaultReason(rule.default),
     matchedRule: `${command}:default`,
     ...(rule.defaultFromProject && { fromProjectConfig: true }),
   };
