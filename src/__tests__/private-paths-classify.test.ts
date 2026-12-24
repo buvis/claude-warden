@@ -262,9 +262,10 @@ describe('privatePaths: a wildcard-free Glob classifies its full path', () => {
   it('does not ask for an ordinary file outside every root under an above-the-root parent', () => {
     expect(glob(join(fx.work, 'plain.txt'), fx.outside)).toBe(false);
     expect(glob(join(fx.work, 'note.md'), fx.outside)).toBe(false);
-    // controls: the path guard is still live when path or cwd is above the root
+    // control: the path guard is still live when an explicit path is above the root
     expect(glob(join(fx.work, 'plain.txt'), fx.work)).toBe(true);
-    expect(glob(join(fx.work, 'plain.txt'))).toBe(true);
+    // with no path, an absolute pattern ignores the cwd (above the root)
+    expect(glob(join(fx.work, 'plain.txt'))).toBe(false);
   });
 
   it('asks for a wildcard-free pattern naming a file inside the root', () => {
@@ -283,7 +284,7 @@ describe('privatePaths: a wildcard-free Glob classifies its full path', () => {
     expect(glob('${HOME}/priv/secret.md', fx.outside)).toBe(true);
     expect(glob('${HOME}/*.md', fx.outside)).toBe(true);
     expect(glob('${HOME}/priv-near-miss/x.md', fx.outside)).toBe(false);
-    // control: with no path, cwd (above the root) triggers the path guard
-    expect(glob('${HOME}/plain.txt')).toBe(true);
+    // with no path, a home-prefixed pattern is absolute, so it ignores the cwd
+    expect(glob('${HOME}/plain.txt')).toBe(false);
   });
 });

@@ -270,15 +270,20 @@ export function toolPrivateHit(
       return cls(toolInput.notebook_path) === 'inside';
     case 'Grep':
     case 'Glob': {
-      if (reaches(toolInput.path ?? cwd)) return true;
-      const pattern = toolInput.pattern;
-      if (toolName !== 'Glob' || typeof pattern !== 'string') return false;
+      // Expand the home token before splitting on glob metacharacters - the
+      // `{` in `${HOME}` would otherwise be mistaken for a brace-glob start.
+      const pattern = toolName === 'Glob' && typeof toolInput.pattern === 'string'
+        ? expandHome(toolInput.pattern, env.HOME)
+        : null;
+      // An absolute Glob pattern never searches the implicit cwd. A `..` can
+      // leave the literal prefix judged below, so it keeps the cwd check.
+      const ignoresCwd = pattern !== null && isAbsolute(pattern) && !pattern.includes('..');
+      if (reaches(toolInput.path ?? (ignoresCwd ? undefined : cwd))) return true;
+      if (pattern === null) return false;
       // Glob.pattern is always a path by this switch arm's own contract, so
       // no absolute/home-only gate here: a relative pattern must still reach
       // classifyPath's cwd resolution below.
-      // Expand the home token before splitting on glob metacharacters - the
-      // `{` in `${HOME}` would otherwise be mistaken for a brace-glob start.
-      const prefix = globLiteralPrefix(expandHome(pattern, env.HOME));
+      const prefix = globLiteralPrefix(pattern);
       return prefix !== null && reaches(prefix);
     }
   }
