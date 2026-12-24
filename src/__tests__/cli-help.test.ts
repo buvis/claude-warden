@@ -90,7 +90,8 @@ describe('CLI: warden suggest exit code with asks in the log', () => {
       makeAuditEntry('2026-06-01T11:00:00Z', 'mkdocs build', 'mkdocs', ['build'], 'ask'),
     ];
     writeFileSync(join(tmpDir, 'audit.jsonl'), lines.join('\n') + '\n');
-    const { exitCode } = cliWithEnv({ HOME: fakeHome }, 'suggest', '--cwd', tmpDir);
+    const { exitCode, stdout } = cliWithEnv({ HOME: fakeHome }, 'suggest', '--cwd', tmpDir);
     expect(exitCode).toBe(0);
+    expect(stdout).toContain('mkdocs');
   });
 });
