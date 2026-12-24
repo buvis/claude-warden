@@ -151,3 +151,15 @@ on which host, and what was decided.
   looked up against the chain's `cd` history (PRD 00063 R19). Closing this
   needs the substitution's position in the command list threaded through to
   the matching `cdChainBases` entry; no tracking reference exists yet.
+- **A wildcard-free absolute `Glob` pattern is classified by its own literal
+  text, not by how the host's `Glob` tool actually searches.** `globLiteralPrefix`
+  treats a pattern with no `*?[{` as naming exactly one file, so a pattern
+  outside a root (`<work>/secret.md`) is not caught even if the host's `Glob`
+  tool in fact searches `dirname(pattern)` recursively for the basename -
+  which would let it surface a same-named file inside a root
+  (`<work>/priv/secret.md`) with no prompt. Whether `Glob` actually behaves
+  this way has not been confirmed against the installed binary; closing this
+  gap, if confirmed, needs an additional "ask when `dirname(pattern)` reaches
+  a root" check, which would also flip today's intended no-hit on a
+  wildcard-free pattern named directly at a non-root file (`<work>/plain.txt`,
+  `${HOME}/plain.txt`).
