@@ -331,6 +331,18 @@
         "lane_reason": "uncardable",
         "lane_effective": "full",
         "lane_escalated": null
+      },
+      {
+        "filename": "00128-fix-readme-local-plugin-dir-step-v1.md",
+        "cycles": 1,
+        "autonomous_decisions": 0,
+        "escalated_decisions": 0,
+        "tasks_completed": 1,
+        "tasks_total": 1,
+        "lane": "solo",
+        "lane_reason": "no_production_code",
+        "lane_effective": "solo",
+        "lane_escalated": null
       }
     ],
     "catchup_completed_at": "2026-12-23T21:46:00Z",
@@ -408,15 +420,15 @@
       }
     ]
   },
-  "prd": "00127-say-blocked-by-rule-for-rule-default-deny-v1.md",
+  "prd": "00128-fix-readme-local-plugin-dir-step-v1.md",
   "catchup_mode": "run",
   "doubt_reviewer": "codex",
   "consensus_engine": "legacy",
   "session_model": "sonnet",
   "rework_cap": 2,
-  "lane": "fast-track",
-  "lane_reason": "uncardable",
-  "lane_effective": "full",
+  "lane": "solo",
+  "lane_reason": "no_production_code",
+  "lane_effective": "solo",
   "tasks_total": 0,
   "tasks_completed": 0,
   "cycle": 1,
