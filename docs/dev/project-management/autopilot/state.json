@@ -1,6 +1,6 @@
 {
-  "phase": "build",
-  "next_phase": "build",
+  "phase": "review",
+  "next_phase": "review",
   "schema_version": 1,
   "batch": {
     "id": "202612132258",
@@ -444,7 +444,7 @@
       }
     ]
   },
-  "prd": "00130-correct-suggest-exit-code-help-v1.md",
+  "prd": "00131-require-cwd-value-in-every-cli-command-v1.md",
   "catchup_mode": "run",
   "doubt_reviewer": "codex",
   "consensus_engine": "legacy",
@@ -453,8 +453,8 @@
   "lane": "fast-track",
   "lane_reason": "uncardable",
   "lane_effective": "full",
-  "tasks_total": 0,
-  "tasks_completed": 0,
+  "tasks_total": 4,
+  "tasks_completed": 4,
   "cycle": 1,
   "applied_review_batches": [
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00090-gate-exec-flags-on-always-allowed-tools-v1-review-1.md::decision-gate",
@@ -521,5 +521,144 @@
   },
   "catchup": "done",
   "design": "skipped",
-  "contract_card": "step: PRD 00130 DONE (cycle 1, tail sweep task 5 fixed and committed); phase-done more_prds applied | invariants: PRD moved wip->done and verified; completed_prds appended; tasks cleared; audit/report rendered; decisions.md projected; capsule updated | next: fresh session enters build gate Phase 0, selects 00131-require-cwd-value-in-every-cli-command-v1.md from backlog"
+  "contract_card": "step: PRD 00131 build complete (4/4 tasks, lane escalated fast-track->full: uncardable); phase-done tasks_done applied | invariants: full suite green (2784/2784), typecheck clean, work_start_sha captured; review-rework loop owns lenses next | next: fresh session enters review gate for cycle 1 (consensus+blind+doubt)",
+  "prd_budget_since": "2026-12-24T01:55:24Z",
+  "design_mode": "skip",
+  "tasks": [
+    {
+      "name": "Add every_command_rejects_cwd_without_a_value; watch it fail",
+      "description": "Add one spawn test per command (eval, validate, diagnose, suggest) over dist/cli.cjs, in a temp HOME.\n\nLocation: src/__tests__/cli-cwd-flag.test.ts (new file)\n\nReuse: existing spawn-test pattern in src/__tests__/cli.test.ts for invoking dist/cli.cjs with a temp HOME.\n\nContract (verbatim from the PRD):\n- `warden eval --cwd`, `warden validate --cwd`, `warden diagnose --cwd` and `warden suggest --cwd` each print `Error: --cwd requires a value` on stderr, nothing on stdout, and exit 1.\n- `warden eval --cwd --json \"ls\"` gives the same error (the next token is a flag, not a path).\n- `warden eval --cwd /tmp \"ls\"` still evaluates in `/tmp`.\n\nDetails:\n- One test per command (eval, validate, diagnose, suggest) asserting stderr text, empty stdout, exit code 1 for `--cwd` with no value and for `--cwd --json`.\n- One positive control test: `eval --cwd /tmp \"ls\"` still evaluates in /tmp.\n\nAcceptance criteria:\n- `pnpm run test src/__tests__/cli-cwd-flag.test.ts` fails on the unmodified code for eval, validate and diagnose.\n\nVerify: run `pnpm run test src/__tests__/cli-cwd-flag.test.ts` and confirm eval/validate/diagnose cases fail (suggest already passes on unmodified code).",
+      "files": [
+        "src/__tests__/cli-cwd-flag.test.ts"
+      ],
+      "estimated_tokens": 60000,
+      "est_context_peak": 80000,
+      "model": "sonnet",
+      "tier_reason": "test_port",
+      "qwen_eligible": true,
+      "id": "1",
+      "status": "completed",
+      "usage_at_start": 165513,
+      "calls_at_start": 24,
+      "started_at": 1798077483,
+      "attempts": [
+        {
+          "attempt": 1,
+          "model": "sonnet",
+          "outcome": "completed",
+          "cause": null,
+          "review_cycle": null,
+          "implementor": "claude",
+          "preflight_outcome": null,
+          "pipeline": "lean"
+        }
+      ],
+      "usage_at_done": 241006,
+      "calls_at_done": 54,
+      "done_at": 1798077707
+    },
+    {
+      "name": "Add takeCwd and use it in the four commands",
+      "description": "Add one helper in src/cli.ts: takeCwd(argv, i) returns the value at i + 1, or exits 1 after writing \"Error: --cwd requires a value\" to stderr (the same text suggest prints) when the value is missing, empty, or starts with \"--\". Use it in runEval, parseValidateArgs, parseDiagnoseArgs and the existing suggest branch, so one place owns the rule.\n\nLocation: src/cli.ts\n\nPremise: `src/__tests__/cli-cwd-flag.test.ts` exists and fails on eval, validate and diagnose for a missing --cwd value (task 1 already added it and watched it fail).\n\nReuse: the existing VALUE_FLAGS handling in runSuggest (src/cli.ts lines 216-251) already implements this exact rule for --cwd/--top/--since; takeCwd should express the same missing-value check for --cwd specifically, matching the same stderr text.\n\nContract (verbatim from the PRD):\n- `warden eval --cwd`, `warden validate --cwd`, `warden diagnose --cwd` and `warden suggest --cwd` each print `Error: --cwd requires a value` on stderr, nothing on stdout, and exit 1.\n- `warden eval --cwd --json \"ls\"` gives the same error (the next token is a flag, not a path).\n- `warden eval --cwd /tmp \"ls\"` still evaluates in `/tmp`.\n- An empty value or one that starts with `--` also counts as missing (`--cwd --json`).\n\nDetails:\n- `runEval` (currently tests `arg === '--cwd' && argv[i + 1]`, which falls to `!command` and misreads the next token as a command when the value is missing) must use takeCwd.\n- `parseValidateArgs` (same shape) must use takeCwd.\n- `parseDiagnoseArgs` (same shape) must use takeCwd.\n- The existing `suggest` branch's --cwd handling must route through the same takeCwd helper, so one place owns the rule (its stderr text and exit code must not change).\n- Existing CLI tests must keep passing.\n\nAcceptance criteria:\n- `pnpm run build && pnpm run test src/__tests__/cli-cwd-flag.test.ts src/__tests__/cli.test.ts` passes.\n\nVerify: run `pnpm run build` then `pnpm run test src/__tests__/cli-cwd-flag.test.ts src/__tests__/cli.test.ts` and confirm all pass.",
+      "files": [
+        "src/cli.ts"
+      ],
+      "blocked_by": [
+        1
+      ],
+      "estimated_tokens": 70000,
+      "est_context_peak": 90000,
+      "model": "sonnet",
+      "tier_reason": "default",
+      "qwen_eligible": true,
+      "id": "2",
+      "status": "completed",
+      "attempts": [
+        {
+          "attempt": 1,
+          "model": "sonnet",
+          "outcome": "completed",
+          "cause": null,
+          "review_cycle": null,
+          "implementor": "claude",
+          "preflight_outcome": null,
+          "pipeline": "lean"
+        }
+      ],
+      "usage_at_done": 241006,
+      "calls_at_done": 54
+    },
+    {
+      "name": "Add the CHANGELOG line",
+      "description": "Add a bullet under the ## [Unreleased] ### Fixed heading.\n\nLocation: CHANGELOG.md\n\nContract (verbatim from the PRD):\n- CHANGELOG `[Unreleased]` `### Fixed`: `- **cli**: eval, validate and diagnose now reject --cwd without a value, as suggest does`.\n\nDetails:\n- Add exactly that bullet text under the `### Fixed` heading of `## [Unreleased]`.\n\nAcceptance criteria:\n- `rg -n \"reject --cwd without a value\" CHANGELOG.md` returns a match.\n\nVerify: run `rg -n \"reject --cwd without a value\" CHANGELOG.md` and confirm a match.",
+      "files": [
+        "CHANGELOG.md"
+      ],
+      "blocked_by": [
+        2
+      ],
+      "estimated_tokens": 60000,
+      "est_context_peak": 80000,
+      "model": "sonnet",
+      "tier_reason": "default",
+      "qwen_eligible": true,
+      "id": "3",
+      "status": "completed",
+      "usage_at_start": 241396,
+      "calls_at_start": 55,
+      "started_at": 1798077713,
+      "attempts": [
+        {
+          "attempt": 1,
+          "model": "sonnet",
+          "outcome": "completed",
+          "cause": null,
+          "review_cycle": null,
+          "implementor": "claude",
+          "preflight_outcome": null,
+          "pipeline": "lean",
+          "red_check": "n/a:docs-only-task"
+        }
+      ],
+      "usage_at_done": 245391,
+      "calls_at_done": 60,
+      "done_at": 1798077740
+    },
+    {
+      "name": "Rebuild dist in a build: commit",
+      "description": "Rebuild dist/ after the src and CHANGELOG changes land.\n\nLocation: dist/ (built with `pnpm run build`)\n\nDetails:\n- Run `pnpm run build`.\n- Commit the resulting dist/ output in its own `build:` commit, after the src/CHANGELOG commit.\n\nAcceptance criteria:\n- `pnpm run build` followed by that commit leaves `git status --porcelain -- src dist` empty.\n\nVerify: run `git status --porcelain -- src dist` after the build commit and confirm it prints nothing.",
+      "files": [
+        "dist/index.cjs"
+      ],
+      "blocked_by": [
+        3
+      ],
+      "estimated_tokens": 60000,
+      "est_context_peak": 80000,
+      "model": "sonnet",
+      "tier_reason": "default",
+      "qwen_eligible": true,
+      "id": "4",
+      "status": "completed",
+      "usage_at_start": 245709,
+      "calls_at_start": 61,
+      "started_at": 1798077743,
+      "attempts": [
+        {
+          "attempt": 1,
+          "model": "sonnet",
+          "outcome": "completed",
+          "cause": null,
+          "review_cycle": null,
+          "implementor": "claude",
+          "preflight_outcome": null,
+          "pipeline": "lean",
+          "red_check": "n/a:config-only-task"
+        }
+      ],
+      "usage_at_done": 247098,
+      "calls_at_done": 66,
+      "done_at": 1798077761
+    }
+  ]
 }
