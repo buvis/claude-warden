@@ -16342,6 +16342,11 @@ function resolveUserDecision(rule, args, argsJoined) {
   if (rule.default !== void 0 && !rule.defaultFromProject && !rule.defaultFromBuiltin) return rule.default;
   return void 0;
 }
+function defaultReason(decision) {
+  if (decision === "deny") return "blocked by rule";
+  if (decision === "allow") return "allowed by rule";
+  return "needs review";
+}
 function evaluateRule(cmd, rule) {
   const { command, args } = cmd;
   const argsJoined = args.join(" ");
@@ -16358,7 +16363,7 @@ function evaluateRule(cmd, rule) {
       command,
       args,
       decision: rule.default,
-      reason: "needs review",
+      reason: defaultReason(rule.default),
       matchedRule: `${command}:default`,
       ...rule.defaultFromProject && { fromProjectConfig: true }
     };
@@ -16371,7 +16376,7 @@ function evaluateRule(cmd, rule) {
         command,
         args,
         decision: floor,
-        reason: "needs review",
+        reason: defaultReason(floor),
         matchedRule: `${command}:default`,
         ...userDecision === void 0 && rule.defaultFromProject && { fromProjectConfig: true }
       };
@@ -16392,7 +16397,7 @@ function evaluateRule(cmd, rule) {
     command,
     args,
     decision: rule.default,
-    reason: "needs review",
+    reason: defaultReason(rule.default),
     matchedRule: `${command}:default`,
     ...rule.defaultFromProject && { fromProjectConfig: true }
   };
