@@ -17064,14 +17064,22 @@ function printHelp() {
   );
 }
 var EXIT_CODES = { allow: 0, ask: 1, deny: 2 };
+function takeCwd(argv, i) {
+  const value = argv[i + 1];
+  if (!value || value.startsWith("--")) {
+    process.stderr.write("Error: --cwd requires a value\n");
+    process.exit(1);
+  }
+  return value;
+}
 function runEval(argv) {
   let cwd = process.cwd();
   let json = false;
   let command;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "--cwd" && argv[i + 1]) {
-      cwd = argv[i + 1];
+    if (arg === "--cwd") {
+      cwd = takeCwd(argv, i);
       i++;
     } else if (arg === "--json") {
       json = true;
@@ -17101,8 +17109,8 @@ function parseValidateArgs(argv) {
   let json = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "--cwd" && argv[i + 1]) {
-      cwd = argv[i + 1];
+    if (arg === "--cwd") {
+      cwd = takeCwd(argv, i);
       i++;
     } else if (arg === "--json") {
       json = true;
@@ -17155,8 +17163,8 @@ function parseDiagnoseArgs(argv) {
   let json = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "--cwd" && argv[i + 1]) {
-      cwd = argv[i + 1];
+    if (arg === "--cwd") {
+      cwd = takeCwd(argv, i);
       i++;
     } else if (arg === "--json") {
       json = true;
@@ -17209,15 +17217,18 @@ function runSuggest(argv) {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (VALUE_FLAGS2.includes(arg)) {
+      if (arg === "--cwd") {
+        cwd = takeCwd(argv, i);
+        i++;
+        continue;
+      }
       const value = argv[i + 1];
       if (value === void 0) {
         process.stderr.write(`Error: ${arg} requires a value
 `);
         process.exit(1);
       }
-      if (arg === "--cwd") {
-        cwd = value;
-      } else if (arg === "--top") {
+      if (arg === "--top") {
         const parsed = parseInt(value, 10);
         if (!/^\d+$/.test(value) || parsed <= 0) {
           process.stderr.write("Error: invalid --top value\n");
