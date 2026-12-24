@@ -207,6 +207,7 @@ export function formatSystemMessage(
 export interface SuggestionReportOptions {
   top?: number;
   json?: boolean;
+  auditPath?: string;
 }
 
 function isSuggestable(g: AskGroup): boolean {
@@ -320,7 +321,7 @@ export function formatSuggestionReport(groups: AskGroup[], opts?: SuggestionRepo
 
   if (groups.length === 0) {
     if (opts?.json) {
-      return JSON.stringify({ period: { from: null, to: null }, totalAskDeny: 0, distinctGroups: 0, top: [], snippet: '' });
+      return JSON.stringify({ auditPath: opts.auditPath, period: { from: null, to: null }, totalAskDeny: 0, distinctGroups: 0, top: [], snippet: '' });
     }
     return 'No recurring ask/deny entries found.';
   }
@@ -338,7 +339,7 @@ export function formatSuggestionReport(groups: AskGroup[], opts?: SuggestionRepo
   const snippet = buildAllowlistSnippet(topGroups, hint);
 
   if (opts?.json) {
-    return JSON.stringify({ period: { from, to }, totalAskDeny, distinctGroups, top: topGroups, snippet });
+    return JSON.stringify({ auditPath: opts.auditPath, period: { from, to }, totalAskDeny, distinctGroups, top: topGroups, snippet });
   }
 
   const lines: string[] = [];

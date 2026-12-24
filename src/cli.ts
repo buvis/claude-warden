@@ -271,7 +271,7 @@ function runSuggest(argv: string[]): void {
     process.exit(1);
   }
   const groups = aggregateAsks(entries);
-  const out = formatSuggestionReport(groups, { top, json });
+  const out = formatSuggestionReport(groups, { top, json, auditPath: config.auditPath });
   process.stdout.write(out + (out.endsWith('\n') ? '' : '\n'));
   process.exit(0);
 }
