@@ -1,6 +1,6 @@
 {
-  "phase": "review",
-  "next_phase": "review",
+  "phase": "build",
+  "next_phase": "build",
   "schema_version": 1,
   "batch": {
     "id": "202612132258",
@@ -355,6 +355,18 @@
         "lane_reason": "card_sized",
         "lane_effective": "fast-track",
         "lane_escalated": null
+      },
+      {
+        "filename": "00130-correct-suggest-exit-code-help-v1.md",
+        "cycles": 1,
+        "autonomous_decisions": 3,
+        "escalated_decisions": 0,
+        "tasks_completed": 5,
+        "tasks_total": 5,
+        "lane": "fast-track",
+        "lane_reason": "uncardable",
+        "lane_effective": "full",
+        "lane_escalated": null
       }
     ],
     "catchup_completed_at": "2026-12-23T21:46:00Z",
@@ -441,8 +453,8 @@
   "lane": "fast-track",
   "lane_reason": "uncardable",
   "lane_effective": "full",
-  "tasks_total": 5,
-  "tasks_completed": 4,
+  "tasks_total": 0,
+  "tasks_completed": 0,
   "cycle": 1,
   "applied_review_batches": [
     "/Users/bob/git/src/github.com/buvis/claude-warden/docs/dev/project-management/reviews/00090-gate-exec-flags-on-always-allowed-tools-v1-review-1.md::decision-gate",
@@ -509,223 +521,5 @@
   },
   "catchup": "done",
   "design": "skipped",
-  "contract_card": "step: PRD 00130 cycle 1 CONVERGED (no CRITICAL/HIGH); tail sweep queued task id 5 ([D1] Tail sweep), resume at Tail sweep step 3 | invariants: do NOT increment state.cycle, do NOT run another review cycle, do NOT re-enter Phase 4/5 - the next session invokes /autopilot:work in rework mode on task 5 only, then goes straight to the finalize hand-off (phase-done --outcome converged); review file docs/dev/project-management/reviews/00130-correct-suggest-exit-code-help-v1-review-1.md gated ok; checks-1.json is empty so there are no queued verify checks to escape | next: fresh session lands in Phase 4 skip -> Tail sweep step 3, dispatches task 5 at sonnet, then step 4 finalize hand-off to the done gate",
-  "prd_budget_since": "2026-12-24T01:31:33Z",
-  "design_mode": "skip",
-  "tasks": [
-    {
-      "name": "Add help_lists_suggest_exit_codes_that_match_its_behaviour test; watch it fail",
-      "description": "Add help_lists_suggest_exit_codes_that_match_its_behaviour; watch it fail\n\nLocation: src/__tests__/cli-help.test.ts (new file), src/cli.ts (read-only, line 39)\n\nReuse: existing spawn-test pattern in this repo's cli test suites that invoke `dist/cli.cjs` and assert on stdout.\n\nContract (verbatim from the PRD):\n- The new help block must read exactly:\n  ```\n  eval:         0 = allow, 1 = ask, 2 = deny\n  suggest:      0 = report printed, 1 = usage or read error\n  ```\n  (Keep the column alignment of the neighbouring lines.)\n- `warden suggest` with asks in the log still exits 0.\n\nDetails:\n- Write a spawn test of `dist/cli.cjs --help` asserting both new lines are present and the old combined `eval/suggest: 0 = allow, 1 = ask, 2 = deny` line is gone.\n- Write a second spawn test of `dist/cli.cjs suggest` against a temp log (temp HOME and `auditPath`) containing an ask entry, asserting exit code 0.\n- This task adds the test ONLY. Run it against the unmodified code and confirm it fails (the help text has not changed yet) before the next task edits `src/cli.ts`.\n\nAcceptance criteria:\n- `pnpm run test src/__tests__/cli-help.test.ts -t help_lists_suggest_exit_codes_that_match_its_behaviour` fails on the unmodified code.\n\nVerify: run the named test command above and confirm it fails with the current --help output, not an unrelated error (syntax error, missing file).",
-      "files": [
-        "src/__tests__/cli-help.test.ts"
-      ],
-      "estimated_tokens": 55800,
-      "est_context_peak": 75800,
-      "model": "sonnet",
-      "tier_reason": "test_port",
-      "qwen_eligible": true,
-      "id": "1",
-      "status": "completed",
-      "usage_at_start": 222327,
-      "calls_at_start": 36,
-      "started_at": 1798076148,
-      "attempts": [
-        {
-          "attempt": 1,
-          "implementor": "claude",
-          "model": "sonnet",
-          "outcome": "completed",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": null,
-          "preflight_outcome": null,
-          "self_deslop": "skipped:test-only",
-          "style_gate": "clean",
-          "review": "skipped:test-only"
-        }
-      ],
-      "usage_at_done": 259269,
-      "calls_at_done": 65,
-      "done_at": 1798076319
-    },
-    {
-      "name": "Edit the help lines",
-      "description": "Edit the help lines (depends on: task 1)\n\nLocation: src/cli.ts, line 39\n\nReuse: the existing \"Exit codes\" help block structure in src/cli.ts.\n\nContract (verbatim from the PRD):\n- Split the help line:\n  ```\n  eval:         0 = allow, 1 = ask, 2 = deny\n  suggest:      0 = report printed, 1 = usage or read error\n  ```\n  (Keep the column alignment of the neighbouring lines.) Do not change the exit codes.\n\nDetails:\n- Replace the single `eval/suggest: 0 = allow, 1 = ask, 2 = deny` line with the two lines above, byte-identical to the PRD's text, preserving the alignment of the surrounding help block.\n- Do not change any actual exit code behavior in eval or suggest -- this is a help-text-only change.\n- Run `pnpm run build` so the spawn tests (which invoke `dist/cli.cjs`) see the new text.\n\nAcceptance criteria:\n- `pnpm run build && pnpm run test src/__tests__/cli-help.test.ts` passes.\n\nVerify: run the acceptance command above and confirm both tests from task 1 now pass.",
-      "files": [
-        "src/cli.ts"
-      ],
-      "blocked_by": [
-        1
-      ],
-      "estimated_tokens": 58000,
-      "est_context_peak": 78000,
-      "model": "sonnet",
-      "tier_reason": "default",
-      "qwen_eligible": true,
-      "id": "2",
-      "status": "completed",
-      "usage_at_start": 259886,
-      "calls_at_start": 67,
-      "started_at": 1798076326,
-      "attempts": [
-        {
-          "attempt": 1,
-          "implementor": "claude",
-          "model": "sonnet",
-          "outcome": "completed",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": null,
-          "preflight_outcome": null,
-          "self_deslop": "skipped:trivial",
-          "style_gate": "clean",
-          "review": "failed:sandboxed-keychain-oauth-refresh"
-        }
-      ],
-      "usage_at_done": 271059,
-      "calls_at_done": 91,
-      "done_at": 1798076464
-    },
-    {
-      "name": "Add the CHANGELOG line",
-      "description": "Add the CHANGELOG line (depends on: task 2)\n\nLocation: CHANGELOG.md, under [Unreleased] -> ### Fixed\n\nReuse: the existing `[Unreleased]` / `### Fixed` section shape in CHANGELOG.md.\n\nContract (verbatim from the PRD):\n- CHANGELOG `[Unreleased]` `### Fixed`: `- **cli**: correct the suggest exit codes in --help`.\n\nDetails:\n- Add that exact bullet line under the `### Fixed` heading of the `[Unreleased]` section. Create the `### Fixed` heading under `[Unreleased]` if it is not already present there.\n\nAcceptance criteria:\n- `rg -n \"suggest exit codes\" CHANGELOG.md` returns a match.\n\nVerify: run the acceptance command above.",
-      "files": [
-        "CHANGELOG.md"
-      ],
-      "blocked_by": [
-        2
-      ],
-      "estimated_tokens": 68000,
-      "est_context_peak": 88000,
-      "model": "sonnet",
-      "tier_reason": "default",
-      "qwen_eligible": true,
-      "id": "3",
-      "status": "completed",
-      "usage_at_start": 271954,
-      "calls_at_start": 93,
-      "started_at": 1798076471,
-      "attempts": [
-        {
-          "attempt": 1,
-          "implementor": "claude",
-          "model": "sonnet",
-          "outcome": "completed",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": null,
-          "preflight_outcome": null,
-          "red_check": "n/a:docs-only-task",
-          "self_deslop": "skipped:trivial",
-          "style_gate": "clean"
-        }
-      ],
-      "usage_at_done": 281443,
-      "calls_at_done": 109,
-      "done_at": 1798076556
-    },
-    {
-      "name": "Rebuild dist in a build: commit",
-      "description": "Rebuild `dist/` in a `build:` commit (depends on: task 2, task 3)\n\nLocation: dist/cli.cjs (generated; do not hand-edit)\n\nReuse: this repo's existing `dev/bin/release-build` / `pnpm run build` + dedicated `build:` commit convention used by prior PRDs in this batch for src-only changes that alter bundled behavior (see memory `ci-tests-committed-dist`: CI runs vitest against the committed dist/ with no build step).\n\nContract (verbatim from the PRD): none beyond \"Do not change the exit codes.\"\n\nDetails:\n- Run `pnpm run build`.\n- Commit the rebuilt dist/ bundles in their own `build:` commit, separate from the src/test/CHANGELOG commit(s).\n\nAcceptance criteria:\n- `pnpm run build` followed by that commit leaves `git status --porcelain -- src dist` empty.\n\nVerify: run the acceptance command above.",
-      "files": [
-        "dist/cli.cjs"
-      ],
-      "blocked_by": [
-        2,
-        3
-      ],
-      "estimated_tokens": 56500,
-      "est_context_peak": 76500,
-      "model": "sonnet",
-      "tier_reason": "default",
-      "qwen_eligible": true,
-      "id": "4",
-      "status": "completed",
-      "usage_at_start": 282465,
-      "calls_at_start": 111,
-      "started_at": 1798076561,
-      "attempts": [
-        {
-          "attempt": 1,
-          "implementor": "claude",
-          "model": "sonnet",
-          "outcome": "completed",
-          "pipeline": "lean",
-          "cause": null,
-          "review_cycle": null,
-          "preflight_outcome": null,
-          "red_check": "n/a:config-only-task",
-          "self_deslop": "skipped:trivial",
-          "style_gate": "clean"
-        }
-      ],
-      "usage_at_done": 285041,
-      "calls_at_done": 118,
-      "done_at": 1798076593
-    },
-    {
-      "name": "[D1] Tail sweep: src/__tests__/cli-help.test.ts",
-      "description": "### Findings (verbatim)\n- \ud83d\udfe1 src/__tests__/cli-help.test.ts:93: The test \"exits 0 when the audit log contains ask entries\" discards stdout, so it never proves the asks were read. A missing or ignored log also exits 0 (src/__tests__/cli-suggest.test.ts:69-74), so it would pass with no asks at all. Passing on the pre-change code is expected, since the PRD pins unchanged behaviour. Fix: also take `stdout` at src/__tests__/cli-help.test.ts:93 and add `expect(stdout).toContain('mkdocs')`. (found by: ALICE, BLAKE, BOB)\n",
-      "model": "sonnet",
-      "id": "5",
-      "status": "pending"
-    }
-  ],
-  "work_start_sha": "cc2488a11c4f1c58a639969577c13f9fd4cccb0c",
-  "repo_root": "/Users/bob/git/src/github.com/buvis/claude-warden",
-  "review_lenses": {
-    "consensus": "done",
-    "blind": "done",
-    "doubt": "done",
-    "ui": "failed",
-    "fable": "lost"
-  },
-  "doubts_rubric_verdicts": [
-    {
-      "rule_id": "D1",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D2",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D3",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D4",
-      "verdict": "pass"
-    },
-    {
-      "rule_id": "D5",
-      "verdict": "pass"
-    }
-  ],
-  "autonomous_decisions": [
-    {
-      "issue": "R2-R5 (test-helper simplifications and stricter help assertions) and R6 (build-commit verification) were raised by one reviewer each",
-      "severity": "medium",
-      "cycle": 1,
-      "action": "discarded as single-voice; R6 additionally verified at the gate (3bf8e65 touches only dist/cli.cjs; rebuild leaves src and dist clean)",
-      "reason": "single-voice Medium/Low never becomes a task; all five recorded in the settled-decisions ledger"
-    },
-    {
-      "issue": "R1 [3/3]: the suggest exit-code test discards stdout, so it never proves the ask entries were read",
-      "severity": "medium",
-      "cycle": 1,
-      "action": "swept into a tail-sweep task (auto-fix): assert stdout contains the ask entry alongside the exit-0 assertion",
-      "reason": "cycle 1 converged with no CRITICAL/HIGH; the Medium tail is swept, not dropped"
-    },
-    {
-      "cycle": 1,
-      "issue": "The test \"exits 0 when the audit log contains ask entries\" discards stdout, so it never proves the asks were read. A missing or ignored log also exits 0 (src/__tests__/cli-suggest.test.ts:69-74), so it would pass with no asks at all. Passing on the pre-change code is expected, since the PRD pins unchanged behaviour. Fix: also take `stdout` at src/__tests__/cli-help.test.ts:93 and add `expect(stdout).toContain('mkdocs')`.",
-      "severity": "medium",
-      "action": "auto-fixed",
-      "reason": "fixed by review-close"
-    }
-  ],
-  "rework_task_ids": [
-    "5"
-  ]
+  "contract_card": "step: PRD 00130 DONE (cycle 1, tail sweep task 5 fixed and committed); phase-done more_prds applied | invariants: PRD moved wip->done and verified; completed_prds appended; tasks cleared; audit/report rendered; decisions.md projected; capsule updated | next: fresh session enters build gate Phase 0, selects 00131-require-cwd-value-in-every-cli-command-v1.md from backlog"
 }
