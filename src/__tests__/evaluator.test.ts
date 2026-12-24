@@ -622,7 +622,9 @@ describe('evaluator', () => {
       };
       // Without override: true, the tie with the built-in's own ask pattern for
       // "push --force" carries no override intent, so default: deny still caps it.
-      expect(evaluate(parseCommand('git push --force'), config).decision).toBe('deny');
+      const result = evaluate(parseCommand('git push --force'), config);
+      expect(result.decision).toBe('deny');
+      expect(result.details[0].reason).toBe('blocked by rule');
     });
 
     it('override: true on the tied ask pattern keeps ask (merging from the built-in layer stops entirely)', () => {
@@ -762,11 +764,7 @@ describe('evaluator', () => {
         alwaysDeny: [],
         rules: [{ command: 'curl', default: 'deny' }],
       };
-      const config: WardenConfig = {
-        ...structuredClone(DEFAULT_CONFIG),
-        layers: [userLayer, DEFAULT_CONFIG.layers[0]],
-      };
-      const result = evaluate(parseCommand('curl x'), config);
+      const result = evalWith('curl x', { layers: [userLayer, DEFAULT_CONFIG.layers[0]] });
       expect(result.decision).toBe('deny');
       expect(result.details[0].reason).toBe('blocked by rule');
       expect(result.details[0].matchedRule).toBe('curl:default');
@@ -778,14 +776,22 @@ describe('evaluator', () => {
         alwaysDeny: [],
         rules: [{ command: 'git', default: 'ask' }],
       };
-      const config: WardenConfig = {
-        ...structuredClone(DEFAULT_CONFIG),
-        layers: [userLayer, DEFAULT_CONFIG.layers[0]],
-      };
-      const result = evaluate(parseCommand('git push'), config);
+      const result = evalWith('git push', { layers: [userLayer, DEFAULT_CONFIG.layers[0]] });
       expect(result.decision).toBe('ask');
       expect(result.details[0].reason).toBe('needs review');
       expect(result.details[0].matchedRule).toBe('git:default');
+    });
+
+    it('rule_default_allow_says_allowed_by_rule', () => {
+      const userLayer: ConfigLayer = {
+        alwaysAllow: [],
+        alwaysDeny: [],
+        rules: [{ command: 'mytool3', default: 'allow' }],
+      };
+      const result = evalWith('mytool3', { layers: [userLayer, DEFAULT_CONFIG.layers[0]] });
+      expect(result.decision).toBe('allow');
+      expect(result.details[0].reason).toBe('allowed by rule');
+      expect(result.details[0].matchedRule).toBe('mytool3:default');
     });
   });
 
@@ -836,6 +842,7 @@ describe('evaluator', () => {
       };
       const result = evaluate(parseCommand('mytool --exempt'), config);
       expect(result.decision).toBe('deny');
+      expect(result.details[0].reason).toBe('blocked by rule');
     });
 
     it('a project argPattern can never loosen past an already-winning, more-restrictive user pattern', () => {
