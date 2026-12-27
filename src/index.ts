@@ -85,7 +85,7 @@ function emitPrivateDecision(
   });
   const reason = forcedReason ?? (limit
     ? LIMIT_REASON
-    :`[warden] private-path: ${toolName} touches a private root`);
+    : `[warden] private-path: ${toolName} touches a private root`);
   if (decision === 'deny') {
     if (config.notifyOnDeny) {
       sendNotification('Claude Warden', `Private path: ${input.tool_name}`, config);

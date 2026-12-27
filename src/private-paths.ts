@@ -37,7 +37,7 @@ const MAX_BODY_DEPTH = 16;
 /** The hook reason for a 'limit' hit. */
 export const LIMIT_REASON = '[warden] private-path: too many paths to check against the private roots';
 
-/** 'touch': reaches a private root or rule.'limit': too much work to tell, so it fails closed. */
+/** 'touch': reaches a private root or rule. 'limit': too much work to tell, so it fails closed. */
 export type PrivateHitKind = 'none' | 'touch' | 'limit';
 
 /** Work done so far, plus the summed parts and characters of all `cd` targets. */
