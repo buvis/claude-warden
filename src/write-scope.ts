@@ -294,6 +294,7 @@ function peelWrappers(command: string, args: string[]): { command: string; args:
  */
 export function writeTargets(cmd: ParsedCommand): string[] {
   const targets = [...(cmd.writeRedirects ?? [])];
+  if (cmd.localRsync?.destination) targets.push(cmd.localRsync.destination);
   const { command, args } = peelWrappers(cmd.command, cmd.args);
   if (EVERY_ARG_WRITES.has(command)) {
     // mv removes its sources; ln can point a new in-scope link at an out-of-scope

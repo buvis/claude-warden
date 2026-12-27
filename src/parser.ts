@@ -12,6 +12,7 @@ import { basename, resolve } from 'path';
 import { homedir } from 'os';
 import { isProbe } from './probe';
 import { SHELL_INTERPRETERS } from './shells';
+import { parseLocalRsync } from './local-rsync';
 import { parseReadOnlyCheck } from './read-only-checks';
 import { unescapeCommandName } from './args';
 import {
@@ -823,6 +824,19 @@ export function parseCommand(input: string): ParseResult {
   }
 
   dropHeredocsIfMultiple(input, result.commands);
+
+  // Only a standalone invocation has a known cwd and a fixed argument list.
+  // Discard any certification inherited from parsing a nested shell string.
+  for (const cmd of result.commands) {
+    if (cmd.command !== 'rsync') continue;
+    delete cmd.localRsync;
+    const stmt = ast.commands[0];
+    const node = stmt.command;
+    if (ast.commands.length !== 1 || node.type !== 'Command' || node.name?.text !== cmd.originalCommand ||
+        node.prefix.length || node.redirects.length || stmt.redirects.length || result.hasSubshell) continue;
+    const localRsync = parseLocalRsync(cmd.args);
+    if (localRsync) cmd.localRsync = localRsync;
+  }
 
   return {
     commands: result.commands,

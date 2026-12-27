@@ -208,7 +208,10 @@ export function evaluateTargetPolicies(
   const matching: TargetPolicy[] = [];
 
   for (const policy of config.targetPolicies) {
-    if (!policyAppliesToCommand(policy, cmd.command)) continue;
+    // Apply default path restrictions to local copies without extending any
+    // implicit allow to remote transfers or destructive options.
+    const restrictCopy = cmd.localRsync && policy.type === 'path' && !policy.commands && policy.decision !== 'allow';
+    if (!restrictCopy && !policyAppliesToCommand(policy, cmd.command)) continue;
     if (policyMatches(policy, cmd, cwd)) {
       matching.push(policy);
     }

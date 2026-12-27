@@ -1,4 +1,5 @@
 import { mayRunProbe } from './probe';
+import { isFreshDestination } from './local-rsync';
 import { isExistenceCheck } from './process-signals';
 import { homedir } from 'os';
 import type {
@@ -222,7 +223,7 @@ const scopedAlwaysPolicy: DecisionLayer = ({ cmd, config }) => {
 // Target-aware policies (path/database/endpoint). Ordered before any auto-allow so a
 // user-configured target deny can't be bypassed by chain variable resolution.
 const targetPolicyLayer: DecisionLayer = ({ cmd, config, cwd }) =>
-  cwd && config.targetPolicies?.length ? evaluateTargetPolicies(cmd, cwd, config) : null;
+  (cwd || cmd.localRsync) && config.targetPolicies?.length ? evaluateTargetPolicies(cmd, cwd ?? process.cwd(), config) : null;
 
 // Auto-allow: command resolved from a static chain-local variable ($VAR → binary),
 // allowed only when no matching rule exists (rules may carry dangerous-arg patterns).
@@ -256,6 +257,15 @@ const signalZero: DecisionLayer = ({ cmd, config, pathTampered }) => {
   const restriction = configuredRule(cmd, config);
   if (restriction && restriction.decision !== 'allow') return null;
   return { command: cmd.command, args: cmd.args, decision: 'allow', reason: 'signal 0 checks existence only', matchedRule: 'kill:check' };
+};
+
+const localRsyncLayer: DecisionLayer = ({ cmd, config, cwd, depth, pathTampered }) => {
+  if (!cmd.localRsync || depth || pathTampered || cmd.resolvedFrom || !isBareOrSystemCommand(cmd)) return null;
+  if (collectMergedRule(cmd, { ...config, layers: config.layers.slice(0, -1) })) return null;
+  const { destination } = cmd.localRsync;
+  if (destination && !isFreshDestination(destination, cwd ?? process.cwd())) return null;
+  return { command: cmd.command, args: cmd.args, decision: 'allow', matchedRule: 'localRsync',
+    reason: destination ? 'local rsync to a new path or empty directory' : 'read-only local rsync' };
 };
 
 const CHECK_REASONS = {
@@ -332,7 +342,7 @@ const PRE_LAYERS: DecisionLayer[] = [scopedAlwaysPolicy, targetPolicyLayer];
 // Safety invariant lives here: auto-allow layers only upgrade the default "ask" for
 // unknown commands — they never downgrade an explicit deny. Under defaultDecision
 // 'deny' this whole group is skipped (see evaluateCommand), so no auto-allow can fire.
-const AUTO_ALLOW_LAYERS: DecisionLayer[] = [chainResolvedBinary, localBinary, signalZero, readOnlyCheckLayer, tempDirRmLayer, chainLocalRmLayer];
+const AUTO_ALLOW_LAYERS: DecisionLayer[] = [chainResolvedBinary, localBinary, signalZero, readOnlyCheckLayer, localRsyncLayer, tempDirRmLayer, chainLocalRmLayer];
 
 // Real evaluations that run regardless of defaultDecision.
 const RESOLVE_LAYERS: DecisionLayer[] = [specializedLayer, commandRulesLayer];

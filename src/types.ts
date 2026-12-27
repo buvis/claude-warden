@@ -7,6 +7,8 @@ export interface ParsedCommand {
   originalPath?: string;
   resolvedFrom?: string;
   effectiveCwd?: string;
+  /** A standalone local invocation, never an extracted script or runner argument. */
+  localRsync?: import('./local-rsync').LocalRsync;
   /** Certified only on a direct invocation, never on a script extracted as a command. */
   readOnlyCheck?: {
     kind: 'shellSyntaxCheck' | 'syntaxCheck' | 'formatCheck' | 'batteryStatus' | 'powerStatus' | 'toolInfo' | 'bytecodeListing';

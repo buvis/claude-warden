@@ -11056,8 +11056,8 @@ var Parser = class {
 };
 
 // src/parser.ts
-var import_path = require("path");
-var import_os2 = require("os");
+var import_path2 = require("path");
+var import_os3 = require("os");
 
 // src/shells.ts
 var SHELL_INTERPRETERS = /* @__PURE__ */ new Set([
@@ -11090,6 +11090,83 @@ function parseShellSyntaxCheck(cmd) {
   if (inline && operand === void 0) return;
   if (!terminated && operand && operand !== "-" && /^[-+$`*?[{]/.test(operand)) return;
   return { kind: "shellSyntaxCheck", files: inline || !operand || operand === "-" ? [] : [operand] };
+}
+
+// src/local-rsync.ts
+var import_fs = require("fs");
+var import_os2 = require("os");
+var import_path = require("path");
+var SHORT_FLAGS = /^-[arRltvzhqicunPx]+$/;
+var LONG_FLAGS = /* @__PURE__ */ new Set([
+  "--archive",
+  "--recursive",
+  "--relative",
+  "--links",
+  "--times",
+  "--verbose",
+  "--compress",
+  "--human-readable",
+  "--quiet",
+  "--itemize-changes",
+  "--checksum",
+  "--update",
+  "--ignore-existing",
+  "--dry-run",
+  "--list-only",
+  "--one-file-system",
+  "--progress",
+  "--stats",
+  "--safe-links"
+]);
+function isLiteralPath(arg) {
+  return /^[\w./+@ ,%-]+$/u.test(arg) && !arg.startsWith("-") && !arg.split("/").includes("..");
+}
+function parseLocalRsync(args) {
+  if (args.length === 1 && ["--version", "--help", "-V"].includes(args[0])) return { paths: [] };
+  let preview = false;
+  let i = 0;
+  while (i < args.length && args[i].startsWith("-")) {
+    const flag = args[i++];
+    if (flag === "--") break;
+    if (flag === "--exclude" || flag.startsWith("--exclude=")) {
+      const pattern = flag === "--exclude" ? args[i++] : flag.slice("--exclude=".length);
+      if (!pattern || !isLiteralPath(pattern)) return;
+    } else if (SHORT_FLAGS.test(flag)) {
+      if (flag.includes("n")) preview = true;
+    } else if (LONG_FLAGS.has(flag)) {
+      if (flag === "--dry-run" || flag === "--list-only") preview = true;
+    } else return;
+  }
+  const paths = args.slice(i);
+  if (!paths.length || !paths.every(isLiteralPath)) return;
+  return preview || paths.length === 1 ? { paths } : { paths, destination: paths.at(-1) };
+}
+function isFreshDestination(destination2, cwd) {
+  const path = (0, import_path.resolve)(cwd, destination2);
+  try {
+    if (path.split("/").some((part) => part.startsWith("."))) return false;
+    const parent = import_fs.realpathSync.native((0, import_path.dirname)(path));
+    const inside = [cwd, "/tmp", (0, import_os2.tmpdir)()].some((root) => {
+      const real = import_fs.realpathSync.native(root);
+      if (real === "/") return false;
+      return [root, real].some((base) => {
+        const suffix = (0, import_path.relative)(base, path);
+        return suffix && !suffix.startsWith("..") && parent === (0, import_path.join)(real, (0, import_path.dirname)(suffix));
+      });
+    });
+    if (!inside) return false;
+    const stat = (0, import_fs.lstatSync)(path, { throwIfNoEntry: false });
+    if (!stat) return true;
+    if (!stat.isDirectory()) return false;
+    const dir = (0, import_fs.opendirSync)(path);
+    try {
+      return dir.readSync() === null;
+    } finally {
+      dir.closeSync();
+    }
+  } catch {
+    return false;
+  }
 }
 
 // src/read-only-checks.ts
@@ -11530,7 +11607,7 @@ function convertCommand(cmd, chainAssignments) {
       resolvedFrom = originalCommand;
     }
   }
-  const command = originalCommand.includes("/") ? (0, import_path.basename)(originalCommand) : originalCommand;
+  const command = originalCommand.includes("/") ? (0, import_path2.basename)(originalCommand) : originalCommand;
   const envPrefixes = cmd.prefix.map((p) => p.text);
   const args = cmd.suffix.map((s) => s.parts ? s.value : unescapeCommandName(s.value));
   const rawParts = [...envPrefixes, cmd.name.value, ...args];
@@ -11566,7 +11643,7 @@ function updateEffectiveCwd(cdCmd, result) {
   if (resolved.startsWith("/")) {
     result.effectiveCwd = resolved;
   } else if (result.effectiveCwd) {
-    result.effectiveCwd = (0, import_path.resolve)(result.effectiveCwd, resolved);
+    result.effectiveCwd = (0, import_path2.resolve)(result.effectiveCwd, resolved);
   } else {
     result.effectiveCwd = void 0;
   }
@@ -11721,9 +11798,9 @@ function walkNode(node, result) {
         if (scriptIdx !== -1) {
           let scriptPath = parsed.args[scriptIdx];
           if (scriptPath.startsWith("~/")) {
-            scriptPath = (0, import_os2.homedir)() + scriptPath.slice(1);
+            scriptPath = (0, import_os3.homedir)() + scriptPath.slice(1);
           }
-          const scriptCommand = scriptPath.includes("/") ? (0, import_path.basename)(scriptPath) : scriptPath;
+          const scriptCommand = scriptPath.includes("/") ? (0, import_path2.basename)(scriptPath) : scriptPath;
           const scriptArgs = parsed.args.slice(scriptIdx + 1);
           const scriptCmd = {
             command: scriptCommand,
@@ -11877,7 +11954,7 @@ function dropHeredocsIfMultiple(input, commands) {
   }
 }
 function parseProbeShell(cmd) {
-  if (cmd.command !== "warden" || !isProbe(cmd.args) || !SHELL_INTERPRETERS.has((0, import_path.basename)(cmd.args[2]))) return;
+  if (cmd.command !== "warden" || !isProbe(cmd.args) || !SHELL_INTERPRETERS.has((0, import_path2.basename)(cmd.args[2]))) return;
   const args = cmd.args.slice(3);
   const index = findShellCommandStringIndex(args);
   if (index >= 0 && index < args.length) return parseCommand(args[index]);
@@ -11934,6 +12011,15 @@ function parseCommand(input) {
     }
   }
   dropHeredocsIfMultiple(input, result.commands);
+  for (const cmd of result.commands) {
+    if (cmd.command !== "rsync") continue;
+    delete cmd.localRsync;
+    const stmt = ast.commands[0];
+    const node = stmt.command;
+    if (ast.commands.length !== 1 || node.type !== "Command" || node.name?.text !== cmd.originalCommand || node.prefix.length || node.redirects.length || stmt.redirects.length || result.hasSubshell) continue;
+    const localRsync = parseLocalRsync(cmd.args);
+    if (localRsync) cmd.localRsync = localRsync;
+  }
   return {
     commands: result.commands,
     hasSubshell: result.hasSubshell,
@@ -11947,10 +12033,10 @@ function parseCommand(input) {
 }
 
 // src/process-signals.ts
-var import_fs = require("fs");
+var import_fs2 = require("fs");
 var import_child_process2 = require("child_process");
-var import_os3 = require("os");
-var import_path2 = require("path");
+var import_os4 = require("os");
+var import_path3 = require("path");
 var MAX_TARGETS = 12;
 var POSITIVE_PID = /^[1-9]\d{0,8}$/;
 function isExistenceCheck(args) {
@@ -11983,7 +12069,7 @@ function readProcesses(pids) {
   const file = mac ? [
     "/Library/Developer/CommandLineTools/usr/bin/python3",
     "/Applications/Xcode.app/Contents/Developer/usr/bin/python3"
-  ].find((path) => (0, import_fs.existsSync)(path)) : "/bin/ps";
+  ].find((path) => (0, import_fs2.existsSync)(path)) : "/bin/ps";
   if (!file) return "";
   const args = mac ? ["-I", "-S", "-c", MAC_PROCESS_INFO, ...pids] : ["-p", pids.join(","), "-o", "pid=", "-o", "ppid=", "-o", "etime=", "-o", "comm="];
   const result = (0, import_child_process2.spawnSync)(file, args, {
@@ -12002,7 +12088,7 @@ function lookup(pids, read) {
     const match = /^\s*(\d+)\s+(\d+)\s+([\d:-]+)\s+(.+)$/.exec(line);
     if (!match || !pids.includes(match[1])) continue;
     const [, pid, parent, age, comm] = match;
-    const name = (0, import_path2.basename)(comm.trim()).replace(/[^a-zA-Z0-9._+ -]/g, "?").slice(0, 40);
+    const name = (0, import_path3.basename)(comm.trim()).replace(/[^a-zA-Z0-9._+ -]/g, "?").slice(0, 40);
     rows.set(pid, { name: name || "?", parent, age });
   }
   return rows;
@@ -12012,7 +12098,7 @@ function parseSignal(args) {
   const count = first === "-s" ? 2 : first.startsWith("-") && first !== "--" ? 1 : 0;
   const raw = count === 0 ? "TERM" : count === 2 ? args[1] : first.slice(1);
   const name = "SIG" + raw?.toUpperCase().replace(/^SIG/, "");
-  const signal = raw === "0" ? "signal 0 (check only)" : Object.entries(import_os3.constants.signals).find(([key, n]) => key === name || String(n) === raw)?.[0];
+  const signal = raw === "0" ? "signal 0 (check only)" : Object.entries(import_os4.constants.signals).find(([key, n]) => key === name || String(n) === raw)?.[0];
   const targets = args.slice(args[count] === "--" ? count + 1 : count);
   return { signal, targets };
 }
@@ -12032,7 +12118,7 @@ function hasSignalTarget(detail) {
 function parseTargets(detail) {
   const index = detail.signalIndex;
   if (index === "input") return { prefix: "signal targets depend on xargs input", targets: [] };
-  const command = index === void 0 ? detail.command : (0, import_path2.basename)(detail.args[index]);
+  const command = index === void 0 ? detail.command : (0, import_path3.basename)(detail.args[index]);
   const args = index === void 0 ? detail.args : detail.args.slice(index + 1);
   if (command === "kill") {
     const { signal, targets } = parseSignal(args);
@@ -12069,7 +12155,7 @@ function describeSignals(details, read = readProcesses) {
 }
 
 // src/evaluator.ts
-var import_os8 = require("os");
+var import_os9 = require("os");
 
 // src/decision-rank.ts
 var DECISION_RANK = { allow: 0, ask: 1, deny: 2 };
@@ -12130,18 +12216,18 @@ function pathGlobToRegex(pattern) {
 }
 
 // src/targets.ts
-var import_path7 = require("path");
-var import_os7 = require("os");
+var import_path8 = require("path");
+var import_os8 = require("os");
 
 // src/rules.ts
-var import_fs3 = require("fs");
+var import_fs4 = require("fs");
 var import_yaml = __toESM(require_dist(), 1);
-var import_os6 = require("os");
-var import_path6 = require("path");
+var import_os7 = require("os");
+var import_path7 = require("path");
 
 // src/defaults.ts
-var import_os4 = require("os");
-var import_path3 = require("path");
+var import_os5 = require("os");
+var import_path4 = require("path");
 
 // src/env-danger.ts
 var DANGEROUS_EXEC_ENV = /* @__PURE__ */ new Set([
@@ -12347,7 +12433,7 @@ var DEFAULT_CONFIG = {
   notifyOnAsk: true,
   notifyOnDeny: true,
   audit: true,
-  auditPath: (0, import_path3.join)((0, import_os4.homedir)(), ".claude", "warden-audit.jsonl"),
+  auditPath: (0, import_path4.join)((0, import_os5.homedir)(), ".claude", "warden-audit.jsonl"),
   // Stays false by design (PRD 00011): this flag is global, so true would log every
   // allow across all ~100 always-allow commands (every ls/cat/grep), adding hot-path I/O
   // and churning the 5MB rotation. The script-allow safety hole is closed by the scanner's
@@ -13157,12 +13243,12 @@ var TRUSTED_PROJECT_ENTRY_SPEC = {
 var KNOWN_TRUSTED_PROJECT_ENTRY_KEYS = new Set(Object.keys(TRUSTED_PROJECT_ENTRY_SPEC));
 
 // src/private-paths.ts
-var import_path5 = require("path");
+var import_path6 = require("path");
 
 // src/write-scope.ts
-var import_fs2 = require("fs");
-var import_os5 = require("os");
-var import_path4 = require("path");
+var import_fs3 = require("fs");
+var import_os6 = require("os");
+var import_path5 = require("path");
 var MARKER = "CLAUDE_UNATTENDED";
 var KILL_SWITCH = "_AUTOPILOT_WRITE_SCOPE";
 var EXTRA_ROOTS_VAR = "_AUTOPILOT_WRITE_SCOPE_EXTRA";
@@ -13214,7 +13300,7 @@ function isInside(path, root) {
   return path === root || path.startsWith(root.endsWith("/") ? root : root + "/");
 }
 function homeOf(env) {
-  return env.HOME || (0, import_os5.homedir)();
+  return env.HOME || (0, import_os6.homedir)();
 }
 function expandHome(p, env) {
   if (p === "~") return homeOf(env);
@@ -13222,25 +13308,25 @@ function expandHome(p, env) {
   return p;
 }
 function realpathLenient(p, hops = 0) {
-  if (hops > 40) return (0, import_path4.resolve)(p);
-  const abs = (0, import_path4.resolve)(p);
-  const parent = (0, import_path4.dirname)(abs);
-  const base = (0, import_path4.basename)(abs);
+  if (hops > 40) return (0, import_path5.resolve)(p);
+  const abs = (0, import_path5.resolve)(p);
+  const parent = (0, import_path5.dirname)(abs);
+  const base = (0, import_path5.basename)(abs);
   const realParent = parent === abs ? abs : realpathLenient(parent, hops);
-  const full = (0, import_path4.join)(realParent, base);
+  const full = (0, import_path5.join)(realParent, base);
   let link;
   try {
-    if (!(0, import_fs2.lstatSync)(full).isSymbolicLink()) return full;
-    link = (0, import_fs2.readlinkSync)(full);
+    if (!(0, import_fs3.lstatSync)(full).isSymbolicLink()) return full;
+    link = (0, import_fs3.readlinkSync)(full);
   } catch {
     return full;
   }
-  const target = (0, import_path4.isAbsolute)(link) ? link : (0, import_path4.join)(realParent, link);
+  const target = (0, import_path5.isAbsolute)(link) ? link : (0, import_path5.join)(realParent, link);
   return realpathLenient(target, hops + 1);
 }
 function isDir(p) {
   try {
-    return (0, import_fs2.statSync)(p).isDirectory();
+    return (0, import_fs3.statSync)(p).isDirectory();
   } catch {
     return false;
   }
@@ -13250,16 +13336,16 @@ function repoRoot(cwd, env) {
   let dir = cwd;
   for (; ; ) {
     if (isInside(home, dir)) break;
-    if (isDir((0, import_path4.join)(dir, ...REPO_MARKER))) return dir;
-    const parent = (0, import_path4.dirname)(dir);
+    if (isDir((0, import_path5.join)(dir, ...REPO_MARKER))) return dir;
+    const parent = (0, import_path5.dirname)(dir);
     if (parent === dir) break;
     dir = parent;
   }
   return cwd;
 }
 function allowedRoots(cwd, env = process.env) {
-  const repo = repoRoot((0, import_path4.resolve)(cwd), env);
-  const candidates = [repo, (0, import_path4.join)(repo, "docs", "dev", "tmp")];
+  const repo = repoRoot((0, import_path5.resolve)(cwd), env);
+  const candidates = [repo, (0, import_path5.join)(repo, "docs", "dev", "tmp")];
   if (env.TMPDIR) candidates.push(env.TMPDIR);
   candidates.push(...TMP_ROOTS);
   for (const extra of (env[EXTRA_ROOTS_VAR] ?? "").split(":")) {
@@ -13268,7 +13354,7 @@ function allowedRoots(cwd, env = process.env) {
   const home = realpathLenient(homeOf(env));
   const roots = [];
   for (const candidate of candidates) {
-    const root = realpathLenient((0, import_path4.resolve)(candidate));
+    const root = realpathLenient((0, import_path5.resolve)(candidate));
     if (isInside(home, root) || roots.includes(root)) continue;
     roots.push(root);
   }
@@ -13403,6 +13489,7 @@ function peelWrappers(command, args) {
 }
 function writeTargets(cmd) {
   const targets = [...cmd.writeRedirects ?? []];
+  if (cmd.localRsync?.destination) targets.push(cmd.localRsync.destination);
   const { command, args } = peelWrappers(cmd.command, cmd.args);
   if (EVERY_ARG_WRITES.has(command)) {
     targets.push(...operands(command, args));
@@ -13443,9 +13530,9 @@ function resolveTarget(target, base, env, assignments) {
   if (expanded === null) return null;
   const homed = expandHome(expanded, env);
   if (homed.startsWith("~")) return null;
-  if ((0, import_path4.isAbsolute)(homed)) return realpathLenient(homed);
+  if ((0, import_path5.isAbsolute)(homed)) return realpathLenient(homed);
   if (base === null) return null;
-  return realpathLenient((0, import_path4.join)(base, homed));
+  return realpathLenient((0, import_path5.join)(base, homed));
 }
 function assignmentsBefore(assignments, index) {
   const inForce = /* @__PURE__ */ new Map();
@@ -13519,11 +13606,11 @@ function parsePrivatePaths(raw, env) {
       return;
     }
     const expanded = expandHome2(entry, env.HOME);
-    if (!(0, import_path5.isAbsolute)(expanded)) {
+    if (!(0, import_path6.isAbsolute)(expanded)) {
       warnings.push(`privatePaths.roots[${i}]: root ${JSON.stringify(entry)} is not absolute, skipping`);
       return;
     }
-    const root = (0, import_path5.resolve)(expanded);
+    const root = (0, import_path6.resolve)(expanded);
     config.roots.push(root);
     config.rootsReal.push(realpathLenient(root));
   });
@@ -13581,8 +13668,8 @@ function scanKeys(obj, known, pathPrefix) {
   }
 }
 var USER_CONFIG_PATHS = [
-  (0, import_path6.join)((0, import_os6.homedir)(), ".claude", "warden.yaml"),
-  (0, import_path6.join)((0, import_os6.homedir)(), ".claude", "warden.json")
+  (0, import_path7.join)((0, import_os7.homedir)(), ".claude", "warden.yaml"),
+  (0, import_path7.join)((0, import_os7.homedir)(), ".claude", "warden.json")
 ];
 var PROJECT_CONFIG_NAMES = [
   ".claude/warden.yaml",
@@ -13627,7 +13714,7 @@ function loadConfig(cwd) {
     const config = structuredClone(DEFAULT_CONFIG);
     const defaultLayer = config.layers[0];
     const userResult = findConfigFile(USER_CONFIG_PATHS, false);
-    const projectPaths = cwd ? PROJECT_CONFIG_NAMES.map((n) => (0, import_path6.join)(cwd, n)) : [];
+    const projectPaths = cwd ? PROJECT_CONFIG_NAMES.map((n) => (0, import_path7.join)(cwd, n)) : [];
     const workspaceResult = findConfigFile(projectPaths, true);
     currentFile = userResult ? userResult.path : currentFile;
     currentIsProject = false;
@@ -13658,9 +13745,9 @@ function loadConfig(cwd) {
   }
 }
 function tryLoadFile(filePath) {
-  if (!(0, import_fs3.existsSync)(filePath)) return null;
+  if (!(0, import_fs4.existsSync)(filePath)) return null;
   try {
-    const raw = (0, import_fs3.readFileSync)(filePath, "utf-8");
+    const raw = (0, import_fs4.readFileSync)(filePath, "utf-8");
     const parsed = filePath.endsWith(".yaml") || filePath.endsWith(".yml") ? (0, import_yaml.parse)(raw) : JSON.parse(raw);
     if (parsed && typeof parsed === "object") {
       return parsed;
@@ -14030,8 +14117,8 @@ var PATH_COMMANDS = ["rm", "chmod", "chown", "cp", "mv", "tee", "mkdir", "rmdir"
 var DATABASE_COMMANDS = ["psql", "mysql", "mariadb", "redis-cli", "mongosh", "mongo", "pg_dump", "mysqldump", "mongodump"];
 var ENDPOINT_COMMANDS = ["curl", "wget", "http", "httpie"];
 function expandHome3(p) {
-  if (p === "~") return (0, import_os7.homedir)();
-  if (p.startsWith("~/")) return (0, import_os7.homedir)() + p.slice(1);
+  if (p === "~") return (0, import_os8.homedir)();
+  if (p.startsWith("~/")) return (0, import_os8.homedir)() + p.slice(1);
   return p;
 }
 function expandCwd(p, cwd) {
@@ -14058,7 +14145,7 @@ function hasGlobChars(s) {
 function evaluatePathPolicy(policy, cmd, cwd) {
   const recursive = policy.recursive ?? true;
   const expandedPath = expandHome3(expandCwd(policy.path, cwd));
-  const policyPath = (0, import_path7.normalize)((0, import_path7.resolve)(cwd, expandedPath));
+  const policyPath = (0, import_path8.normalize)((0, import_path8.resolve)(cwd, expandedPath));
   const isRoot = policyPath === "/";
   const pathWithoutTemplate = policy.path.replace(/\{\{cwd\}\}/g, "");
   const useGlob = hasGlobChars(pathWithoutTemplate);
@@ -14074,7 +14161,7 @@ function evaluatePathPolicy(policy, cmd, cwd) {
   }
   for (const arg of cmd.args) {
     if (arg.startsWith("-")) continue;
-    const argPath = (0, import_path7.normalize)((0, import_path7.resolve)(cwd, expandHome3(arg)));
+    const argPath = (0, import_path8.normalize)((0, import_path8.resolve)(cwd, expandHome3(arg)));
     if (globRegex) {
       if (globRegex.test(argPath)) return true;
     } else if (isRoot) {
@@ -14228,7 +14315,8 @@ function policyMatches(policy, cmd, cwd) {
 function evaluateTargetPolicies(cmd, cwd, config) {
   const matching = [];
   for (const policy of config.targetPolicies) {
-    if (!policyAppliesToCommand(policy, cmd.command)) continue;
+    const restrictCopy = cmd.localRsync && policy.type === "path" && !policy.commands && policy.decision !== "allow";
+    if (!restrictCopy && !policyAppliesToCommand(policy, cmd.command)) continue;
     if (policyMatches(policy, cmd, cwd)) {
       matching.push(policy);
     }
@@ -14634,7 +14722,7 @@ function tryRemoteExec(cmd, config, depth) {
 }
 
 // src/subcommand-runner.ts
-var import_path8 = require("path");
+var import_path9 = require("path");
 function asParseResult(cmd) {
   return {
     commands: [cmd],
@@ -14963,7 +15051,7 @@ var RUNNER_SPECS = {
 };
 var SYSTEM_DIRS = /* @__PURE__ */ new Set(["/bin", "/usr/bin"]);
 function isBareOrSystemCommand(cmd) {
-  return !cmd.originalPath || SYSTEM_DIRS.has((0, import_path8.dirname)(cmd.originalPath));
+  return !cmd.originalPath || SYSTEM_DIRS.has((0, import_path9.dirname)(cmd.originalPath));
 }
 function isUnwrappableShell(cmd) {
   return SHELL_INTERPRETERS.has(cmd.command) && isBareOrSystemCommand(cmd);
@@ -15099,8 +15187,8 @@ function trySubcommandRunner(cmd, config, depth, cwd, pathTampered = false) {
 }
 
 // src/script-scanner.ts
-var import_fs4 = require("fs");
-var import_path9 = require("path");
+var import_fs5 = require("fs");
+var import_path10 = require("path");
 var PYTHON_PATTERNS = [
   // Dangerous
   { regex: /\bos\.system\s*\(/, level: "dangerous", reason: "os.system() executes shell commands" },
@@ -15286,13 +15374,13 @@ function scanScriptCode(code, language) {
   return { verdict: "unknown", reason: "no recognized danger or safe-shape pattern" };
 }
 function readScriptFile(filePath, cwd) {
-  const fullPath = (0, import_path9.isAbsolute)(filePath) ? filePath : (0, import_path9.resolve)(cwd, filePath);
+  const fullPath = (0, import_path10.isAbsolute)(filePath) ? filePath : (0, import_path10.resolve)(cwd, filePath);
   try {
-    const stat = (0, import_fs4.statSync)(fullPath);
+    const stat = (0, import_fs5.statSync)(fullPath);
     if (stat.size > MAX_SCRIPT_SIZE) {
       return { error: "script too large to scan" };
     }
-    const content = (0, import_fs4.readFileSync)(fullPath, "utf-8");
+    const content = (0, import_fs5.readFileSync)(fullPath, "utf-8");
     return { content };
   } catch (err) {
     const code = err.code;
@@ -15542,13 +15630,13 @@ function tryScriptEval(cmd, config, cwd) {
 }
 
 // src/project-cli.ts
-var import_fs5 = require("fs");
-var import_path10 = require("path");
+var import_fs6 = require("fs");
+var import_path11 = require("path");
 function findProjectRoot(cwd) {
   let dir = realpathLenient(cwd);
-  if (!(0, import_fs5.existsSync)(dir)) return null;
-  for (; (0, import_path10.dirname)(dir) !== dir; dir = (0, import_path10.dirname)(dir)) {
-    if ((0, import_fs5.existsSync)((0, import_path10.join)(dir, ".git"))) return dir;
+  if (!(0, import_fs6.existsSync)(dir)) return null;
+  for (; (0, import_path11.dirname)(dir) !== dir; dir = (0, import_path11.dirname)(dir)) {
+    if ((0, import_fs6.existsSync)((0, import_path11.join)(dir, ".git"))) return dir;
   }
   return null;
 }
@@ -15572,7 +15660,7 @@ function isInGroup(gid) {
 function isExecutableFile(candidate) {
   let st;
   try {
-    st = (0, import_fs5.statSync)(candidate);
+    st = (0, import_fs6.statSync)(candidate);
   } catch {
     return false;
   }
@@ -15586,14 +15674,14 @@ function resolveProjectCli(cmd, cwd, env) {
   const projectRoot = findProjectRoot(cwd);
   if (!projectRoot) return null;
   if (cmd.originalPath?.includes("/")) {
-    if ((0, import_path10.isAbsolute)(cmd.originalPath)) return null;
-    const candidate = (0, import_path10.resolve)(cwd, cmd.originalPath);
+    if ((0, import_path11.isAbsolute)(cmd.originalPath)) return null;
+    const candidate = (0, import_path11.resolve)(cwd, cmd.originalPath);
     return isExecutableFile(candidate) ? classify(candidate, projectRoot) : null;
   }
   for (const dir of (env.PATH ?? "").split(":")) {
     if (!dir) continue;
-    const resolvedDir = (0, import_path10.isAbsolute)(dir) ? dir : (0, import_path10.resolve)(cwd, dir);
-    const candidate = (0, import_path10.join)(resolvedDir, cmd.command);
+    const resolvedDir = (0, import_path11.isAbsolute)(dir) ? dir : (0, import_path11.resolve)(cwd, dir);
+    const candidate = (0, import_path11.join)(resolvedDir, cmd.command);
     if (!isExecutableFile(candidate)) continue;
     return classify(candidate, projectRoot);
   }
@@ -15611,7 +15699,7 @@ function safeRegexTest(pattern, input) {
   }
 }
 function expandTilde(path) {
-  return path.startsWith("~/") ? (0, import_os8.homedir)() + path.slice(1) : path;
+  return path.startsWith("~/") ? (0, import_os9.homedir)() + path.slice(1) : path;
 }
 function commandMatchesName(cmd, name) {
   if (name.includes("*")) {
@@ -15629,7 +15717,7 @@ function commandMatchesName(cmd, name) {
     return expandTilde(cmd.originalCommand) === name;
   }
   if (name.startsWith("~/")) {
-    return expandTilde(cmd.originalCommand) === (0, import_os8.homedir)() + name.slice(1);
+    return expandTilde(cmd.originalCommand) === (0, import_os9.homedir)() + name.slice(1);
   }
   return cmd.command === name;
 }
@@ -15736,7 +15824,7 @@ var scopedAlwaysPolicy = ({ cmd, config }) => {
   }
   return null;
 };
-var targetPolicyLayer = ({ cmd, config, cwd }) => cwd && config.targetPolicies?.length ? evaluateTargetPolicies(cmd, cwd, config) : null;
+var targetPolicyLayer = ({ cmd, config, cwd }) => (cwd || cmd.localRsync) && config.targetPolicies?.length ? evaluateTargetPolicies(cmd, cwd ?? process.cwd(), config) : null;
 var chainResolvedBinary = ({ cmd, config, chain }) => {
   if (cmd.readOnlyCheck || !cmd.resolvedFrom || !chain) return null;
   const varMatch = cmd.resolvedFrom.match(/^\$\{?(\w+)\}?$/);
@@ -15761,6 +15849,19 @@ var signalZero = ({ cmd, config, pathTampered }) => {
   const restriction = configuredRule(cmd, config);
   if (restriction && restriction.decision !== "allow") return null;
   return { command: cmd.command, args: cmd.args, decision: "allow", reason: "signal 0 checks existence only", matchedRule: "kill:check" };
+};
+var localRsyncLayer = ({ cmd, config, cwd, depth, pathTampered }) => {
+  if (!cmd.localRsync || depth || pathTampered || cmd.resolvedFrom || !isBareOrSystemCommand(cmd)) return null;
+  if (collectMergedRule(cmd, { ...config, layers: config.layers.slice(0, -1) })) return null;
+  const { destination: destination2 } = cmd.localRsync;
+  if (destination2 && !isFreshDestination(destination2, cwd ?? process.cwd())) return null;
+  return {
+    command: cmd.command,
+    args: cmd.args,
+    decision: "allow",
+    matchedRule: "localRsync",
+    reason: destination2 ? "local rsync to a new path or empty directory" : "read-only local rsync"
+  };
 };
 var CHECK_REASONS = {
   shellSyntaxCheck: "shell syntax check",
@@ -15808,7 +15909,7 @@ var projectCliLayer = ({ cmd, config, cwd, pathTampered }) => {
   return { command: cmd.command, args: cmd.args, decision: "ask", reason: `project CLI: ${match.realPath} (repo-built tool)`, matchedRule: "project-cli", realPath: match.realPath };
 };
 var PRE_LAYERS = [scopedAlwaysPolicy, targetPolicyLayer];
-var AUTO_ALLOW_LAYERS = [chainResolvedBinary, localBinary, signalZero, readOnlyCheckLayer, tempDirRmLayer, chainLocalRmLayer];
+var AUTO_ALLOW_LAYERS = [chainResolvedBinary, localBinary, signalZero, readOnlyCheckLayer, localRsyncLayer, tempDirRmLayer, chainLocalRmLayer];
 var RESOLVE_LAYERS = [specializedLayer, commandRulesLayer];
 var POST_RESOLVE_AUTO_ALLOW_LAYERS = [projectCliLayer];
 function evaluateCommand(cmd, config, depth = 0, chainAssignments, cwd, chainTampered = false) {
@@ -16184,14 +16285,14 @@ function wardenEvalWithConfig(command, config, cwd) {
 }
 
 // src/audit-analyze.ts
-var import_fs6 = require("fs");
+var import_fs7 = require("fs");
 var VALID_DECISIONS2 = /* @__PURE__ */ new Set(["allow", "deny", "ask"]);
 function readAuditLog(auditPath, opts) {
   const entries = [];
   const files = [auditPath + ".1", auditPath];
   for (const filePath of files) {
-    if (!(0, import_fs6.existsSync)(filePath)) continue;
-    const raw = (0, import_fs6.readFileSync)(filePath, "utf-8");
+    if (!(0, import_fs7.existsSync)(filePath)) continue;
+    const raw = (0, import_fs7.readFileSync)(filePath, "utf-8");
     for (const line of raw.split("\n")) {
       if (line.trim() === "") continue;
       let obj;
@@ -16349,9 +16450,9 @@ function parseDurationMs(spec) {
 }
 
 // src/diagnose.ts
-var import_fs7 = require("fs");
-var import_path11 = require("path");
-var import_os9 = __toESM(require("os"), 1);
+var import_fs8 = require("fs");
+var import_path12 = require("path");
+var import_os10 = __toESM(require("os"), 1);
 function extractVersionField(obj) {
   if (obj && typeof obj === "object") {
     const v = obj.version;
@@ -16374,10 +16475,10 @@ function extractMarketplaceWardenVersion(obj) {
   return void 0;
 }
 function readStamp(root, relPath, extract, stamps, unparseable, invalid) {
-  const fullPath = (0, import_path11.join)(root, relPath);
-  if (!(0, import_fs7.existsSync)(fullPath)) return;
+  const fullPath = (0, import_path12.join)(root, relPath);
+  if (!(0, import_fs8.existsSync)(fullPath)) return;
   try {
-    const raw = (0, import_fs7.readFileSync)(fullPath, "utf-8");
+    const raw = (0, import_fs8.readFileSync)(fullPath, "utf-8");
     const parsed = JSON.parse(raw);
     const value = extract(parsed);
     if (value !== void 0) {
@@ -16400,7 +16501,7 @@ function collectBashEntries(entries, path) {
 }
 function scanSettingsFile(path, denyBash, askBash, allowBash) {
   try {
-    const raw = (0, import_fs7.readFileSync)(path, "utf-8");
+    const raw = (0, import_fs8.readFileSync)(path, "utf-8");
     const parsed = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null) return "ok";
     const obj = parsed;
@@ -16415,9 +16516,9 @@ function scanSettingsFile(path, denyBash, askBash, allowBash) {
   }
 }
 function readHooksJson(root) {
-  const hooksJsonPath = (0, import_path11.join)(root, "hooks", "hooks.json");
+  const hooksJsonPath = (0, import_path12.join)(root, "hooks", "hooks.json");
   try {
-    const raw = (0, import_fs7.readFileSync)(hooksJsonPath, "utf-8");
+    const raw = (0, import_fs8.readFileSync)(hooksJsonPath, "utf-8");
     return [JSON.parse(raw), null];
   } catch {
     return [null, hooksJsonPath];
@@ -16449,9 +16550,9 @@ function hasBashHookForDist(hooksData) {
   return false;
 }
 function lookupInstalledPlugin(pluginsJsonPath, repoRoot2) {
-  if (!(0, import_fs7.existsSync)(pluginsJsonPath)) return null;
+  if (!(0, import_fs8.existsSync)(pluginsJsonPath)) return null;
   try {
-    const raw = (0, import_fs7.readFileSync)(pluginsJsonPath, "utf-8");
+    const raw = (0, import_fs8.readFileSync)(pluginsJsonPath, "utf-8");
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === "object") {
       const plugins = parsed.plugins;
@@ -16462,7 +16563,7 @@ function lookupInstalledPlugin(pluginsJsonPath, repoRoot2) {
             if (Array.isArray(entries) && entries.length > 0) {
               const first = entries[0];
               const installPath = first.installPath;
-              if (installPath && (0, import_fs7.existsSync)(installPath)) {
+              if (installPath && (0, import_fs8.existsSync)(installPath)) {
                 return { mode: "installed", root: installPath, installPath };
               }
             }
@@ -16482,10 +16583,10 @@ function lookupInstalledPlugin(pluginsJsonPath, repoRoot2) {
   return null;
 }
 function isWardenSourceTree(repoRoot2) {
-  const pkgPath = (0, import_path11.join)(repoRoot2, "package.json");
+  const pkgPath = (0, import_path12.join)(repoRoot2, "package.json");
   try {
-    if ((0, import_fs7.existsSync)(pkgPath)) {
-      const raw = (0, import_fs7.readFileSync)(pkgPath, "utf-8");
+    if ((0, import_fs8.existsSync)(pkgPath)) {
+      const raw = (0, import_fs8.readFileSync)(pkgPath, "utf-8");
       const parsed = JSON.parse(raw);
       if (parsed.name === "@buvis/claude-warden") {
         return true;
@@ -16496,18 +16597,18 @@ function isWardenSourceTree(repoRoot2) {
   return false;
 }
 function resolvePluginRoot(env) {
-  const pluginsJsonPath = (0, import_path11.join)(env.home, ".claude", "plugins", "installed_plugins.json");
+  const pluginsJsonPath = (0, import_path12.join)(env.home, ".claude", "plugins", "installed_plugins.json");
   const installed = lookupInstalledPlugin(pluginsJsonPath, env.repoRoot);
   if (installed && installed.inspectError) return installed;
-  if (installed && (0, import_path11.resolve)(installed.installPath ?? "") === (0, import_path11.resolve)(env.repoRoot)) return installed;
+  if (installed && (0, import_path12.resolve)(installed.installPath ?? "") === (0, import_path12.resolve)(env.repoRoot)) return installed;
   if (isWardenSourceTree(env.repoRoot)) return { mode: "dev", root: env.repoRoot };
   if (installed) return installed;
   return { mode: "not-found", root: env.repoRoot };
 }
 var SETTINGS_FILES = [
-  (env) => (0, import_path11.join)(env.home, ".claude", "settings.json"),
-  (env) => (0, import_path11.join)(env.cwd, ".claude", "settings.json"),
-  (env) => (0, import_path11.join)(env.cwd, ".claude", "settings.local.json")
+  (env) => (0, import_path12.join)(env.home, ".claude", "settings.json"),
+  (env) => (0, import_path12.join)(env.cwd, ".claude", "settings.json"),
+  (env) => (0, import_path12.join)(env.cwd, ".claude", "settings.local.json")
 ];
 function isBashEntry(entry) {
   return entry === "Bash" || entry.startsWith("Bash(");
@@ -16519,7 +16620,7 @@ function checkNativePermissions(env) {
   const allowBash = [];
   const unparseablePaths = [];
   for (const path of paths) {
-    if (!(0, import_fs7.existsSync)(path)) continue;
+    if (!(0, import_fs8.existsSync)(path)) continue;
     if (scanSettingsFile(path, denyBash, askBash, allowBash) === "unparseable") {
       unparseablePaths.push(path);
     }
@@ -16594,7 +16695,7 @@ function checkHookRegistration(env) {
   };
 }
 function classifyBinaryStat(binaryPath, rebuildFix) {
-  const st = (0, import_fs7.statSync)(binaryPath);
+  const st = (0, import_fs8.statSync)(binaryPath);
   if (!st.isFile()) {
     return { id: "binary", status: "fail", detail: `${binaryPath} exists but is not a regular file.`, fix: rebuildFix };
   }
@@ -16633,7 +16734,7 @@ function checkBinary(env) {
       fix: "Install or reinstall the Warden plugin."
     };
   }
-  const binaryPath = (0, import_path11.join)(pr.root, "dist", "index.cjs");
+  const binaryPath = (0, import_path12.join)(pr.root, "dist", "index.cjs");
   const rebuildFix = pr.mode === "dev" ? 'Run "pnpm run build" to compile the plugin.' : "Reinstall the plugin.";
   const permFix = pr.mode === "dev" ? 'Check permissions on dist/index.cjs, then run "pnpm run build".' : "Check permissions on the installed plugin binary or reinstall the plugin.";
   try {
@@ -16677,7 +16778,7 @@ function checkConfigHealth(env) {
 }
 function checkPathWritable(path, mode, notWritableDetail, notWritableFix, unknownFix) {
   try {
-    (0, import_fs7.accessSync)(path, mode);
+    (0, import_fs8.accessSync)(path, mode);
     return null;
   } catch (err) {
     const code = err?.code;
@@ -16695,9 +16796,9 @@ function checkPathWritable(path, mode, notWritableDetail, notWritableFix, unknow
 function checkAuditWritable(env) {
   setQuiet(true);
   const rawAuditPath = loadConfig(env.cwd).auditPath;
-  const auditPath = (0, import_path11.isAbsolute)(rawAuditPath) ? rawAuditPath : (0, import_path11.resolve)(env.cwd, rawAuditPath);
-  const auditDir = (0, import_path11.dirname)(auditPath);
-  if (!(0, import_fs7.existsSync)(auditDir)) {
+  const auditPath = (0, import_path12.isAbsolute)(rawAuditPath) ? rawAuditPath : (0, import_path12.resolve)(env.cwd, rawAuditPath);
+  const auditDir = (0, import_path12.dirname)(auditPath);
+  if (!(0, import_fs8.existsSync)(auditDir)) {
     return {
       id: "audit-writable",
       status: "fail",
@@ -16705,7 +16806,7 @@ function checkAuditWritable(env) {
       fix: `Create the directory (mkdir -p ${auditDir}) or fix auditPath in your config.`
     };
   }
-  if (!(0, import_fs7.statSync)(auditDir).isDirectory()) {
+  if (!(0, import_fs8.statSync)(auditDir).isDirectory()) {
     return {
       id: "audit-writable",
       status: "fail",
@@ -16715,14 +16816,14 @@ function checkAuditWritable(env) {
   }
   const dirResult = checkPathWritable(
     auditDir,
-    import_fs7.constants.W_OK | import_fs7.constants.X_OK,
+    import_fs8.constants.W_OK | import_fs8.constants.X_OK,
     `Audit directory ${auditDir} is not writable or not searchable \u2014 Warden silently drops audit entries it cannot write.`,
     `Make ${auditDir} writable and searchable (e.g. chmod u+wx ${auditDir}).`,
     "Check permissions or filesystem state for the audit directory."
   );
   if (dirResult) return dirResult;
-  if ((0, import_fs7.existsSync)(auditPath)) {
-    if (!(0, import_fs7.statSync)(auditPath).isFile()) {
+  if ((0, import_fs8.existsSync)(auditPath)) {
+    if (!(0, import_fs8.statSync)(auditPath).isFile()) {
       return {
         id: "audit-writable",
         status: "fail",
@@ -16732,7 +16833,7 @@ function checkAuditWritable(env) {
     }
     const fileResult = checkPathWritable(
       auditPath,
-      import_fs7.constants.W_OK,
+      import_fs8.constants.W_OK,
       `Audit file ${auditPath} is not writable \u2014 Warden silently drops audit entries it cannot write.`,
       `Make ${auditPath} writable (e.g. chmod u+w ${auditPath}).`,
       "Check permissions or filesystem state for the audit file."
@@ -16825,7 +16926,7 @@ function checkVersionSync(env) {
   }
   const root = pr.root;
   const isKnownWardenRoot = pr.mode === "installed" || pr.mode === "dev";
-  if (!isKnownWardenRoot && !(0, import_fs7.existsSync)((0, import_path11.join)(root, "package.json"))) {
+  if (!isKnownWardenRoot && !(0, import_fs8.existsSync)((0, import_path12.join)(root, "package.json"))) {
     return {
       id: "version-sync",
       status: "skip",
@@ -16845,9 +16946,9 @@ function checkVersionSync(env) {
 }
 function runDiagnostics(env) {
   const resolved = {
-    home: env?.home ?? import_os9.default.homedir(),
+    home: env?.home ?? import_os10.default.homedir(),
     cwd: env?.cwd ?? process.cwd(),
-    repoRoot: env?.repoRoot ?? (0, import_path11.resolve)(__dirname, "..")
+    repoRoot: env?.repoRoot ?? (0, import_path12.resolve)(__dirname, "..")
   };
   const checks = [
     { id: "native-permissions", fn: () => checkNativePermissions(resolved) },
