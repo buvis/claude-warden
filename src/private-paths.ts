@@ -1,5 +1,5 @@
 import { lstatSync, readlinkSync, realpathSync, statSync } from 'fs';
-import { basename, isAbsolute, join, resolve } from 'path';
+import { basename, dirname, isAbsolute, join, resolve } from 'path';
 import { isProbe } from './probe';
 import { makeCommand, skipLeadingFlags } from './args';
 import { parseCommand, probeShellText } from './parser';
@@ -19,7 +19,6 @@ export interface PrivatePathsConfig {
   commands: PrivateCommandRule[];
 }
 
-const MAX_DANGLING_HOPS = 40;
 const HOME_PREFIX = /^(~|\$HOME|\$\{HOME\})\//;
 
 // Bound on the number of distinct cd-chain bases judged within one parse
@@ -27,10 +26,13 @@ const HOME_PREFIX = /^(~|\$HOME|\$\{HOME\})\//;
 // cost (see PRD 00110).
 const MAX_BASES = 64;
 // Bounds on one privateHitKind call: the work units, the parts of one path or
-// of all `cd` targets together, and the characters of one expanded `cd` target.
+// of all `cd` targets together, and the characters of one expanded `cd` target
+// or of the path that one link resolves to.
 const MAX_WORK = 16384;
 const MAX_PARTS = 1024;
 const MAX_TARGET = 4096;
+// Links in one path. No supported kernel follows more (Linux 40, macOS 32).
+const MAX_LINKS = 40;
 // Without roots nothing is charged, so only the nesting of bodies is bounded.
 const MAX_BODY_DEPTH = 16;
 
@@ -40,20 +42,38 @@ export const LIMIT_REASON = '[warden] private-path: too many paths to check agai
 /** 'touch': reaches a private root or rule. 'limit': too much work to tell, so it fails closed. */
 export type PrivateHitKind = 'none' | 'touch' | 'limit';
 
-/** Work done so far, plus the summed parts and characters of all `cd` targets. */
-interface Budget {
+interface ResolvedPath {
+  real: string;     // the part that exists, with no link in it
+  tail: string;     // the rest, '' when all of it exists
+  dir: boolean;     // `real` is a directory
+  links: number;    // links followed to get here, each one counted every time the path passes it
+  loop: boolean;    // stopped at a link that leads to itself
+}
+const ROOT: ResolvedPath = { real: '/', tail: '', dir: true, links: 0, loop: false };
+
+/** Work done so far, the summed parts and characters of all `cd` targets, and the lookups of the call. */
+export interface Budget {
   used: number;
   parts: number;
   chars: number;
   bodies: ParseCache;
+  /** Path of a component below a link-free parent, or a literal directory -> its resolution. */
+  paths: Map<string, ResolvedPath>;
+  /** The links being resolved now, outermost first. */
+  open: string[];
+  /** Link-free existing path -> its on-disk form (realpathSync.native). */
+  reals: Map<string, string>;
 }
 
-/** A followed symlink hop went over the work budget, deep inside a path lookup. */
+export function newBudget(): Budget {
+  return { used: 0, parts: 0, chars: 0, bodies: new Map(), paths: new Map(), open: [], reals: new Map() };
+}
+
+/** A path lookup went over the work budget, or met a link that has no safe answer. */
 class OverBudget extends Error {}
 
 type ClassifyResult = 'inside' | 'above' | 'outside';
 type ClassifyCache = Map<string, ClassifyResult>;
-type ExistsCache = Map<string, boolean>;
 type ParseCache = Map<string, ParseResult>;
 
 function expandHome(root: string, home: string | undefined): string {
@@ -117,50 +137,116 @@ function joinLiteral(cwd: string, p: string): string {
   return cwd.endsWith('/') ? cwd + p : `${cwd}/${p}`;
 }
 
-// Walks the literal path by existence (not lexical `dirname()`), so the
-// kernel resolves any symlink or embedded `..` in each candidate as part of
-// the `statSync` syscall - this finds the kernel-correct longest existing
-// ancestor even when a `..` crosses a symlink boundary. The missing tail is
-// then appended literally onto the ancestor's realpath.
-// A missing component that is a dangling symlink is followed (readlink) and
-// the walk restarts on its target, so a link into a root stays inside.
-function longestExistingAncestorRealpath(
-  litAbsPath: string,
-  existsCache?: ExistsCache,
-  budget?: Budget,
-  hops = 0,
-): string {
-  const parts = litAbsPath.split('/');
-  let i = parts.length;
-  let existing: string | null = null;
-  for (; i > 0; i--) {
-    const candidate = parts.slice(0, i).join('/') || '/';
-    if (exists(candidate, existsCache)) { existing = candidate; break; }
-  }
-  if (existing === null) return resolve(litAbsPath);
-  const real = realpathSync.native(existing);
-  const missingTail = parts.slice(i);
-  if (missingTail.length === 0) return real;
-  if (hops < MAX_DANGLING_HOPS) {
-    const first = join(real, missingTail[0]);
-    let target: string | null = null;
-    try {
-      // joinLiteral, not resolve: a `..` after a symlinked component of the
-      // target must reach the kernel, not collapse lexically.
-      if (lstatSync(first).isSymbolicLink()) target = joinLiteral(real, readlinkSync(first));
-    } catch (err) {
-      // Only a missing component is expected; any other lookup error must
-      // reach the hook's fail-closed handler instead of yielding "outside".
-      if (!isMissingComponentError(err, missingTail[0])) throw err;
+/** Resolve `rel` from `base` part by part. What follows a file or a missing part is kept as text. */
+function resolveFrom(base: ResolvedPath, rel: string, budget: Budget): ResolvedPath {
+  const parts = rel.split('/').filter(part => part !== '');
+  let at = base;
+  for (const [i, name] of parts.entries()) {
+    if (at.tail !== '' || !at.dir) {
+      const rest = parts.slice(i).join('/');
+      return { ...at, tail: at.tail === '' ? rest : `${at.tail}/${rest}`, dir: false };
     }
-    if (target !== null) {
-      if (budget && !charge(budget, 1)) throw new OverBudget();
-      return longestExistingAncestorRealpath(
-        [target, ...missingTail.slice(1)].join('/'), existsCache, budget, hops + 1,
-      );
+    if (name === '.') continue;
+    if (name === '..') {
+      // `real` holds no link, so its lexical parent is the real one.
+      at = { ...at, real: dirname(at.real) };
+      continue;
     }
+    const next = resolveComponent(at.real, name, budget);
+    // The count belongs to the path, so a cached part gives the same answer as a fresh one.
+    const links = at.links + next.links;
+    if (links > MAX_LINKS) throw new OverBudget();
+    at = { ...next, links };
   }
-  return join(real, ...missingTail);
+  // The kernel refuses `file/`, so it must not count as an existing path.
+  return rel.endsWith('/') && at.tail === '' && !at.dir ? { ...at, tail: '.' } : at;
+}
+
+/** Look up one name in a link-free directory, once per budget. */
+function resolveComponent(parent: string, name: string, budget: Budget): ResolvedPath {
+  const key = parent === '/' ? `/${name}` : `${parent}/${name}`;
+  const cached = budget.paths.get(key);
+  if (cached) return cached;
+  if (budget.open.includes(key)) {
+    // Which path a cycle of two or more links stands for has no answer.
+    if (budget.open[budget.open.length - 1] !== key) throw new OverBudget();
+    return { real: parent, tail: name, dir: false, links: 0, loop: true };
+  }
+  // chargeCommand paid for the parts of an operand, but not for those of a link target.
+  chargeOrThrow(budget, lookupCost(key) + (budget.open.length > 0 ? 1 : 0));
+  let result: ResolvedPath = { real: parent, tail: name, dir: false, links: 0, loop: false };
+  let target: Buffer | null = null;
+  try {
+    // No realpathSync here: it costs more the deeper the path is.
+    const stat = lstatSync(key);
+    if (stat.isSymbolicLink()) target = readlinkSync(key, 'buffer');
+    result = { real: key, tail: '', dir: stat.isDirectory(), links: 0, loop: false };
+  } catch (err) {
+    // Only a missing component is expected; any other lookup error must
+    // reach the hook's fail-closed handler instead of yielding "outside".
+    if (!isMissingComponentError(err, name)) throw err;
+  }
+  if (target !== null) result = resolveLink(key, parent, target, budget);
+  budget.paths.set(key, result);
+  return result;
+}
+
+function resolveLink(key: string, parent: string, bytes: Buffer, budget: Budget): ResolvedPath {
+  const target = bytes.toString('utf8');
+  // The name that Node can look up would not be the name on the disk.
+  if (!Buffer.from(target).equals(bytes)) throw new OverBudget();
+  const parts = pathParts(target);
+  if (budget.open.length >= MAX_LINKS || parts > MAX_PARTS) throw new OverBudget();
+  chargeOrThrow(budget, 1 + depthCost(parts, target.length));
+  budget.open.push(key);
+  let end: ResolvedPath;
+  try {
+    end = resolveFrom(isAbsolute(target) ? ROOT : { ...ROOT, real: parent }, target, budget);
+  } finally {
+    budget.open.pop();
+  }
+  const links = end.links + 1;
+  if (links > MAX_LINKS) throw new OverBudget();
+  // `l -> l/x` grows on each turn, so no fixed path stands for it.
+  if (end.loop && joinLiteral(end.real, end.tail).startsWith(`${key}/`)) throw new OverBudget();
+  // Every operand behind the link copies this path.
+  if (end.real.length + end.tail.length > MAX_TARGET) throw new OverBudget();
+  return { ...end, links };
+}
+
+/** Resolve an absolute directory once, and not again for each operand below it. */
+function resolveDirectory(cwd: string, budget: Budget): ResolvedPath {
+  const cached = budget.paths.get(cwd);
+  if (cached) return cached;
+  const result = resolveFrom(ROOT, cwd, budget);
+  budget.paths.set(cwd, result);
+  return result;
+}
+
+const CANNOT_OPEN: ReadonlySet<string | undefined> = new Set(['ENOENT', 'ENOTDIR', 'ELOOP', 'ENAMETOOLONG']);
+
+/** The absolute path of a resolution, in its on-disk case. */
+function realForm(at: ResolvedPath, budget: Budget): string {
+  let real = budget.reals.get(at.real);
+  if (real === undefined) {
+    chargeOrThrow(budget, lookupCost(at.real));
+    real = realpathSync.native(at.real);
+    budget.reals.set(at.real, real);
+  }
+  if (at.tail === '') return real;
+  // The kernel would answer ELOOP, but only after up to 40 walks of the target.
+  if (at.loop) return join(real, at.tail);
+  chargeOrThrow(budget, lookupCost(at.real) + Math.floor(at.tail.length / 1024));
+  try {
+    statSync(`${at.real}/${at.tail}`);
+  } catch (err) {
+    // ENAMETOOLONG is safe here: the lookup of the first missing part gave an
+    // answer, and a long text argument must not ask.
+    if (CANNOT_OPEN.has((err as NodeJS.ErrnoException)?.code)) return join(real, at.tail);
+    throw err;
+  }
+  // The kernel opens a path that cannot be walked (macOS `/.vol/<device>/<inode>`).
+  throw new Error('path opens but cannot be resolved');
 }
 
 function isMissingComponentError(err: unknown, component?: string): boolean {
@@ -180,14 +266,13 @@ export function classifyPath(
   config: PrivatePathsConfig,
   env: NodeJS.ProcessEnv,
   classifyCache?: ClassifyCache,
-  existsCache?: ExistsCache,
-  budget?: Budget,
+  budget: Budget = newBudget(),
 ): ClassifyResult {
   if (config.roots.length === 0) return 'outside';
   const key = `${cwd}\0${candidate}`;
   const cached = classifyCache?.get(key);
   if (cached !== undefined) return cached;
-  const result = classifyPathUncached(candidate, cwd, config, env, existsCache, budget);
+  const result = classifyPathUncached(candidate, cwd, config, env, budget);
   classifyCache?.set(key, result);
   return result;
 }
@@ -197,22 +282,14 @@ function classifyPathUncached(
   cwd: string,
   config: PrivatePathsConfig,
   env: NodeJS.ProcessEnv,
-  existsCache?: ExistsCache,
-  budget?: Budget,
+  budget: Budget,
 ): ClassifyResult {
   const expanded = expandHome(candidate, env.HOME);
   if (expanded.startsWith('~')) return 'inside';
   const abs = resolve(cwd, expanded);
-  const litAbs = joinLiteral(cwd, expanded);
-  let real: string;
-  try {
-    // Native realpath resolves symlinks and `..` against the actual
-    // filesystem, honoring a `..` that follows a symlink component -
-    // `resolve()` above would have collapsed it away lexically first.
-    real = realpathSync.native(litAbs);
-  } catch {
-    real = longestExistingAncestorRealpath(litAbs, existsCache, budget);
-  }
+  // `expanded`, not `abs`: resolve() has collapsed a `..` that follows a link.
+  const base = isAbsolute(expanded) ? ROOT : resolveDirectory(cwd, budget);
+  const real = realForm(resolveFrom(base, expanded, budget), budget);
   const forms = [abs, real];
   const { roots, lengths, above } = rootIndexOf(config);
   const inside = (p: string) =>
@@ -314,7 +391,9 @@ export function toolPrivateHit(
   env: NodeJS.ProcessEnv,
 ): boolean {
   if (config.roots.length === 0) return false;
-  const cls = (p: unknown) => (typeof p === 'string' ? classifyPath(p, cwd, config, env) : 'outside');
+  const budget = newBudget();
+  const cls = (p: unknown) =>
+    (typeof p === 'string' ? classifyPath(p, cwd, config, env, undefined, budget) : 'outside');
   const reaches = (p: unknown) => cls(p) !== 'outside';
   switch (toolName) {
     case 'Read':
@@ -367,20 +446,6 @@ function listingOperands(name: string, args: string[]): string[] {
   return end === -1 ? args : args.slice(0, end);
 }
 
-function exists(p: string, cache?: ExistsCache): boolean {
-  const cached = cache?.get(p);
-  if (cached !== undefined) return cached;
-  let result: boolean;
-  try {
-    statSync(p);
-    result = true;
-  } catch {
-    result = false;
-  }
-  cache?.set(p, result);
-  return result;
-}
-
 // Every word of a command that may name a path.
 function operandsOf(cmd: ParsedCommand): { flagValues: string[]; redirects: string[]; operands: string[] } {
   const flagValues = cmd.args
@@ -400,10 +465,9 @@ function recursiveHit(
   config: PrivatePathsConfig,
   env: NodeJS.ProcessEnv,
   classifyCache?: ClassifyCache,
-  existsCache?: ExistsCache,
-  budget?: Budget,
+  budget: Budget = newBudget(),
 ): boolean {
-  const cls = (p: string) => classifyPath(p, cwd, config, env, classifyCache, existsCache, budget);
+  const cls = (p: string) => classifyPath(p, cwd, config, env, classifyCache, budget);
   // Inline flag values (`--search-path=DIR`) are search roots too.
   if ([...cmd.args, ...flagValues].some(a => cls(a) === 'above')) return true;
   const name = basename(cmd.command);
@@ -414,7 +478,7 @@ function recursiveHit(
     if (searchBase !== undefined && cls(searchBase) !== 'outside') return true;
     // fd resolves its other roots against `-C`, not against the cwd.
     const rootCwd = searchBase === undefined ? cwd : joinLiteral(cwd, expandHome(searchBase, env.HOME));
-    if (roots.some(r => classifyPath(r, rootCwd, config, env, classifyCache, existsCache, budget) !== 'outside')) return true;
+    if (roots.some(r => classifyPath(r, rootCwd, config, env, classifyCache, budget) !== 'outside')) return true;
     // On an uncertain read a "root" may be the pattern, so it proves nothing.
     hasPathArg = certain && (roots.length > 0 || searchBase !== undefined);
   } else {
@@ -422,7 +486,7 @@ function recursiveHit(
     // (tree's `-L 2`) survives too - keep the existence check there until
     // their own walker catches up.
     hasPathArg = listingOperands(name, cmd.args)
-      .some(a => exists(resolve(cwd, expandHome(a, env.HOME)), existsCache));
+      .some(a => resolveFrom(ROOT, resolve(cwd, expandHome(a, env.HOME)), budget).tail === '');
   }
   return !hasPathArg && cls(cwd) !== 'outside';
 }
@@ -441,12 +505,11 @@ function singleCommandHit(
   config: PrivatePathsConfig,
   env: NodeJS.ProcessEnv,
   classifyCache?: ClassifyCache,
-  existsCache?: ExistsCache,
-  budget?: Budget,
+  budget: Budget = newBudget(),
 ): boolean {
   if (cmd.command === 'warden' && isProbe(cmd.args)) {
     const inner = makeCommand(cmd.args[2], cmd.args.slice(3));
-    if (inner.command === 'warden' || singleCommandHit(inner, base, config, env, classifyCache, existsCache, budget)) return true;
+    if (inner.command === 'warden' || singleCommandHit(inner, base, config, env, classifyCache, budget)) return true;
   }
   // An unfollowable cd leaves the directory unknown, so anything resolved
   // against it fails closed. With no root configured there is no directory to
@@ -455,7 +518,7 @@ function singleCommandHit(
   // On the unknown-base arm only absolute/`~` candidates are classified, and
   // for those classifyPath never uses its cwd argument.
   const cwd = base ?? '/';
-  const cls = (p: string) => classifyPath(p, cwd, config, env, classifyCache, existsCache, budget);
+  const cls = (p: string) => classifyPath(p, cwd, config, env, classifyCache, budget);
   // A bare command name is a PATH lookup, not a cwd-relative file.
   if (cmd.originalPath?.includes('/') && cls(cmd.originalPath) === 'inside') return true;
   const { flagValues, redirects, operands } = operandsOf(cmd);
@@ -480,7 +543,7 @@ function singleCommandHit(
   if (cmd.readOnlyCheck?.kind === 'formatCheck' && cmd.readOnlyCheck.files.some(file => cls(file) === 'above')) return true;
   // Every recursive hit needs a root, and its existence check reads the disk.
   if (config.roots.length > 0 && isRecursive(cmd)
-    && recursiveHit(cmd, cwd, flagValues, config, env, classifyCache, existsCache, budget)) return true;
+    && recursiveHit(cmd, cwd, flagValues, config, env, classifyCache, budget)) return true;
   return commandRuleHit(cmd, config);
 }
 
@@ -488,6 +551,16 @@ function singleCommandHit(
 function charge(budget: Budget, n: number): boolean {
   budget.used += n;
   return budget.used <= MAX_WORK;
+}
+
+function chargeOrThrow(budget: Budget, n: number): void {
+  if (!charge(budget, n)) throw new OverBudget();
+}
+
+/** The extra cost of one system call on a path of this depth: 0 below 64 parts. */
+function lookupCost(path: string): number {
+  const parts = pathParts(path);
+  return Math.floor((parts * parts) / 4096);
 }
 
 /** The `/`-separated parts of a path; stops counting just above MAX_PARTS. */
@@ -609,13 +682,12 @@ function walk(
   env: NodeJS.ProcessEnv,
   budget: Budget,
 ): PrivateHitKind {
-  if (parsed.parseError) return 'touch';
+  if (parsed.parseError || parsed.tooDeep) return 'touch';
   if (!chargeDirectoryChanges(parsed, env, budget)) return 'limit';
   // The empty end command gives the directory after the last command; it is never judged.
   const bases = cdChainBases([...parsed.commands, makeCommand('', [])], cwd, env, parsed.chainAssignments, MAX_BASES);
   // Scoped to this one walk, so a symlink change between hook calls is always seen.
   const classifyCache: ClassifyCache = new Map();
-  const existsCache: ExistsCache = new Map();
   // A cd may not run (`false && cd x`, `(cd x)`, an untaken branch), so each
   // command is judged from every base the chain has passed through so far:
   // the first `counts[i]` entries of `distinct`.
@@ -626,7 +698,7 @@ function walk(
     if (counts[i] > MAX_BASES || !chargeCommand(cmd, counts[i], budget)) return 'limit';
     const passed = distinct.slice(0, counts[i]);
     for (const base of passed) {
-      if (singleCommandHit(cmd, base, config, env, classifyCache, existsCache, budget)) return 'touch';
+      if (singleCommandHit(cmd, base, config, env, classifyCache, budget)) return 'touch';
     }
     const text = probeShellText(cmd);
     if (text === undefined) continue;
@@ -666,7 +738,7 @@ function walkCommandRules(
   depth = 0,
 ): PrivateHitKind {
   if (depth > MAX_BODY_DEPTH) return 'limit';
-  if (parsed.parseError) return 'touch';
+  if (parsed.parseError || parsed.tooDeep) return 'touch';
   let unknown = false;
   for (const cmd of parsed.commands) {
     if (singleCommandHit(cmd, cwd, config, env)) return 'touch';
@@ -694,7 +766,7 @@ export function privateHitKind(
 ): PrivateHitKind {
   if (config.roots.length > 0) {
     try {
-      return walk(parsed, cwd, config, env, { used: 0, parts: 0, chars: 0, bodies: new Map() });
+      return walk(parsed, cwd, config, env, newBudget());
     } catch (err) {
       if (err instanceof OverBudget) return 'limit';
       throw err;

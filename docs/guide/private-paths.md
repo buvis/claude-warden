@@ -47,7 +47,8 @@ pipeline does.
 
 The check stops and asks after 64 distinct directories or 16384 checks in one
 call, and an argument with 1024 or more slashes also asks. A long chain of
-absolute `cd` commands into many repositories can reach the limit.
+absolute `cd` commands into many repositories can reach the limit. Each symlink
+on the way counts toward the 16384 checks, once per call.
 
 ### Literal-text matching
 
