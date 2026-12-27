@@ -230,6 +230,42 @@ describe('defaults: exec-flag gating on always-allowed tools (PRD 00090)', () =>
     });
   });
 
+  describe('man: reading a page is allowed, running a program asks', () => {
+    it.each([
+      'man rm',
+      'man 3 printf',
+      'man -M /usr/share/man rm',
+      'man -k copy',
+      'man -w ls',
+      'man rm | head -50',
+      'for c in ls rm; do man $c; done',
+    ])('allows %s', cmd => {
+      expect(eval_(cmd).decision).toBe('allow');
+    });
+
+    it.each([
+      "man -P 'sh -c id' ls",
+      'man -P./x.sh ls',
+      'man -aP ./x.sh ls',
+      'man --pager=./x.sh ls',
+      'man --pager ./x.sh ls',
+      'man -H./x.sh ls',
+      'man --html=./x.sh ls',
+      'man -C ./man.conf ls',
+      'man --config-file=./man.conf ls',
+      "MANPAGER='sh -c id' man ls",
+      "MANOPT='-P ./x.sh' man ls",
+    ])('asks on %s', cmd => {
+      expect(eval_(cmd).decision).toBe('ask');
+    });
+
+    it('asks on a page path that the macOS man script would eval as code', () => {
+      expect(eval_("man '/tmp/x$(id).1'").decision).toBe('ask');
+      expect(eval_("man '/tmp/x`id`.1'").decision).toBe('ask');
+      expect(eval_("man '/tmp/x\";id;\".1'").decision).toBe('ask');
+    });
+  });
+
   describe('ImageMagick family: dangerous coder URIs', () => {
     it('asks on convert msl:evil.msl out.png', () => {
       expect(eval_('convert msl:evil.msl out.png').decision).toBe('ask');

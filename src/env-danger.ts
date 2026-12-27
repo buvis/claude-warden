@@ -9,6 +9,8 @@ export const DANGEROUS_EXEC_ENV: ReadonlySet<string> = new Set([
   'DYLD_FRAMEWORK_PATH',
   'PAGER',
   'GIT_PAGER',
+  'MANPAGER',
+  'MANOPT',
   'LESSOPEN',
   'LESSCLOSE',
   'GIT_EXTERNAL_DIFF',

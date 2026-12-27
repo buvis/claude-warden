@@ -592,6 +592,14 @@ export const DEFAULT_CONFIG: WardenConfig = {
         ],
       })),
 
+      // --- Documentation ---
+      { command: 'man', default: 'allow', argPatterns: [
+        // -P/--pager, -H/--html (browser) and -C/--config-file, glued, bundled or abbreviated
+        { match: { anyArgMatches: ['^-[a-zA-Z]*[PHC]', '^--(pag|ht|co)'] }, decision: 'ask', reason: 'runs a custom pager, browser or config file' },
+        // The macOS man script passes the page path through eval
+        { match: { anyArgMatches: ['["`]|\\$\\('] }, decision: 'ask', reason: 'page name holds shell syntax' },
+      ] },
+
       // --- System info/config ---
       { command: 'sysctl', default: 'allow', argPatterns: [
         { match: { anyArgMatches: ['^-w$'] }, decision: 'ask', reason: 'writes kernel parameters' },

@@ -211,6 +211,12 @@ These commands have argument-aware rules. The **default** column shows what happ
 | `alias` | allow | **allow**: no args (listing). **ask**: defining/overriding an alias |
 | `set` | allow | **allow**: no args (listing), toggling an option (`+x`/`-x`). **ask**: assigning a variable |
 
+### Documentation
+
+| Command | Default | Conditions |
+|---|---|---|
+| `man` | allow | **ask**: `-P`/`--pager`, `-H`/`--html`, `-C`/`--config-file` (each can run a program), or a page name that holds shell syntax |
+
 ### System configuration
 
 | Command | Default | Conditions |
@@ -324,7 +330,7 @@ through `sh -c`/`bash -c` wrappers too (`BASH_ENV=x sh -c '...'`).
 | Category | Variables |
 |---|---|
 | Library injection | `LD_PRELOAD`, `LD_LIBRARY_PATH`, `DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH`, `DYLD_FRAMEWORK_PATH` |
-| Git and pager | `PAGER`, `GIT_PAGER`, `GIT_EXTERNAL_DIFF`, `GIT_SEQUENCE_EDITOR`, `GIT_EDITOR`, `GIT_SSH_COMMAND`, `LESSOPEN`, `LESSCLOSE` |
+| Git and pager | `PAGER`, `GIT_PAGER`, `MANPAGER`, `MANOPT`, `GIT_EXTERNAL_DIFF`, `GIT_SEQUENCE_EDITOR`, `GIT_EDITOR`, `GIT_SSH_COMMAND`, `LESSOPEN`, `LESSCLOSE` |
 | Shell and interpreter init | `BASH_ENV`, `ENV`, `PROMPT_COMMAND`, `PERL5OPT`, `PYTHONSTARTUP` |
 
 Detection is **value-agnostic**: the variable's presence triggers the prompt
