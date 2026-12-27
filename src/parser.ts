@@ -10,7 +10,7 @@ import type {
 } from 'unbash';
 import { basename, resolve } from 'path';
 import { homedir } from 'os';
-import { SHELL_INTERPRETERS } from './shells';
+import { parseShellSyntaxCheck, SHELL_INTERPRETERS } from './shells';
 import { unescapeCommandName } from './args';
 import {
   bareReadRedirectTargets, bareRedirectTargets, readRedirectTargets, writeRedirectTargets,
@@ -494,6 +494,13 @@ export function walkNode(node: Node, result: WalkResult): void {
         break;
       }
 
+      // Keep the shell and its redirects. Neither the file nor the -c string runs.
+      const shellSyntaxCheck = parseShellSyntaxCheck(parsed);
+      if (shellSyntaxCheck) {
+        result.commands.push({ ...parsed, shellSyntaxCheck });
+        break;
+      }
+
       // Handle POSIX shell (SHELL_INTERPRETERS) -c "..." recursion (bundled/reordered)
       const cmdStringIndex = SHELL_INTERPRETERS.has(parsed.command)
         ? findShellCommandStringIndex(parsed.args)
@@ -739,7 +746,10 @@ function dropHeredocsIfMultiple(input: string, commands: ParsedCommand[]): void 
     if (cmd.heredoc) skeleton = skeleton.replaceAll(cmd.heredoc.content, '');
   }
   if ((skeleton.match(/<<(?!<)/g) ?? []).length > 1) {
-    for (const cmd of commands) delete cmd.heredoc;
+    for (const cmd of commands) {
+      delete cmd.heredoc;
+      delete cmd.shellSyntaxCheck;
+    }
   }
 }
 

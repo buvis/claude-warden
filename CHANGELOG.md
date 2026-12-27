@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **evaluator**: allow `sh -n` and `bash -n` syntax checks without prompting for permission to run the script
+
 ## [0.14.3] - 2026-12-27
 
 ### Fixed

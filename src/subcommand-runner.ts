@@ -413,7 +413,7 @@ const SYSTEM_SHELL_DIRS = new Set(['/bin', '/usr/bin']);
  * since its actual behavior under -c is unknown. Shared by extractInnerCommand
  * and the xargs branch so both runner entry points preserve executable identity
  * the same way. */
-function isUnwrappableShell(cmd: ParsedCommand): boolean {
+export function isUnwrappableShell(cmd: ParsedCommand): boolean {
   if (!SHELL_INTERPRETERS.has(cmd.command)) return false;
   return !cmd.originalPath || SYSTEM_SHELL_DIRS.has(dirname(cmd.originalPath));
 }

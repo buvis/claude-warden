@@ -373,6 +373,7 @@ function singleCommandHit(
     if (isRecursive(cmd)) return true;
     // A relative executable path (`./bin/x`) resolves against the unknown base.
     if (cmd.originalPath && !PATH_LIKE.test(cmd.originalPath)) return true;
+    if (cmd.shellSyntaxCheck?.file && !PATH_LIKE.test(cmd.shellSyntaxCheck.file)) return true;
     // A redirect operand is always a path, so a relative one counts even
     // without a slash; any other operand must look like a relative path.
     if (redirects.some(p => !PATH_LIKE.test(p))) return true;
