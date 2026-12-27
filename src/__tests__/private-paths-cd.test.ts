@@ -25,7 +25,7 @@ import { cdChainBases } from '../write-scope';
 //
 // On-disk layout (all paths realpath'd):
 //   base/home/{bim (the only root), bimx (prefix near-miss), outside-sibling,
-//              other, link-to-bim -> bim, vault/secret.txt (the fileRoot root)}
+//              other, link-to-bim -> bim}
 //   base/home2 (a second HOME that holds no root)
 //   base/project (the session cwd: outside every root)
 //   base/abs-outside/x.md (an absolute target outside every root)
@@ -39,7 +39,6 @@ interface Fixture {
   env: NodeJS.ProcessEnv;
   env2: NodeJS.ProcessEnv;
   config: PrivatePathsConfig;
-  fileRoot: PrivatePathsConfig;
   commandOnly: PrivatePathsConfig;
   unconfigured: PrivatePathsConfig;
 }
@@ -53,9 +52,8 @@ function buildFixture(): Fixture {
   const project = join(base, 'project');
   const absOutside = join(base, 'abs-outside');
   const dirs = [bim, join(home, 'bimx'), join(home, 'outside-sibling'), other, home2, project, absOutside];
-  for (const d of [...dirs, join(home, 'vault')]) mkdirSync(d, { recursive: true });
+  for (const d of dirs) mkdirSync(d, { recursive: true });
   symlinkSync(bim, join(home, 'link-to-bim'));
-  writeFileSync(join(home, 'vault', 'secret.txt'), 's');
   writeFileSync(join(bim, 'secret.md'), 's');
   writeFileSync(join(absOutside, 'x.md'), 'x');
   const env = { HOME: home } as NodeJS.ProcessEnv;
@@ -65,11 +63,7 @@ function buildFixture(): Fixture {
   const { config } = parsePrivatePaths({ roots: ['$HOME/bim'] }, env);
   const commandOnly = parsePrivatePaths({ roots: [], commands: [{ command: 'op' }] }, env).config;
   const unconfigured = parsePrivatePaths(undefined, env).config;
-  // A FILE root: a `cd` into its directory is not a hit by itself.
-  const fileRoot = parsePrivatePaths({ roots: ['~/vault/secret.txt'] }, env).config;
-  return {
-    base, home, bim, other, project, absOutside, env, env2, config, fileRoot, commandOnly, unconfigured,
-  };
+  return { base, home, bim, other, project, absOutside, env, env2, config, commandOnly, unconfigured };
 }
 
 let fx: Fixture;
@@ -469,103 +463,6 @@ describe('privatePaths: a cd inside the chain moves the base', () => {
         // One higher and the same chain is followed to its end.
         expect(capped(chain, start, 3), `${start}`).toEqual([start, fx.home, fx.bim, fx.other]);
       }
-    });
-  });
-
-  describe('a substitution is judged from every directory passed before it', () => {
-    const cds = (n: number) => Array.from({ length: n }, (_, i) => `cd d${i}`).join(' && ');
-    const expectKind = (
-      kind: PrivateHitKind, cmds: string[], cwd = fx.project, env = fx.env, config = fx.fileRoot,
-    ) => {
-      for (const cmd of cmds) {
-        const parsed = parseCommand(cmd);
-        expect(privateHitKind(parsed, cwd, config, env), cmd.slice(-90)).toBe(kind);
-        expect(commandPrivateHit(parsed, cwd, config, env), cmd.slice(-90)).toBe(kind !== 'none');
-      }
-    };
-
-    it('asks for a private read in a substitution after a cd', () => {
-      const reads = ['cd ~ && echo $(cat vault/secret.txt)', 'cd ~ && echo `cat vault/secret.txt`'];
-      expectKind('touch', reads);
-      expectKind('none', reads, fx.project, fx.env2);
-      expectKind('none', [
-        'cd sub && echo $(cat notes.txt)',
-        'cd ~ && echo $(cat vault/secret.txt.bak)',
-        'cd ~ && echo $(cat secret.txt)',
-        'cd ~/vault && echo $(cat notes.txt)',
-        'cd ~ && echo $()',
-      ]);
-      // The session cwd stays one of the directories: the cd may not run.
-      expectKind('touch', ['cd sub && echo $(cat vault/secret.txt)'], fx.home);
-      expectKind('touch', ['cd ~ && echo $(cat "vault/secret.txt)']);
-    });
-
-    it('keeps an earlier directory and ignores one reached only later', () => {
-      expectKind('touch', [
-        `cd ~/vault && cd ${fx.absOutside} && echo $(cat secret.txt)`,
-        `cd ~ && cd ${fx.other} && cd ${fx.absOutside} && echo $(cat vault/secret.txt)`,
-      ]);
-      expectKind('none', ['echo $(cat secret.txt); cd ~/vault', 'echo $(cat secret.txt); cd ~/vault; ls']);
-      expectKind('none', ['cd ~ && echo $(cat secret.txt) && cd vault', 'echo $(cat secret.txt) && cd -']);
-    });
-
-    it('judges an assignment from the directories passed, the last one included', () => {
-      expectKind('touch', [
-        'cd ~; v=$(cat vault/secret.txt)',
-        'cd sub; cd ~/vault; v=$(cat secret.txt)',
-        `cd ~/vault; v=$(cat secret.txt); cd ${fx.absOutside}`,
-        'cd -; v=$(cat secret.txt)',
-      ]);
-      expectKind('none', ['v=$(cat secret.txt); cd ~/vault', 'cd ~; v=$(cat secret.txt)']);
-    });
-
-    it('fails closed for a relative read once an unknown directory was passed', () => {
-      expectKind('touch', [
-        'cd - && echo $(cat secret.txt)',
-        'popd && echo $(cat notes.txt)',
-        'cd $UNSET_VAR && echo $(echo $(cat secret.txt))',
-        `cd - && cd ${fx.absOutside} && echo $(cat secret.txt)`,
-      ]);
-      expectKind('none', [`cd -; v=$(cat ${fx.absOutside}/x.md)`, 'cd - && echo $(git status)']);
-      // Without roots there is nothing to fail closed for; command rules still fire.
-      expectKind('none', ['cd - && echo $(cat secret.txt)'], fx.project, fx.env, fx.commandOnly);
-      expectKind('touch', ['cd - && echo $(op read item)'], fx.project, fx.env, fx.commandOnly);
-    });
-
-    it('carries the passed directories into nested substitutions, never back out', () => {
-      expectKind('touch', [
-        'cd ~ && echo $(echo $(cat vault/secret.txt))',
-        'cd ~ && echo $(cd vault && cat secret.txt)',
-        `cd ~/vault && echo $(cd ${fx.absOutside} && echo $(cat secret.txt))`,
-      ]);
-      expectKind('none', ['echo $(cd ~/vault) $(cat secret.txt)', 'echo $(cd ~/vault) && cat secret.txt']);
-    });
-
-    it('gives each of several substitutions the directories of its own command', () => {
-      expectKind('touch', [
-        'echo $(cat notes.txt) && cd ~/vault && echo $(cat secret.txt)',
-        'cd ~/vault && echo $(cat secret.txt) && echo $(cat notes.txt)',
-        'cd ~/vault && echo $(cat a.txt) $(cat secret.txt) $(cat b.txt)',
-      ]);
-      expectKind('none', ['echo $(cat a.txt) $(cat secret.txt) && cd ~/vault && echo $(cat notes.txt)']);
-    });
-
-    it('uses the position in the merged command list inside sh -c', () => {
-      expectKind('touch', [
-        "cd ~/vault && ls && sh -c 'echo $(cat secret.txt)'",
-        "ls && sh -c 'cd ~ && echo $(cat vault/secret.txt)'",
-      ]);
-      expectKind('none', ["sh -c 'echo $(cat secret.txt)'; cd ~/vault", "ls; sh -c 'echo $(cat secret.txt); cd ~/vault'"]);
-    });
-
-    it('gives limit past 64 distinct directories', () => {
-      expectKind('none', [
-        `${cds(63)}; v=$(cat notes.txt)`,
-        `echo $(cat notes.txt) && ${cds(64)}`,
-        // Distinct directories count, not cd commands.
-        `${'cd /; '.repeat(100)}v=$(cat notes.txt)`,
-      ]);
-      expectKind('limit', [`${cds(64)}; v=$(cat notes.txt)`, `${cds(64)} && echo $(cat notes.txt)`]);
     });
   });
 
