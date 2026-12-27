@@ -166,6 +166,30 @@ describe('Copilot CLI adapter: private-paths gate', () => {
     });
   });
 
+  it('gives the too many paths reason for a limit command, and only for that', () => {
+    const LIMIT_REASON = '[warden] private-path: too many paths to check against the private roots';
+    // Two shapes that go past the limit: one very deep path, and many names after many cd.
+    const cds = Array.from({ length: 63 }, (_, i) => `cd d${i}`).join(' && ');
+    const names = Array.from({ length: 4000 }, (_, i) => `< n${i}`).join(' ');
+    for (const command of [`cat p${'/p'.repeat(49_999)}`, `${cds} && cat ${names}`]) {
+      for (const [unattended, decision] of [['', 'ask'], ['1', 'deny']]) {
+        const label = `${command.slice(0, 20)} (WARDEN_UNATTENDED='${unattended}')`;
+        const { stdout, exitCode } = copilot('bash', command, projectDir, { WARDEN_UNATTENDED: unattended });
+        expect(exitCode, label).toBe(0);
+        const output = parseCopilotOutput(stdout);
+        expect(output.permissionDecision, label).toBe(decision);
+        expect(output.permissionDecisionReason, label).toBe(LIMIT_REASON);
+        expect(readAuditLines().at(-1), label).toMatchObject({ host: 'copilot', decision, reason: 'private-path' });
+      }
+    }
+    expect(readAuditLines()).toHaveLength(4);
+
+    // A normal hit keeps its own reason.
+    const { stdout } = copilot('bash', `cat ${vaultDir}/secret.md`, projectDir);
+    expect(parseCopilotOutput(stdout).permissionDecisionReason)
+      .toMatch(/^\[warden\] private-path: .*touches a private root/);
+  }, 30000);
+
   it('leaves a non-hitting command to the normal rules pipeline (no private audit line)', () => {
     const { stdout, exitCode } = copilot('bash', 'ls -la', projectDir);
     expect(exitCode).toBe(0);

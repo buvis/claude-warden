@@ -388,13 +388,78 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
     });
   });
 
+  describe('too many paths to check', () => {
+    const LIMIT_REASON = '[warden] private-path: too many paths to check against the private roots';
+    const list = (n: number, make: (i: number) => string, sep = ' ') =>
+      Array.from({ length: n }, (_, i) => make(i)).join(sep);
+    const names = (n: number) => list(n, i => `n${i}`);
+    const cds = (n: number) => list(n, i => `cd d${i}`, ' && ');
+
+    // The same commands as the first four `slowCommands` in private-paths-cd.test.ts.
+    const slowCommands: [string, () => string][] = [
+      ['63 cd and 60 cat of 60 names', () => `${cds(63)} && ${list(60, () => `cat ${names(60)}`, ' && ')}`],
+      ['63 cd and 4000 input redirects', () => `${cds(63)} && cat ${list(4000, i => `< n${i}`)}`],
+      ['63 cd and a probe body of 4000 names', () => `${cds(63)} && warden probe 5 sh -c "cat ${names(4000)}"`],
+      ['one path of 50000 parts', () => `cat p${'/p'.repeat(49_999)}`],
+    ];
+
+    function runTimed(command: string, env: NodeJS.ProcessEnv = {}) {
+      const start = Date.now();
+      const result = runHook({ tool_name: 'Bash', tool_input: { command } }, env);
+      return { ...result, elapsedMs: Date.now() - start };
+    }
+
+    function expectLimitAudit(decision: string): void {
+      const lines = readAuditLines();
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatchObject({ host: 'claude', tool: 'Bash', decision, reason: 'private-path' });
+      expect(lines[0]).not.toHaveProperty('cmd');
+    }
+
+    it.each(slowCommands)('asks with the too many paths reason in time for %s', (_name, build) => {
+      const { stdout, exitCode, elapsedMs } = runTimed(build());
+
+      expect(elapsedMs).toBeLessThan(2000);
+      expect(exitCode).toBe(0);
+      const { hookSpecificOutput } = parseOutput(stdout);
+      expect(hookSpecificOutput.permissionDecision).toBe('ask');
+      expect(hookSpecificOutput.permissionDecisionReason).toBe(LIMIT_REASON);
+      expectLimitAudit('ask');
+    });
+
+    it.each(slowCommands)('denies with the too many paths reason when unattended for %s', (_name, build) => {
+      const { stdout, stderr, exitCode, elapsedMs } = runTimed(build(), { WARDEN_UNATTENDED: '1' });
+
+      expect(elapsedMs).toBeLessThan(2000);
+      expect(exitCode).toBe(2);
+      const { hookSpecificOutput } = parseOutput(stdout);
+      expect(hookSpecificOutput.permissionDecision).toBe('deny');
+      expect(hookSpecificOutput.permissionDecisionReason).toBe(LIMIT_REASON);
+      expect(stderr).toContain(LIMIT_REASON);
+      expectLimitAudit('deny');
+    });
+
+    it('does not give the too many paths reason to a short command or a private read', () => {
+      const short = `${cds(3)} && ${list(3, () => `cat ${names(3)}`, ' && ')}`;
+      const outside = runTimed(short);
+      expect(outside.exitCode).toBe(0);
+      expect(outside.stdout).not.toContain('private-path');
+      expect(readAuditLines().filter(line => line.reason === 'private-path')).toHaveLength(0);
+
+      const { hookSpecificOutput } = parseOutput(runTimed(`${short} ${vaultDir}/secret.md`).stdout);
+      expect(hookSpecificOutput.permissionDecision).toBe('ask');
+      expect(hookSpecificOutput.permissionDecisionReason)
+        .toMatch(/^\[warden\] private-path: .*touches a private root/);
+    });
+  });
+
   describe('a thrown error inside the private-path check', () => {
     const FORCED_REASON = '[warden] private-path: check failed, denying fail-closed';
 
     // The hook is one bundle, so no module export can be mocked. A --require
     // preload rewrites the bundle source as Node compiles it, inserting a
     // throw at the top of the named function.
-    function throwIn(fn: 'commandPrivateHit' | 'toolPrivateHit' | 'privateDecision'): NodeJS.ProcessEnv {
+    function throwIn(fn: 'privateHitKind' | 'toolPrivateHit' | 'privateDecision'): NodeJS.ProcessEnv {
       const preload = join(mkdtempSync(join(tmpdir(), 'warden-pp-throw-')), 'throw.cjs');
       writeFileSync(preload, [
         "const Module = require('module');",
@@ -419,11 +484,11 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
       return dir;
     }
 
-    it('denies fail-closed when commandPrivateHit throws and privatePaths is configured', () => {
+    it('denies fail-closed when privateHitKind throws and privatePaths is configured', () => {
       const { stdout, stderr, exitCode } = runHook({
         tool_name: 'Bash',
         tool_input: { command: 'ls' },
-      }, throwIn('commandPrivateHit'));
+      }, throwIn('privateHitKind'));
 
       expect(exitCode).toBe(2);
       const output = parseOutput(stdout);
@@ -447,19 +512,19 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
       expect(readAuditLines()).toMatchObject([{ tool: 'Read', decision: 'deny' }]);
     });
 
-    it('keeps the fatal ask fallback when commandPrivateHit throws and privatePaths is not configured', () => {
+    it('keeps the fatal ask fallback when privateHitKind throws and privatePaths is not configured', () => {
       const home = bareHome();
       const { stdout, exitCode } = runHook({
         tool_name: 'Bash',
         tool_input: { command: 'ls' },
-      }, { HOME: home, ...throwIn('commandPrivateHit') });
+      }, { HOME: home, ...throwIn('privateHitKind') });
       rmSync(home, { recursive: true, force: true });
 
       expect(exitCode).toBe(0);
       const output = parseOutput(stdout);
       expect(output.hookSpecificOutput.permissionDecision).toBe('ask');
       expect(output.hookSpecificOutput.permissionDecisionReason)
-        .toBe('[warden] fatal: simulated commandPrivateHit failure');
+        .toBe('[warden] fatal: simulated privateHitKind failure');
     });
 
     it('keeps the fatal ask fallback when toolPrivateHit throws and privatePaths is not configured', () => {
