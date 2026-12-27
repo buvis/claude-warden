@@ -12024,6 +12024,8 @@ var DANGEROUS_EXEC_ENV = /* @__PURE__ */ new Set([
   "DYLD_FRAMEWORK_PATH",
   "PAGER",
   "GIT_PAGER",
+  "MANPAGER",
+  "MANOPT",
   "LESSOPEN",
   "LESSCLOSE",
   "GIT_EXTERNAL_DIFF",
@@ -12816,6 +12818,13 @@ var DEFAULT_CONFIG = {
           { match: { anyArgMatches: ["^(msl|ephemeral|https?|ftp|shtml|text|mvg):", "^\\|"] }, decision: "ask", reason: "coder reads a URL/pipe/script source" }
         ]
       })),
+      // --- Documentation ---
+      { command: "man", default: "allow", argPatterns: [
+        // -P/--pager, -H/--html (browser) and -C/--config-file, glued, bundled or abbreviated
+        { match: { anyArgMatches: ["^-[a-zA-Z]*[PHC]", "^--(pag|ht|co)"] }, decision: "ask", reason: "runs a custom pager, browser or config file" },
+        // The macOS man script passes the page path through eval
+        { match: { anyArgMatches: ['["`]|\\$\\('] }, decision: "ask", reason: "page name holds shell syntax" }
+      ] },
       // --- System info/config ---
       { command: "sysctl", default: "allow", argPatterns: [
         { match: { anyArgMatches: ["^-w$"] }, decision: "ask", reason: "writes kernel parameters" }
