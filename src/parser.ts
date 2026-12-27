@@ -26,6 +26,7 @@ export interface WalkResult {
   incomplete?: boolean;
   incompleteNodeTypes?: string[];
   tooDeep?: boolean;
+  quotedBacktickCommands?: string[];
 }
 
 /**
@@ -232,7 +233,13 @@ function scanWordPart(part: WordPart | DoubleQuotedChild, result: WalkResult): v
       break;
     case 'DoubleQuoted':
     case 'LocaleString':
-      for (const child of part.parts) scanWordPart(child, result);
+      for (const child of part.parts) {
+        scanWordPart(child, result);
+        if (child.type === 'CommandExpansion' && child.text.startsWith('`')) {
+          result.quotedBacktickCommands ??= [];
+          result.quotedBacktickCommands.push(extractExpansionCommand(child.text));
+        }
+      }
       break;
     case 'ParameterExpansion':
       if (part.operand) collectExpansionsFromWord(part.operand, result);
@@ -518,6 +525,10 @@ export function walkNode(node: Node, result: WalkResult): void {
           }
           if (innerResult.hasSubshell) result.hasSubshell = true;
           result.subshellCommands.push(...innerResult.subshellCommands);
+          if (innerResult.quotedBacktickCommands) {
+            result.quotedBacktickCommands ??= [];
+            result.quotedBacktickCommands.push(...innerResult.quotedBacktickCommands);
+          }
           if (innerResult.incomplete) result.incomplete = true;
           if (innerResult.incompleteNodeTypes) {
             result.incompleteNodeTypes ??= [];
@@ -799,12 +810,17 @@ export function parseCommand(input: string): ParseResult {
     throw err;
   }
   if (ast.errors?.length) {
+    // An unclosed backtick swallows the closing quote, so unbash reports both.
+    const messages = ast.errors.map(e => e.message);
+    const unclosedQuotedBacktick =
+      messages.includes('unterminated backtick') && messages.includes('unterminated double quote');
     return {
       commands: [],
       hasSubshell: false,
       subshellCommands: [],
       parseError: true,
       chainAssignments: new Map(),
+      ...(unclosedQuotedBacktick ? { unclosedQuotedBacktick } : {}),
     };
   }
 
@@ -854,5 +870,6 @@ export function parseCommand(input: string): ParseResult {
     incomplete: result.incomplete === true,
     incompleteNodeTypes: result.incompleteNodeTypes,
     ...(result.tooDeep ? { tooDeep: true } : {}),
+    ...(result.quotedBacktickCommands ? { quotedBacktickCommands: result.quotedBacktickCommands } : {}),
   };
 }

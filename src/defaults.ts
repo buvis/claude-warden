@@ -196,6 +196,8 @@ export const DEFAULT_CONFIG: WardenConfig = {
       // Misc safe
       'cd', 'pushd', 'popd', 'dirs', 'unset',
       'sleep', 'wait',
+      // Control-flow builtins: they only end a loop, a function or the shell itself
+      'break', 'continue', 'exit', 'return',
       'md5', 'md5sum', 'sha256sum', 'shasum', 'cksum',
       'base64',
       'locale',

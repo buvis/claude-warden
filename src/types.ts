@@ -43,6 +43,11 @@ export interface ParseResult {
   incompleteNodeTypes?: string[];
   /** True when the command nested deeper than MAX_NESTING_DEPTH, or parse/walkNode threw RangeError. Paired with `parseError: true`, or with `parseError: false` when only a nested `-c` body was too deep. */
   tooDeep?: boolean;
+  /** The `subshellCommands` written as backticks inside double quotes: usually literal text
+   *  (a markdown code span in a search pattern), which bash runs all the same. */
+  quotedBacktickCommands?: string[];
+  /** True when the parse failed on an unclosed backtick inside double quotes. Paired with `parseError: true`. */
+  unclosedQuotedBacktick?: boolean;
 }
 
 export type Decision = 'allow' | 'deny' | 'ask';
@@ -220,6 +225,9 @@ export interface EvalResult {
    *  own `.reason` field, so `details[].reason` stays raw all the way up. */
   rawReason: string;
   details: CommandEvalDetail[];
+  /** Set on an ask/deny caused by a backtick inside double quotes, so
+   *  `finalizeDecision` can tell the agent to requote instead of prompting. */
+  quotedBacktick?: boolean;
   /** Set when every detail contributing to `reason` is project-config-sourced
    *  (see `CommandEvalDetail.fromProjectConfig`), so a wrapper that rebuilds
    *  its own reason string around this result can propagate the flag. */

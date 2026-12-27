@@ -68,7 +68,13 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
   }
 
   if (parsed.parseError) {
-    return { decision: 'ask', reason: 'unparseable command', rawReason: 'unparseable command', details: [] };
+    return {
+      decision: 'ask',
+      reason: 'unparseable command',
+      rawReason: 'unparseable command',
+      details: [],
+      ...(parsed.unclosedQuotedBacktick && { quotedBacktick: true }),
+    };
   }
 
   if (parsed.incomplete) {
@@ -100,12 +106,14 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
     for (const subCmd of parsed.subshellCommands) {
       const subParsed = parseCommand(subCmd);
       const subResult = evaluate(subParsed, config, depth + 1, cwd, pathTampered);
+      const quotedBacktick = subResult.quotedBacktick || parsed.quotedBacktickCommands?.includes(subCmd);
       if (subResult.decision === 'deny') {
         return {
           decision: 'deny',
           reason: `Subshell command: ${subResult.reason}`,
           rawReason: `Subshell command: ${subResult.rawReason}`,
           details: subResult.details,
+          ...(quotedBacktick && { quotedBacktick }),
           ...(subResult.fromProjectConfig && { fromProjectConfig: true }),
         };
       }
@@ -115,6 +123,7 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
           reason: `Subshell command: ${subResult.reason}`,
           rawReason: `Subshell command: ${subResult.rawReason}`,
           details: subResult.details,
+          ...(quotedBacktick && { quotedBacktick }),
           ...(subResult.fromProjectConfig && { fromProjectConfig: true }),
         };
       }

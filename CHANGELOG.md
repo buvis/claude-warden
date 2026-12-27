@@ -10,6 +10,8 @@
 
 ### Fixed
 
+- **evaluator**: a search like ``rg "a|`review`"`` no longer prompts; bash runs backticks inside double quotes, so the hook refuses at once and tells the agent how to quote them
+- **defaults**: allow `break`, `continue`, `exit` and `return`, so a polling loop that ends with one no longer asks
 - **cli**: eval, validate and diagnose now reject --cwd without a value, as suggest does
 - **cli**: correct the suggest exit codes in --help
 - **suggest**: print the audit log path that was read, and correct review-decisions, which pointed at an ignored project auditPath
