@@ -201,6 +201,12 @@ describe('privatePaths: a cd inside the chain moves the base', () => {
       expect(hit(`cd - && rg secret ${fx.absOutside}`)).toBe(true);
     });
 
+    it('treats a syntax check as a file read, even for a bare name', () => {
+      expect(hit('cd - && bash -n script.sh')).toBe(true);
+      expect(hit('sh -n ~/bim/script.sh')).toBe(true);
+      expect(hit('bash -n script.sh')).toBe(false);
+    });
+
     it('asks for a path-shaped relative operand under an unknown base', () => {
       expect(hit('cd - && wc -l notes/x.md')).toBe(true);
       expect(hit('popd && cat sub/dir/notes.md')).toBe(true);

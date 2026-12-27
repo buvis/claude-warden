@@ -287,7 +287,7 @@ These commands have argument-aware rules. The **default** column shows what happ
 
 | Command | Default | Conditions |
 |---|---|---|
-| `bash` `sh` `zsh` | ask | **allow**: `--version`, `--help` |
+| `bash` `sh` `zsh` | ask | **allow**: `--version`, `--help`. For `sh` and `bash`, also allow syntax checks such as `sh -n script.sh`, `bash -n < script.sh` and `bash -n -c 'echo ok'`. |
 | `source` `.` | ask | **allow**: common dotfiles (`.bashrc`, `.zshrc`, `.profile`, `.bash_profile`, `.zprofile`, `.shrc`, `nvm.sh`, `.envrc`, `.env`). **deny**: no-argument invocation |
 | `export` | allow | **ask**: dangerous exec-control env vars (see "Dangerous environment variables" below), `PATH` replacement. **allow**: `PATH` extension (preserves `$PATH`) |
 

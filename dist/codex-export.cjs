@@ -11026,6 +11026,18 @@ var SHELL_INTERPRETERS = /* @__PURE__ */ new Set([
   "mksh",
   "ash"
 ]);
+function parseShellSyntaxCheck(cmd) {
+  if (cmd.command !== "sh" && cmd.command !== "bash") return;
+  const [first, second] = cmd.args;
+  if (first !== "-n" && first !== "-nc" && first !== "-cn") return;
+  const inline = first !== "-n" || second === "-c";
+  const index = first === "-n" && second === "-c" ? 2 : 1;
+  const terminated = cmd.args[index] === "--";
+  const operand = cmd.args[terminated ? index + 1 : index];
+  if (inline && operand === void 0) return;
+  if (!terminated && operand && operand !== "-" && /^[-+$`*?[{]/.test(operand)) return;
+  return inline || !operand || operand === "-" ? {} : { file: operand };
+}
 
 // src/args.ts
 function unescapeCommandName(word) {
@@ -11554,6 +11566,11 @@ function walkNode(node, result) {
         }
         break;
       }
+      const shellSyntaxCheck = parseShellSyntaxCheck(parsed);
+      if (shellSyntaxCheck) {
+        result.commands.push({ ...parsed, shellSyntaxCheck });
+        break;
+      }
       const cmdStringIndex = SHELL_INTERPRETERS.has(parsed.command) ? findShellCommandStringIndex(parsed.args) : -1;
       if (cmdStringIndex !== -1 && cmdStringIndex < parsed.args.length) {
         const innerResult = parseCommand(parsed.args[cmdStringIndex]);
@@ -11743,7 +11760,10 @@ function dropHeredocsIfMultiple(input, commands) {
     if (cmd.heredoc) skeleton = skeleton.replaceAll(cmd.heredoc.content, "");
   }
   if ((skeleton.match(/<<(?!<)/g) ?? []).length > 1) {
-    for (const cmd of commands) delete cmd.heredoc;
+    for (const cmd of commands) {
+      delete cmd.heredoc;
+      delete cmd.shellSyntaxCheck;
+    }
   }
 }
 var MAX_NESTING_DEPTH = 200;
@@ -15905,6 +15925,14 @@ var localBinary = ({ cmd, config }) => {
   if (collectMergedRule(cmd, config)) return null;
   return { command: cmd.command, args: cmd.args, decision: "allow", reason: `local binary (${cmd.originalPath})`, matchedRule: "localBinary" };
 };
+var shellSyntaxCheckLayer = ({ cmd, config, pathTampered }) => {
+  if (!cmd.shellSyntaxCheck || pathTampered || cmd.resolvedFrom) return null;
+  if (!isUnwrappableShell(cmd)) return null;
+  if (cmd.writeRedirects?.some((path) => path !== "/dev/null")) return null;
+  if (cmd.heredoc && !cmd.heredoc.quotedDelimiter && /[$`]/.test(cmd.heredoc.content)) return null;
+  if (collectMergedRule(cmd, { ...config, layers: config.layers.slice(0, -1) })) return null;
+  return { command: cmd.command, args: cmd.args, decision: "allow", reason: "shell syntax check", matchedRule: "shellSyntaxCheck" };
+};
 var tempDirRmLayer = ({ cmd, config }) => cmd.command === "rm" && cmd.effectiveCwd ? evaluateRmTempDir(cmd, config) : null;
 var chainLocalRmLayer = ({ cmd, config, chain, cwd }) => cmd.command === "rm" && chain?.size ? evaluateRmChainLocal(cmd, chain, config, cwd) : null;
 var specializedLayer = ({ cmd, config, depth, cwd, pathTampered }) => tryRemoteExec(cmd, config, depth) ?? trySubcommandRunner(cmd, config, depth, cwd, pathTampered) ?? tryScriptEval(cmd, config, cwd);
@@ -15925,7 +15953,7 @@ var projectCliLayer = ({ cmd, config, cwd, pathTampered }) => {
   return { command: cmd.command, args: cmd.args, decision: "ask", reason: `project CLI: ${match.realPath} (repo-built tool)`, matchedRule: "project-cli", realPath: match.realPath };
 };
 var PRE_LAYERS = [persistenceWriteLayer, scopedAlwaysPolicy, targetPolicyLayer];
-var AUTO_ALLOW_LAYERS = [chainResolvedBinary, localBinary, tempDirRmLayer, chainLocalRmLayer];
+var AUTO_ALLOW_LAYERS = [chainResolvedBinary, localBinary, shellSyntaxCheckLayer, tempDirRmLayer, chainLocalRmLayer];
 var RESOLVE_LAYERS = [specializedLayer, commandRulesLayer];
 var POST_RESOLVE_AUTO_ALLOW_LAYERS = [projectCliLayer];
 function evaluateCommand(cmd, config, depth = 0, chainAssignments, cwd, chainTampered = false) {

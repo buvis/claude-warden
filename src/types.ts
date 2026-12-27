@@ -7,6 +7,8 @@ export interface ParsedCommand {
   originalPath?: string;
   resolvedFrom?: string;
   effectiveCwd?: string;
+  /** A direct sh/bash syntax check. The optional script is read as data. */
+  shellSyntaxCheck?: { file?: string };
   /** Set when the command consumes a single heredoc redirect (`<<`/`<<-`) with
    *  non-empty captured body. Absent for 0 or 2+ heredocs, or empty/missing
    *  content (those keep the pre-existing ask). `quotedDelimiter` is true for

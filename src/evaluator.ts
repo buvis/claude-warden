@@ -11,7 +11,7 @@ import { evaluateTargetPolicies } from './targets';
 import { warn } from './rules';
 import { tryRemoteExec } from './remote-exec';
 import { matchesDangerousEnv } from './env-danger';
-import { trySubcommandRunner } from './subcommand-runner';
+import { isUnwrappableShell, trySubcommandRunner } from './subcommand-runner';
 import { tryScriptEval } from './script-eval';
 import { writeScopeState, writeScopeBreach, assignmentsBefore } from './write-scope';
 import { resolveProjectCli } from './project-cli';
@@ -304,6 +304,16 @@ const localBinary: DecisionLayer = ({ cmd, config }) => {
   return { command: cmd.command, args: cmd.args, decision: 'allow', reason: `local binary (${cmd.originalPath})`, matchedRule: 'localBinary' };
 };
 
+const shellSyntaxCheckLayer: DecisionLayer = ({ cmd, config, pathTampered }) => {
+  if (!cmd.shellSyntaxCheck || pathTampered || cmd.resolvedFrom) return null;
+  if (!isUnwrappableShell(cmd)) return null;
+  if (cmd.writeRedirects?.some(path => path !== '/dev/null')) return null;
+  if (cmd.heredoc && !cmd.heredoc.quotedDelimiter && /[$`]/.test(cmd.heredoc.content)) return null;
+  // The last layer supplies the built-in shell prompt. Keep all configured rules.
+  if (collectMergedRule(cmd, { ...config, layers: config.layers.slice(0, -1) })) return null;
+  return { command: cmd.command, args: cmd.args, decision: 'allow', reason: 'shell syntax check', matchedRule: 'shellSyntaxCheck' };
+};
+
 // Auto-allow: rm -rf inside a temp dir reached via chain `cd`.
 const tempDirRmLayer: DecisionLayer = ({ cmd, config }) =>
   cmd.command === 'rm' && cmd.effectiveCwd ? evaluateRmTempDir(cmd, config) : null;
@@ -348,7 +358,7 @@ const PRE_LAYERS: DecisionLayer[] = [persistenceWriteLayer, scopedAlwaysPolicy, 
 // Safety invariant lives here: auto-allow layers only upgrade the default "ask" for
 // unknown commands — they never downgrade an explicit deny. Under defaultDecision
 // 'deny' this whole group is skipped (see evaluateCommand), so no auto-allow can fire.
-const AUTO_ALLOW_LAYERS: DecisionLayer[] = [chainResolvedBinary, localBinary, tempDirRmLayer, chainLocalRmLayer];
+const AUTO_ALLOW_LAYERS: DecisionLayer[] = [chainResolvedBinary, localBinary, shellSyntaxCheckLayer, tempDirRmLayer, chainLocalRmLayer];
 
 // Real evaluations that run regardless of defaultDecision.
 const RESOLVE_LAYERS: DecisionLayer[] = [specializedLayer, commandRulesLayer];

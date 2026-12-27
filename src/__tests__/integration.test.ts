@@ -308,6 +308,59 @@ describe('integration: realistic commands', () => {
     });
   });
 
+  describe('shell syntax checks', () => {
+    it.each([
+      'sh -n /work/hooks/check.sh',
+      'bash -n build.sh',
+      'bash -n ./build.sh',
+      'sh -n -- "$script"',
+      '/bin/sh -n "scripts/with spaces"',
+      '/usr/bin/bash -n -- -script',
+      'bash -n < build.sh',
+      'cat build.sh | sh -n',
+      "sh -n <<'EOF'\nsudo example\nEOF",
+      "bash -n -c 'sudo example'",
+      "sh -nc 'sudo example'",
+      "bash -cn 'sudo example'",
+      'bash -n build.sh && sh -n other.sh',
+    ])('allows syntax checks without running the input: %s', command => {
+      expect(warden(command).decision).toBe('allow');
+    });
+
+    it.each([
+      'bash build.sh -n',
+      'sh -- -n build.sh',
+      'sh bash -n build.sh',
+      'bash -n +n build.sh',
+      'sh -in build.sh',
+      'bash -n -i build.sh',
+      '/work/bash -n build.sh',
+      'PATH=/work sh -n build.sh',
+      'BASH_ENV=setup bash -n build.sh',
+      'bash -n build.sh > output',
+      'bash -n <<EOF\n$(unknown_program)\nEOF',
+      "sh -n <<'A' <<'B'\nfirst\nA\nsecond\nB",
+    ])('keeps approval for execution or side effects: %s', command => {
+      expect(warden(command).decision).toBe('ask');
+    });
+
+    it.each([
+      "bash -c 'sudo example' -n",
+      'sh -n build.sh && sudo example',
+      'bash -n "$(sudo example)"',
+      'sh -n -- "$(sudo example)"',
+    ])('still denies commands that run: %s', command => {
+      expect(warden(command).decision).toBe('deny');
+    });
+
+    it('respects shell restrictions and the default-deny gate', () => {
+      const command = 'bash -n /work/build.sh';
+      const layer = { alwaysAllow: [], alwaysDeny: [], rules: [{ command: 'bash', default: 'deny' as const }] };
+      expect(wardenWith(command, { layers: [layer, ...DEFAULT_CONFIG.layers] }).decision).toBe('deny');
+      expect(wardenWith(command, { defaultDecision: 'deny' }).decision).toBe('ask');
+    });
+  });
+
   describe('bash script extraction', () => {
     it('bash script.sh extracts script as command', () => {
       // script.sh is unknown → default ask
