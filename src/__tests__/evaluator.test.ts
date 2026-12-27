@@ -1,9 +1,9 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { evaluate } from '../evaluator';
 import { parseCommand } from '../parser';
 import { DEFAULT_CONFIG } from '../defaults';
 import type { WardenConfig, ConfigLayer, TrustedTarget, TrustedRemote, RemoteContext, ParseResult } from '../types';
-import { writeFileSync, mkdirSync, rmSync } from 'fs';
+import { writeFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 
@@ -3317,6 +3317,9 @@ describe('every substitution and command is judged before an ask', () => {
       'echo $(( $(id) )) $(shutdown now)',
       'echo $(echo $(unknowncmd); shutdown now)',
       'v=$(unknowncmd) w=$(shutdown now)',
+      'echo $(date) $(date) $(date) $(shutdown now)',
+      'echo $(unknowncmd) $(date) $(date) $(shutdown now)',
+      'echo $(unknowncmd); ls; ls; shutdown now',
     ];
     expect(decisions(cmds)).toEqual(all(cmds, 'deny'));
     for (const cmd of cmds) expect(eval_(cmd).reason, cmd).toContain('shutdown');
@@ -3332,16 +3335,104 @@ describe('every substitution and command is judged before an ask', () => {
     expect(decisions(cmds)).toEqual(all(cmds, 'ask'));
   });
 
-  it('judges a substitution after an ask with the given cwd', () => {
+  it('judges a command after an ask by the config, not by its name alone', () => {
+    const [builtin] = DEFAULT_CONFIG.layers;
+    const ruleDeny = { layers: [{ alwaysAllow: [], alwaysDeny: [], rules: [{ command: 'foo', default: 'deny' as const }] }, builtin] };
+    expect(evalWith('echo $(unknowncmd); foo', ruleDeny).decision).toBe('deny');
+    expect(evalWith('echo $(unknowncmd); foobar', ruleDeny).decision).toBe('ask');
+
+    const sudoAllowed = { layers: [{ alwaysAllow: ['sudo'], alwaysDeny: [], rules: [] }, builtin] };
+    expect(evalWith('sudo ls', sudoAllowed).decision).toBe('allow');
+    expect(evalWith('echo $(unknowncmd); sudo ls', sudoAllowed).decision).toBe('ask');
+  });
+
+  it('a command deny after an ask carries the full result of the deny', () => {
+    const r = eval_('echo $(unknowncmd); sudo ls');
+    expect(r.decision).toBe('deny');
+    expect(r.reason).toBe(eval_('sudo ls').reason);
+    expect(r.rawReason).toContain('sudo');
+    expect(r.details.filter(d => d.decision === 'deny').map(d => d.command)).toEqual(['sudo']);
+  });
+
+  it('a deny after an ask keeps the quotedBacktick flag', () => {
+    const r = eval_('echo $(unknowncmd) "`shutdown now`"');
+    expect(r.decision).toBe('deny');
+    expect(r.quotedBacktick).toBe(true);
+    // Same deny without quoted backticks: the flag must not be constant.
+    const plain = eval_('echo $(unknowncmd) $(shutdown now)');
+    expect(plain.decision).toBe('deny');
+    expect(plain.quotedBacktick).not.toBe(true);
+  });
+
+  it.each([
+    'echo $(unknowncmd) $(cat /etc/hosts)',
+    'echo $(unknowncmd); cat /etc/hosts',
+  ])('a deny after an ask keeps the fromProjectConfig flag: %s', (cmd) => {
+    const denyCat = (fromProject: boolean) => evalWith(cmd, {
+      layers: [
+        { alwaysAllow: [], alwaysDeny: [], rules: [{ command: 'cat', default: 'deny' }], ...(fromProject && { fromProject }) },
+        DEFAULT_CONFIG.layers[0],
+      ],
+    });
+    expect(denyCat(true).decision).toBe('deny');
+    expect(denyCat(true).fromProjectConfig).toBe(true);
+    expect(denyCat(false).decision).toBe('deny');
+    expect(denyCat(false).fromProjectConfig).not.toBe(true);
+  });
+
+  it.each([
+    ['unknowncmd', 'othercmd'],
+    ['othercmd', 'unknowncmd'],
+  ])('reports the first substitution ask: %s before %s', (first, second) => {
+    const r = eval_(`echo $(${first}) $(${second})`);
+    expect(r.decision).toBe('ask');
+    expect(r.reason).toContain(first);
+    expect(r.reason).not.toContain(second);
+  });
+
+  it('the write-scope fence denies a redirect beside a substitution', () => {
+    // Outside /tmp, which the fence allows (see write-scope.test.ts).
+    const realTmp = realpathSync('/tmp');
+    const parent = `${realpathSync(tmpdir())}/`.startsWith(`${realTmp}/`) ? '/var/tmp' : tmpdir();
+    const base = realpathSync(mkdtempSync(join(parent, 'warden-judge-all-')));
+    const [repo, tmp, home, outside] = ['repo', 'tmproot', 'home', 'other-repo'].map(d => join(base, d));
+    try {
+      for (const dir of [join(repo, 'docs', 'dev', 'project-management', 'autopilot'), tmp, home, outside]) {
+        mkdirSync(dir, { recursive: true });
+      }
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('TMPDIR', tmp);
+      vi.stubEnv('CLAUDE_UNATTENDED', '1');
+      vi.stubEnv('_AUTOPILOT_WRITE_SCOPE', '');
+      vi.stubEnv('_AUTOPILOT_WRITE_SCOPE_EXTRA', '');
+      vi.stubEnv('WARDEN_YOLO', '');
+      const judge = (cmd: string) => evaluate(parseCommand(cmd), DEFAULT_CONFIG, 0, repo);
+
+      for (const sub of ['$(date)', '$(unknowncmd)']) {
+        const r = judge(`echo ${sub} > ${join(outside, 'x')}`);
+        expect(r.decision, sub).toBe('deny');
+        expect(r.reason, sub).toContain('BLOCKED: autopilot write-scope fence:');
+        expect(r.reason, sub).toContain(join(outside, 'x'));
+      }
+      expect(judge('echo $(date) > in-scope.txt').decision).toBe('allow');
+      expect(judge('echo $(unknowncmd) > in-scope.txt').decision).toBe('ask');
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it('judges a substitution and a command after an ask with the given cwd', () => {
     const config: WardenConfig = {
       ...structuredClone(DEFAULT_CONFIG),
       targetPolicies: [{ type: 'path', path: '/proj/secret.txt', decision: 'deny', commands: ['rm'] }],
     };
     // Control: the policy denies this substitution when no ask comes before it.
     expect(evaluate(parseCommand('echo $(rm secret.txt)'), config, 0, '/proj').decision).toBe('deny');
-    const parsed = parseCommand('echo $(unknowncmd) $(rm secret.txt)');
-    expect(evaluate(parsed, config, 0, '/proj').decision).toBe('deny');
-    expect(evaluate(parsed, config, 0, '/other').decision).toBe('ask');
+    for (const cmd of ['echo $(unknowncmd) $(rm secret.txt)', 'echo $(unknowncmd); rm secret.txt']) {
+      expect(evaluate(parseCommand(cmd), config, 0, '/proj').decision, cmd).toBe('deny');
+      expect(evaluate(parseCommand(cmd), config, 0, '/other').decision, cmd).toBe('ask');
+    }
   });
 
   it('reports a substitution deny before a command deny', () => {
