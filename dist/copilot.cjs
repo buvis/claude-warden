@@ -4094,7 +4094,13 @@ function scanWordPart(part, result) {
       break;
     case "DoubleQuoted":
     case "LocaleString":
-      for (const child of part.parts) scanWordPart(child, result);
+      for (const child of part.parts) {
+        scanWordPart(child, result);
+        if (child.type === "CommandExpansion" && child.text.startsWith("`")) {
+          result.quotedBacktickCommands ??= [];
+          result.quotedBacktickCommands.push(extractExpansionCommand(child.text));
+        }
+      }
       break;
     case "ParameterExpansion":
       if (part.operand) collectExpansionsFromWord(part.operand, result);
@@ -4330,6 +4336,10 @@ function walkNode(node, result) {
           }
           if (innerResult.hasSubshell) result.hasSubshell = true;
           result.subshellCommands.push(...innerResult.subshellCommands);
+          if (innerResult.quotedBacktickCommands) {
+            result.quotedBacktickCommands ??= [];
+            result.quotedBacktickCommands.push(...innerResult.quotedBacktickCommands);
+          }
           if (innerResult.incomplete) result.incomplete = true;
           if (innerResult.incompleteNodeTypes) {
             result.incompleteNodeTypes ??= [];
@@ -4510,12 +4520,15 @@ function parseCommand(input) {
   const preprocessed = preprocessPathParentheses(input);
   const ast = parse(preprocessed);
   if (ast.errors?.length) {
+    const messages = ast.errors.map((e) => e.message);
+    const unclosedQuotedBacktick = messages.includes("unterminated backtick") && messages.includes("unterminated double quote");
     return {
       commands: [],
       hasSubshell: false,
       subshellCommands: [],
       parseError: true,
-      chainAssignments: /* @__PURE__ */ new Map()
+      chainAssignments: /* @__PURE__ */ new Map(),
+      ...unclosedQuotedBacktick ? { unclosedQuotedBacktick } : {}
     };
   }
   const result = {
@@ -4553,7 +4566,8 @@ function parseCommand(input) {
     parseError: false,
     chainAssignments: result.chainAssignments,
     incomplete: result.incomplete === true,
-    incompleteNodeTypes: result.incompleteNodeTypes
+    incompleteNodeTypes: result.incompleteNodeTypes,
+    ...result.quotedBacktickCommands ? { quotedBacktickCommands: result.quotedBacktickCommands } : {}
   };
 }
 var import_path, import_os, NO_COMMAND_NODE_TYPES, VAR_REF_REGEX, KNOWN_VALUELESS_LONG_FLAGS, KNOWN_VALUE_TAKING_LONG_FLAGS, KNOWN_VALUE_TAKING_SHORT_FLAGS;
@@ -12355,6 +12369,11 @@ var DEFAULT_CONFIG = {
       "unset",
       "sleep",
       "wait",
+      // Control-flow builtins: they only end a loop, a function or the shell itself
+      "break",
+      "continue",
+      "exit",
+      "return",
       "md5",
       "md5sum",
       "sha256sum",
@@ -15630,7 +15649,12 @@ function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false)
     return { decision: "ask", reason: "too many nested commands", details: [] };
   }
   if (parsed.parseError) {
-    return { decision: "ask", reason: "unparseable command", details: [] };
+    return {
+      decision: "ask",
+      reason: "unparseable command",
+      details: [],
+      ...parsed.unclosedQuotedBacktick && { quotedBacktick: true }
+    };
   }
   if (parsed.incomplete) {
     const types = parsed.incompleteNodeTypes;
@@ -15648,11 +15672,14 @@ function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false)
     for (const subCmd of parsed.subshellCommands) {
       const subParsed = parseCommand(subCmd);
       const subResult = evaluate(subParsed, config, depth + 1, cwd, pathTampered);
-      if (subResult.decision === "deny") {
-        return { decision: "deny", reason: `Subshell command: ${subResult.reason}`, details: subResult.details };
-      }
-      if (subResult.decision === "ask") {
-        return { decision: "ask", reason: `Subshell command: ${subResult.reason}`, details: subResult.details };
+      if (subResult.decision !== "allow") {
+        const quotedBacktick = subResult.quotedBacktick || parsed.quotedBacktickCommands?.includes(subCmd);
+        return {
+          decision: subResult.decision,
+          reason: `Subshell command: ${subResult.reason}`,
+          details: subResult.details,
+          ...quotedBacktick && { quotedBacktick }
+        };
       }
     }
   } else if (parsed.hasSubshell && parsed.subshellCommands.length === 0 && config.askOnSubshell) {
@@ -15970,6 +15997,13 @@ async function readStdin(maxSize) {
 // src/copilot.ts
 init_parser2();
 
+// src/post-decision.ts
+var QUOTED_BACKTICK_REASON = "backticks inside double quotes: bash runs that text as a command. For literal backticks use single quotes, or write \\` inside the double quotes. To run a command use $(...).";
+function denyQuotedBacktick(result) {
+  if (!result.quotedBacktick || result.decision === "allow") return result;
+  return { decision: "deny", reason: QUOTED_BACKTICK_REASON, details: [] };
+}
+
 // src/audit.ts
 var import_fs6 = require("fs");
 var MAX_LOG_SIZE = 5 * 1024 * 1024;
@@ -16051,7 +16085,7 @@ async function main() {
     output(decision, "[warden] private-path: bash touches a private root");
     process.exit(0);
   }
-  const result = wardenEvalWithConfig(command, config, input.cwd);
+  const result = denyQuotedBacktick(wardenEvalWithConfig(command, config, input.cwd));
   output(result.decision, `[warden] ${result.reason}`);
   process.exit(0);
 }
