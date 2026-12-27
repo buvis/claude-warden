@@ -11670,12 +11670,12 @@ function walkNode(node, result) {
   switch (node.type) {
     case "Statement": {
       const stmt = node;
+      const before = result.commands.length;
+      walkNode(stmt.command, result);
       for (const r of stmt.redirects) {
         if (r.target) collectExpansionsFromWord(r.target, result);
         if (r.body) collectExpansionsFromWord(r.body, result);
       }
-      const before = result.commands.length;
-      walkNode(stmt.command, result);
       const writes = writeRedirectTargets(stmt.redirects);
       if (writes.length > 0) {
         if (result.commands.length === before) {
@@ -13816,6 +13816,9 @@ var MAX_WORK = 16384;
 var MAX_PARTS = 1024;
 var MAX_TARGET = 4096;
 var MAX_BODY_DEPTH = 16;
+var LIMIT_REASON = "[warden] private-path: too many paths to check against the private roots";
+var OverBudget = class extends Error {
+};
 function expandHome2(root, home) {
   if (!home) return root;
   if (root === "~") return home;
@@ -13862,7 +13865,7 @@ function joinLiteral(cwd, p) {
   if ((0, import_path5.isAbsolute)(p)) return p;
   return cwd.endsWith("/") ? cwd + p : `${cwd}/${p}`;
 }
-function longestExistingAncestorRealpath(litAbsPath, existsCache, hops = 0) {
+function longestExistingAncestorRealpath(litAbsPath, existsCache, budget, hops = 0) {
   const parts = litAbsPath.split("/");
   let i = parts.length;
   let existing = null;
@@ -13886,9 +13889,11 @@ function longestExistingAncestorRealpath(litAbsPath, existsCache, hops = 0) {
       if (!isMissingComponentError(err, missingTail[0])) throw err;
     }
     if (target !== null) {
+      if (budget && !charge(budget, 1)) throw new OverBudget();
       return longestExistingAncestorRealpath(
         [target, ...missingTail.slice(1)].join("/"),
         existsCache,
+        budget,
         hops + 1
       );
     }
@@ -13901,16 +13906,16 @@ function isMissingComponentError(err, component) {
   if (code === "ENAMETOOLONG") return component !== void 0 && Buffer.byteLength(component) > 255;
   return false;
 }
-function classifyPath(candidate, cwd, config, env, classifyCache, existsCache) {
+function classifyPath(candidate, cwd, config, env, classifyCache, existsCache, budget) {
   if (config.roots.length === 0) return "outside";
   const key = `${cwd}\0${candidate}`;
   const cached = classifyCache?.get(key);
   if (cached !== void 0) return cached;
-  const result = classifyPathUncached(candidate, cwd, config, env, existsCache);
+  const result = classifyPathUncached(candidate, cwd, config, env, existsCache, budget);
   classifyCache?.set(key, result);
   return result;
 }
-function classifyPathUncached(candidate, cwd, config, env, existsCache) {
+function classifyPathUncached(candidate, cwd, config, env, existsCache, budget) {
   const expanded = expandHome2(candidate, env.HOME);
   if (expanded.startsWith("~")) return "inside";
   const abs = (0, import_path5.resolve)(cwd, expanded);
@@ -13919,7 +13924,7 @@ function classifyPathUncached(candidate, cwd, config, env, existsCache) {
   try {
     real = import_fs3.realpathSync.native(litAbs);
   } catch {
-    real = longestExistingAncestorRealpath(litAbs, existsCache);
+    real = longestExistingAncestorRealpath(litAbs, existsCache, budget);
   }
   const forms = [abs, real];
   const { roots, lengths, above } = rootIndexOf(config);
@@ -14020,8 +14025,8 @@ function operandsOf(cmd) {
   const inputs = cmd.command === "luac" && cmd.readOnlyCheck ? cmd.readOnlyCheck.files : cmd.args;
   return { flagValues, redirects, operands: [...inputs, ...flagValues, ...redirects] };
 }
-function recursiveHit(cmd, cwd, flagValues, config, env, classifyCache, existsCache) {
-  const cls = (p) => classifyPath(p, cwd, config, env, classifyCache, existsCache);
+function recursiveHit(cmd, cwd, flagValues, config, env, classifyCache, existsCache, budget) {
+  const cls = (p) => classifyPath(p, cwd, config, env, classifyCache, existsCache, budget);
   if ([...cmd.args, ...flagValues].some((a) => cls(a) === "above")) return true;
   const name = (0, import_path5.basename)(cmd.command);
   let hasPathArg;
@@ -14029,7 +14034,7 @@ function recursiveHit(cmd, cwd, flagValues, config, env, classifyCache, existsCa
     const { roots, base: searchBase, certain } = parseSearchOperands(name, cmd.args);
     if (searchBase !== void 0 && cls(searchBase) !== "outside") return true;
     const rootCwd = searchBase === void 0 ? cwd : joinLiteral(cwd, expandHome2(searchBase, env.HOME));
-    if (roots.some((r) => classifyPath(r, rootCwd, config, env, classifyCache, existsCache) !== "outside")) return true;
+    if (roots.some((r) => classifyPath(r, rootCwd, config, env, classifyCache, existsCache, budget) !== "outside")) return true;
     hasPathArg = certain && (roots.length > 0 || searchBase !== void 0);
   } else {
     hasPathArg = listingOperands(name, cmd.args).some((a) => exists((0, import_path5.resolve)(cwd, expandHome2(a, env.HOME)), existsCache));
@@ -14043,14 +14048,14 @@ function commandRuleHit(cmd, config) {
   const sub = cmd.args[index];
   return sub === void 0 || !(rule.allowSubcommands ?? []).includes(sub);
 }
-function singleCommandHit(cmd, base, config, env, classifyCache, existsCache) {
+function singleCommandHit(cmd, base, config, env, classifyCache, existsCache, budget) {
   if (cmd.command === "warden" && isProbe(cmd.args)) {
     const inner = makeCommand(cmd.args[2], cmd.args.slice(3));
-    if (inner.command === "warden" || singleCommandHit(inner, base, config, env, classifyCache, existsCache)) return true;
+    if (inner.command === "warden" || singleCommandHit(inner, base, config, env, classifyCache, existsCache, budget)) return true;
   }
   const unknownBase = base === null && config.roots.length > 0;
   const cwd = base ?? "/";
-  const cls = (p) => classifyPath(p, cwd, config, env, classifyCache, existsCache);
+  const cls = (p) => classifyPath(p, cwd, config, env, classifyCache, existsCache, budget);
   if (cmd.originalPath?.includes("/") && cls(cmd.originalPath) === "inside") return true;
   const { flagValues, redirects, operands: operands2 } = operandsOf(cmd);
   if (cmd.localRsync?.paths.some((p) => unknownBase || cls(p) === "above")) return true;
@@ -14066,7 +14071,7 @@ function singleCommandHit(cmd, base, config, env, classifyCache, existsCache) {
   }
   if (operands2.some((p) => cls(p) === "inside")) return true;
   if (cmd.readOnlyCheck?.kind === "formatCheck" && cmd.readOnlyCheck.files.some((file) => cls(file) === "above")) return true;
-  if (config.roots.length > 0 && isRecursive(cmd) && recursiveHit(cmd, cwd, flagValues, config, env, classifyCache, existsCache)) return true;
+  if (config.roots.length > 0 && isRecursive(cmd) && recursiveHit(cmd, cwd, flagValues, config, env, classifyCache, existsCache, budget)) return true;
   return commandRuleHit(cmd, config);
 }
 function charge(budget, n) {
@@ -14137,9 +14142,14 @@ function chargeCommand(cmd, d, budget) {
   }
   return sizes.every((s) => charge(budget, (recursive ? 2 : 1) * d * (1 + depthCost(budget.parts + s.parts + maxParts, budget.chars + s.chars + maxChars))));
 }
+function parseOnce(text, cache) {
+  let parsed = cache.get(text);
+  if (!parsed) cache.set(text, parsed = parseCommand(text));
+  return parsed;
+}
 function bodyKind(text, bases, config, env, budget) {
   if (!charge(budget, 1 + Math.floor(text.length / 1024))) return "limit";
-  const body = parseCommand(text);
+  const body = parseOnce(text, budget.bodies);
   for (const base of bases) {
     const cost = 25 + depthCost(budget.parts, budget.chars) + Math.floor(body.commands.length / 64);
     if (!charge(budget, cost)) return "limit";
@@ -14161,7 +14171,7 @@ function walk(parsed, cwd, config, env, budget) {
     if (counts[i] > MAX_BASES || !chargeCommand(cmd, counts[i], budget)) return "limit";
     const passed = distinct.slice(0, counts[i]);
     for (const base of passed) {
-      if (singleCommandHit(cmd, base, config, env, classifyCache, existsCache)) return "touch";
+      if (singleCommandHit(cmd, base, config, env, classifyCache, existsCache, budget)) return "touch";
     }
     const text = probeShellText(cmd);
     if (text === void 0) continue;
@@ -14185,7 +14195,7 @@ function leavesUnknownDirectory(cmd) {
   if (arg === "-" || /^~[^/]/.test(arg)) return true;
   return /[$`]/.test(arg.replace(/^(\$HOME|\$\{HOME\})(?=\/|$)/, ""));
 }
-function walkCommandRules(parsed, cwd, config, env, depth = 0) {
+function walkCommandRules(parsed, cwd, config, env, bodies = /* @__PURE__ */ new Map(), depth = 0) {
   if (depth > MAX_BODY_DEPTH) return "limit";
   if (parsed.parseError) return "touch";
   let unknown = false;
@@ -14194,19 +14204,26 @@ function walkCommandRules(parsed, cwd, config, env, depth = 0) {
     const text = probeShellText(cmd);
     if (text !== void 0) {
       if (unknown) return "touch";
-      const kind = walkCommandRules(parseCommand(text), cwd, config, env, depth + 1);
+      const kind = walkCommandRules(parseOnce(text, bodies), cwd, config, env, bodies, depth + 1);
       if (kind !== "none") return kind;
     }
     unknown ||= leavesUnknownDirectory(cmd);
   }
   for (const text of parsed.subshellCommands) {
-    const kind = walkCommandRules(parseCommand(text), cwd, config, env, depth + 1);
+    const kind = walkCommandRules(parseOnce(text, bodies), cwd, config, env, bodies, depth + 1);
     if (kind !== "none") return kind;
   }
   return "none";
 }
 function privateHitKind(parsed, cwd, config, env) {
-  if (config.roots.length > 0) return walk(parsed, cwd, config, env, { used: 0, parts: 0, chars: 0 });
+  if (config.roots.length > 0) {
+    try {
+      return walk(parsed, cwd, config, env, { used: 0, parts: 0, chars: 0, bodies: /* @__PURE__ */ new Map() });
+    } catch (err) {
+      if (err instanceof OverBudget) return "limit";
+      throw err;
+    }
+  }
   return config.commands.length > 0 ? walkCommandRules(parsed, cwd, config, env) : "none";
 }
 function privateDecision(host, env, bypassPermissions = false) {
@@ -17265,7 +17282,7 @@ async function main() {
       call: null,
       decision
     });
-    output(decision, kind === "limit" ? "[warden] private-path: too many paths to check against the private roots" : "[warden] private-path: bash touches a private root");
+    output(decision, kind === "limit" ? LIMIT_REASON : "[warden] private-path: bash touches a private root");
     process.exit(0);
   }
   let result = wardenEvalWithConfig(command, config, input.cwd);

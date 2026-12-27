@@ -11674,12 +11674,12 @@ function walkNode(node, result) {
   switch (node.type) {
     case "Statement": {
       const stmt = node;
+      const before = result.commands.length;
+      walkNode(stmt.command, result);
       for (const r of stmt.redirects) {
         if (r.target) collectExpansionsFromWord(r.target, result);
         if (r.body) collectExpansionsFromWord(r.body, result);
       }
-      const before = result.commands.length;
-      walkNode(stmt.command, result);
       const writes = writeRedirectTargets(stmt.redirects);
       if (writes.length > 0) {
         if (result.commands.length === before) {
