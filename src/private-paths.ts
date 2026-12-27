@@ -354,7 +354,9 @@ function singleCommandHit(
     .filter(a => a.startsWith('-') && a.includes('='))
     .map(a => a.slice(a.indexOf('=') + 1));
   const redirects = [...(cmd.writeRedirects ?? []), ...(cmd.readRedirects ?? [])];
-  const operands = [...cmd.args, ...flagValues, ...redirects];
+  // luac -p (also with -l) reads luac.out when no file is named.
+  const inputs = cmd.command === 'luac' && cmd.readOnlyCheck ? cmd.readOnlyCheck.files : cmd.args;
+  const operands = [...inputs, ...flagValues, ...redirects];
   if (unknownBase) {
     // A recursive search from an unknown directory may descend into a root.
     if (isRecursive(cmd)) return true;
@@ -370,8 +372,6 @@ function singleCommandHit(
     }
   }
   if (operands.some(p => cls(p) === 'inside')) return true;
-  // luac -p can read a default file with no path in argv.
-  if (cmd.command === 'luac' && cmd.args.length === 1 && cmd.readOnlyCheck?.files.some(file => cls(file) === 'inside')) return true;
   // Both formatters walk directory arguments recursively.
   if (cmd.readOnlyCheck?.kind === 'formatCheck' && cmd.readOnlyCheck.files.some(file => cls(file) === 'above')) return true;
 

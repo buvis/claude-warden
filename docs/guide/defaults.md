@@ -301,15 +301,20 @@ These commands have argument-aware rules. The **default** column shows what happ
 
 | Command | What it checks |
 |---|---|
-| `php -n -l app.php` | PHP syntax with configuration files disabled |
-| `luac -p init.lua` | Lua syntax without writing bytecode. Use `-` for standard input. With no file, Lua checks `luac.out`. |
-| `gofmt -l .`, `shfmt -l scripts/` | Files that need formatting |
-| `gofmt -d app.go`, `shfmt -d check.sh` | Formatting differences |
-| `pmset -g batt` | Battery status on macOS |
+| `dash -o noexec script.sh` | Shell syntax, equivalent to `dash -n` |
+| `php -n -l app.php`, `php -n --syntax-check app.php` | PHP syntax with configuration files disabled |
+| `php -n -m`, `php -n --ini` | PHP modules or configuration file names |
+| `luac -p init.lua` | Lua syntax. Add `-l` or `-l -l` after `-p` to list bytecode without writing it. Use `-` for standard input. With no file, Lua reads `luac.out`. |
+| `luac -v`, `shfmt --version` | Tool version, with no other arguments |
+| `gofmt app.go` | Preview formatting. Combine `-l`, `-d`, `-s` and `-e` to list files, show differences, simplify code or report all errors. |
+| `shfmt check.sh` | Preview formatting. Combine `-l` or `--list`, `-d` or `--diff`, `--find`, `-s`, `-i N` and `-ln dialect`. |
+| `pmset -g` | Current macOS power settings. Optionally add one of `batt`, `ps`, `live`, `cap`, `custom`, `sched`, `therm` or `assertions`. |
 
-Use the flags shown, followed by literal local paths. Extra flags, globs and
-variables fall outside these exceptions. Warden still checks private paths,
-output redirects, shell expansions and the other commands in a pipeline.
+Put formatter flags before literal local paths. Both formatters also accept
+standard input. For `shfmt`, use a nonnegative integer for the indentation
+and one of `auto`, `bash`, `posix`, `sh`, `mksh`, `bats` or `zsh` for the dialect.
+Write flags, profiling, globs and variables fall outside these exceptions.
+Warden still checks private paths, redirects and other commands in a pipeline.
 
 ### Dangerous environment variables
 

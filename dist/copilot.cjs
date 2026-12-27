@@ -11030,36 +11030,85 @@ var SHELL_INTERPRETERS = /* @__PURE__ */ new Set([
   "mksh",
   "ash"
 ]);
+var SHFMT_DIALECTS = /* @__PURE__ */ new Set([
+  "auto",
+  "bash",
+  "posix",
+  "sh",
+  "mksh",
+  "bats",
+  "zsh"
+]);
 function parseShellSyntaxCheck(cmd) {
   if (cmd.command !== "sh" && cmd.command !== "bash" && cmd.command !== "dash") return;
-  const [first, second] = cmd.args;
+  const args = cmd.command === "dash" && cmd.args[0] === "-o" && cmd.args[1] === "noexec" ? ["-n", ...cmd.args.slice(2)] : cmd.args;
+  const [first, second] = args;
   if (first !== "-n" && first !== "-nc" && first !== "-cn") return;
   const inline = first !== "-n" || second === "-c";
   const index = first === "-n" && second === "-c" ? 2 : 1;
-  const terminated = cmd.args[index] === "--";
-  const operand = cmd.args[terminated ? index + 1 : index];
+  const terminated = args[index] === "--";
+  const operand = args[terminated ? index + 1 : index];
   if (inline && operand === void 0) return;
   if (!terminated && operand && operand !== "-" && /^[-+$`*?[{]/.test(operand)) return;
   return { kind: "shellSyntaxCheck", files: inline || !operand || operand === "-" ? [] : [operand] };
 }
 
 // src/read-only-checks.ts
+var POWER_QUERIES = /* @__PURE__ */ new Set(["live", "cap", "custom", "sched", "therm", "assertions"]);
+var GO_FLAGS = /* @__PURE__ */ new Set(["-l", "-d", "-s", "-e"]);
+var SH_FLAGS = /* @__PURE__ */ new Set(["-l", "-d", "-s", "--list", "--diff", "--find"]);
+function checkFiles(kind, files) {
+  for (const file of files) {
+    if (!file || file.startsWith("-") || /[$`*?[{]/.test(file) || file.includes("://")) return;
+  }
+  return { kind, files };
+}
+function parseFormatCheck({ command, args }) {
+  const shell = command === "shfmt";
+  const flags2 = shell ? SH_FLAGS : GO_FLAGS;
+  let i = 0;
+  while (i < args.length) {
+    const arg = args[i];
+    if (flags2.has(arg)) i++;
+    else if (shell && arg === "-i" && /^\d+$/.test(args[i + 1] ?? "")) i += 2;
+    else if (shell && arg === "-ln" && SHFMT_DIALECTS.has(args[i + 1])) i += 2;
+    else break;
+  }
+  if (shell && args[i] === "-" && i === args.length - 1) return { kind: "formatCheck", files: [] };
+  return checkFiles("formatCheck", args.slice(i));
+}
+function parseLuaCheck(args) {
+  if (args.length === 1 && args[0] === "-v") return { kind: "toolInfo", files: [] };
+  if (args[0] !== "-p") return;
+  let i = 1;
+  while (i <= 2 && args[i] === "-l") i++;
+  const files = i === args.length ? ["luac.out"] : args.slice(i).filter((file) => file !== "-");
+  return checkFiles(i === 1 ? "syntaxCheck" : "bytecodeListing", files);
+}
 function parseReadOnlyCheck(cmd) {
   const { command, args } = cmd;
   const [first, second] = args;
-  if (command === "pmset" && args.length === 2 && first === "-g" && second === "batt") {
-    return { kind: "batteryStatus", files: [] };
+  switch (command) {
+    case "pmset":
+      if (first !== "-g" || args.length > 2) return;
+      if (second === "batt" || second === "ps") return { kind: "batteryStatus", files: [] };
+      if (args.length === 1 || POWER_QUERIES.has(second)) return { kind: "powerStatus", files: [] };
+      return;
+    case "php":
+      if (first !== "-n") return;
+      if (args.length === 2 && (second === "-m" || second === "--ini")) return { kind: "toolInfo", files: [] };
+      if (second === "-l" || second === "--syntax-check") return checkFiles("syntaxCheck", args.slice(2));
+      return;
+    case "luac":
+      return parseLuaCheck(args);
+    case "shfmt":
+      if (args.length === 1 && first === "--version") return { kind: "toolInfo", files: [] };
+      return parseFormatCheck(cmd);
+    case "gofmt":
+      return parseFormatCheck(cmd);
+    default:
+      return parseShellSyntaxCheck(cmd);
   }
-  const php = command === "php" && first === "-n" && second === "-l";
-  const lua = command === "luac" && first === "-p";
-  const format = (command === "gofmt" || command === "shfmt") && (first === "-l" || first === "-d");
-  if (!php && !lua && !format) return parseShellSyntaxCheck(cmd);
-  const files = lua && args.length === 1 ? ["luac.out"] : args.slice(php ? 2 : 1);
-  for (const file of files) {
-    if (lua && file === "-") continue;
-    if (!file || file.startsWith("-") || /[$`*?[{]/.test(file) || file.includes("://")) return;
-  }
-  return { kind: format ? "formatCheck" : "syntaxCheck", files };
 }
 
 // src/args.ts
@@ -13853,7 +13902,8 @@ function singleCommandHit(cmd, base, config, env, classifyCache, existsCache) {
   if (cmd.originalPath?.includes("/") && cls(cmd.originalPath) === "inside") return true;
   const flagValues = cmd.args.filter((a) => a.startsWith("-") && a.includes("=")).map((a) => a.slice(a.indexOf("=") + 1));
   const redirects = [...cmd.writeRedirects ?? [], ...cmd.readRedirects ?? []];
-  const operands2 = [...cmd.args, ...flagValues, ...redirects];
+  const inputs = cmd.command === "luac" && cmd.readOnlyCheck ? cmd.readOnlyCheck.files : cmd.args;
+  const operands2 = [...inputs, ...flagValues, ...redirects];
   if (unknownBase) {
     if (isRecursive(cmd)) return true;
     if (cmd.originalPath && !PATH_LIKE.test(cmd.originalPath)) return true;
@@ -13865,7 +13915,6 @@ function singleCommandHit(cmd, base, config, env, classifyCache, existsCache) {
     }
   }
   if (operands2.some((p) => cls(p) === "inside")) return true;
-  if (cmd.command === "luac" && cmd.args.length === 1 && cmd.readOnlyCheck?.files.some((file) => cls(file) === "inside")) return true;
   if (cmd.readOnlyCheck?.kind === "formatCheck" && cmd.readOnlyCheck.files.some((file) => cls(file) === "above")) return true;
   if (isRecursive(cmd)) {
     if ([...cmd.args, ...flagValues].some((a) => cls(a) === "above")) return true;
@@ -16412,7 +16461,10 @@ var CHECK_REASONS = {
   shellSyntaxCheck: "shell syntax check",
   syntaxCheck: "syntax check",
   formatCheck: "format check",
-  batteryStatus: "battery status"
+  batteryStatus: "battery status",
+  powerStatus: "power settings and status",
+  toolInfo: "tool information",
+  bytecodeListing: "bytecode listing without writing a file"
 };
 var readOnlyCheckLayer = ({ cmd, config, pathTampered }) => {
   if (!cmd.readOnlyCheck || pathTampered || cmd.resolvedFrom) return null;

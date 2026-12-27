@@ -5,7 +5,7 @@
 ### Added
 
 - **defaults**: allow `man` without prompting; it still asks for a custom pager, browser or config file, including one set through `MANPAGER` or `MANOPT`
-- **evaluator**: allow `dash -n`, `php -n -l`, `luac -p`, `gofmt` and `shfmt` with `-l` or `-d`, and `pmset -g batt` without prompting
+- **evaluator**: allow syntax checks and read-only queries with `dash`, `php -n` and `luac`, formatting previews with `gofmt` and `shfmt`, and selected `pmset -g` queries without prompting
 - **processes**: show target names, ages, parents and signals in kill prompts, allow literal `kill -0` checks, and stop disposable commands automatically with `warden probe`
 
 ### Changed
