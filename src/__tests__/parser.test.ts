@@ -943,6 +943,7 @@ describe('heredoc field', () => {
 describe('walkNode incomplete signal', () => {
   function freshResult(): WalkResult {
     return {
+      copies: { used: 0 },
       commands: [],
       hasSubshell: false,
       subshellCommands: [],

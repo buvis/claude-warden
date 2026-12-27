@@ -30,6 +30,7 @@
 - **package**: ship the slash commands in the npm package
 - **parser**: refuse command nesting deeper than 200 levels before parsing, and deny fatal errors when running unattended
 - **parser**: a too-deep command is now denied, not allowed or passed through, under session yolo, `bypassPermissions`, and `WARDEN_YOLO`; the depth cap now survives a nested `<shell> -c "..."` body and a wrapped-runner (xargs, timeout, and similar) shell body, and an unquoted `#` comment's brackets no longer count toward the depth cap
+- **parser**: a command whose outer redirects or variable prefixes would be copied onto inner commands more than 16384 times is refused instead of crashing the hook
 - **parser**: a command substitution inside an env-prefixed `sh -c` body with no command of its own is now evaluated
 - **private-paths**: after a directory change warden cannot follow, a bare file name given to a file-reading command (cat, head, grep and others) now asks
 - **suggest**: the `/warden:allow` and `warden suggest` "allow one subcommand" snippets no longer write `default: ask` for a built-in-ruled command, since that now capped every built-in allow pattern of that command; delete any `default: ask` line from a rule pasted from an earlier version of these snippets

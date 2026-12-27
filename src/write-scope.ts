@@ -106,22 +106,26 @@ function expandHome(p: string, env: NodeJS.ProcessEnv): string {
   return p;
 }
 
+/** Links one path may pass, as in the Linux kernel; no kernel opens a path with more. */
+const MAX_LINKS = 40;
+
 /**
  * os.path.realpath, in TypeScript: resolve every symlink component, following
  * even a dangling leaf symlink, and tolerate missing tail components (they are
  * appended literally). Node's fs.realpathSync throws on a missing or dangling
  * path, which would hand a symlinked escape back as an in-scope literal.
  */
-export function realpathLenient(p: string, hops = 0): string {
-  if (hops > 40) return resolve(p); // symlink loop: stop, mirror realpath's ELOOP give-up
+export function realpathLenient(p: string, links: { followed: number } = { followed: 0 }): string {
   const abs = resolve(p);
+  if (links.followed > MAX_LINKS) return abs; // too many links: stop, mirror realpath's ELOOP give-up
   const parent = dirname(abs);
   const base = basename(abs);
-  // `hops` tracks only actual symlink dereferences below, not ancestor-directory
+  // `links` counts the symlinks followed in the whole call, not ancestor-directory
   // recursion depth - a `seen`-path set would wrongly treat the second, unrelated
   // resolution of the same ancestor symlink (once for the original path, once
   // more after following a sibling symlink target under it) as a cycle.
-  const realParent = parent === abs ? abs : realpathLenient(parent, hops);
+  const realParent = parent === abs ? abs : realpathLenient(parent, links);
+  if (links.followed > MAX_LINKS) return abs;
   const full = join(realParent, base);
   let link: string;
   try {
@@ -131,7 +135,9 @@ export function realpathLenient(p: string, hops = 0): string {
     return full; // missing component: append literally, like os.path.realpath
   }
   const target = isAbsolute(link) ? link : join(realParent, link);
-  return realpathLenient(target, hops + 1);
+  links.followed++;
+  const real = realpathLenient(target, links);
+  return links.followed > MAX_LINKS ? abs : real;
 }
 
 function isDir(p: string): boolean {
@@ -310,6 +316,8 @@ export function writeTargets(cmd: ParsedCommand): string[] {
   return targets;
 }
 
+type AssignmentLookup = Pick<Map<string, ChainAssignment>, 'get'>;
+
 /**
  * Expand `$VAR`/`${VAR}` from in-command assignments first (a chain-local
  * `TMPDIR=/x` shadows the environment), then the environment. Returns null when
@@ -319,7 +327,7 @@ export function writeTargets(cmd: ParsedCommand): string[] {
 export function expandVars(
   word: string,
   env: NodeJS.ProcessEnv,
-  assignments: Map<string, ChainAssignment>,
+  assignments: AssignmentLookup,
 ): string | null {
   let unresolved = false;
   const lookup = (name: string): string | undefined => {
@@ -371,11 +379,15 @@ function resolveTarget(
   target: string,
   base: string | null,
   env: NodeJS.ProcessEnv,
-  assignments: Map<string, ChainAssignment>,
+  assignments: AssignmentLookup,
 ): string | null {
   const expanded = expandVars(target, env, assignments);
-  if (expanded === null) return null;
-  const homed = expandHome(expanded, env);
+  return expanded === null ? null : resolveWord(expanded, base, env);
+}
+
+/** `resolveTarget` for a word whose variables are already expanded. */
+function resolveWord(word: string, base: string | null, env: NodeJS.ProcessEnv): string | null {
+  const homed = expandHome(word, env);
   if (homed.startsWith('~')) return null; // ~user: bash expands it, warden cannot
   if (isAbsolute(homed)) return realpathLenient(homed);
   if (base === null) return null; // relative target after an unfollowable cd
@@ -398,6 +410,17 @@ export function assignmentsBefore(
     if (a) inForce.set(name, a);
   }
   return inForce;
+}
+
+/** `assignmentsBefore` for one name at a time, without building a map. */
+function assignmentLookup(assignments: Map<string, ChainAssignment>, index: number): AssignmentLookup {
+  return {
+    get(name) {
+      let a = assignments.get(name);
+      while (a && (a.from ?? 0) > index) a = a.earlier;
+      return a;
+    },
+  };
 }
 
 /**
@@ -435,8 +458,7 @@ export function cdChainBases(
       } else if (arg === undefined || arg === '-') {
         base = null; // `cd -`/`pushd` with no dir: cannot follow the destination
       } else {
-        // resolveTarget reads the map only for a `$` target: skip the per-cd rebuild otherwise.
-        base = resolveTarget(arg, base, env, arg.includes('$') ? assignmentsBefore(assignments, i) : assignments);
+        base = resolveTarget(arg, base, env, assignmentLookup(assignments, i));
       }
       if (!seen.has(base)) {
         seen.add(base);
@@ -468,6 +490,8 @@ export function writeScopeBreach(
   assignments: Map<string, ChainAssignment> = new Map(),
 ): string | null {
   const bases = cdChainBases(commands, cwd, env, assignments);
+  // A compound's redirect is copied onto each inner command: resolve it once per directory.
+  const resolvedTargets = new Map<string, string | null>();
   for (let i = 0; i < commands.length; i++) {
     const cmd = commands[i];
     // A directory-change command owns no write target: its own redirect is
@@ -482,7 +506,14 @@ export function writeScopeBreach(
     }
     for (const target of writeTargets(cmd)) {
       if (roots.length === 0) return NO_SCOPE_REASON;
-      const resolved = resolveTarget(target, base, env, assignmentsBefore(assignments, i));
+      const word = expandVars(target, env, assignmentLookup(assignments, i));
+      if (word === null) return unresolvableReason(target, cmd.command, roots);
+      const key = (base ?? '') + '\0' + word;
+      let resolved = resolvedTargets.get(key);
+      if (resolved === undefined) {
+        resolved = resolveWord(word, base, env);
+        resolvedTargets.set(key, resolved);
+      }
       if (resolved === null) return unresolvableReason(target, cmd.command, roots);
       if (resolved.startsWith('/dev/')) continue; // /dev/null, /dev/stderr: not files
       if (!roots.some(root => isInside(resolved, root))) return breachReason(resolved, roots);

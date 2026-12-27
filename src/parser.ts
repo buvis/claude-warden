@@ -20,7 +20,14 @@ import {
 } from './redirects';
 import type { ParsedCommand, ParseResult, ChainAssignment } from './types';
 
+/** Entries copied from outer redirects and env prefixes onto inner commands in
+ * one parse, nested `<shell> -c` bodies included, before the input is refused. */
+const MAX_COPIES = 16384;
+
+interface CopyCount { used: number }
+
 export interface WalkResult {
+  copies: CopyCount;
   commands: ParsedCommand[];
   hasSubshell: boolean;
   subshellCommands: string[];
@@ -419,9 +426,29 @@ function hasArithmeticCommandSub(expr: ArithmeticExpression | undefined): boolea
   }
 }
 
+/** Call before building an array of `n` entries for an inner command: the
+ * RangeError makes parseCommand refuse the input before memory is used for it. */
+function countCopies(result: WalkResult, n: number): void {
+  result.copies.used += n;
+  if (result.copies.used > MAX_COPIES) throw new RangeError('too many redirect or prefix copies');
+}
+
+/** The nameless command that carries redirects without a command of their own. */
+function redirectCommand(writes: string[], reads: string[]): ParsedCommand | null {
+  if (writes.length === 0 && reads.length === 0) return null;
+  const cmd: ParsedCommand = {
+    command: '', originalCommand: '', args: [], envPrefixes: [],
+    raw: [...writes, ...reads].join(' '),
+  };
+  if (writes.length > 0) cmd.writeRedirects = writes;
+  if (reads.length > 0) cmd.readRedirects = reads;
+  return cmd;
+}
+
 /** Merge what a `<shell> -c` body holds besides its commands. `offset` is the
  * number of outer commands before the body, so the owner indexes stay right. */
 function mergeShellBody(inner: ParseResult, offset: number, result: WalkResult): void {
+  if (inner.tooDeep) result.tooDeep = true;
   if (inner.hasSubshell) result.hasSubshell = true;
   result.subshellCommands.push(...inner.subshellCommands);
   if (inner.subshellIndexes) {
@@ -462,14 +489,14 @@ export function walkNode(node: Node, result: WalkResult): void {
       const writes = writeRedirectTargets(stmt.redirects);
       if (writes.length > 0) {
         if (result.commands.length === before) {
-          result.commands.push({
-            command: '', originalCommand: '', args: [], envPrefixes: [],
-            raw: writes.join(' '), writeRedirects: writes,
-          });
+          const bare = redirectCommand(writes, []);
+          if (bare) result.commands.push(bare);
         } else {
           for (let i = before; i < result.commands.length; i++) {
             const cmd = result.commands[i];
-            cmd.writeRedirects = [...(cmd.writeRedirects ?? []), ...writes];
+            const own = cmd.writeRedirects ?? [];
+            countCopies(result, own.length + writes.length);
+            cmd.writeRedirects = [...own, ...writes];
           }
         }
       }
@@ -478,7 +505,9 @@ export function walkNode(node: Node, result: WalkResult): void {
       if (reads.length > 0) {
         for (let i = before; i < result.commands.length; i++) {
           const cmd = result.commands[i];
-          cmd.readRedirects = [...(cmd.readRedirects ?? []), ...reads];
+          const own = cmd.readRedirects ?? [];
+          countCopies(result, own.length + reads.length);
+          cmd.readRedirects = [...own, ...reads];
         }
       }
       break;
@@ -519,17 +548,8 @@ export function walkNode(node: Node, result: WalkResult): void {
         // carrying the write targets so the write-scope fence can judge them;
         // without this a bare redirect parsed to zero commands and evaluated as
         // "Empty command: allow".
-        const bareWrites = writeRedirectTargets(cmd.redirects);
-        const bareReads = readRedirectTargets(cmd.redirects);
-        if (bareWrites.length > 0 || bareReads.length > 0) {
-          const synthetic: ParsedCommand = {
-            command: '', originalCommand: '', args: [], envPrefixes: [],
-            raw: [...bareWrites, ...bareReads].join(' '),
-          };
-          if (bareWrites.length > 0) synthetic.writeRedirects = bareWrites;
-          if (bareReads.length > 0) synthetic.readRedirects = bareReads;
-          result.commands.push(synthetic);
-        }
+        const synthetic = redirectCommand(writeRedirectTargets(cmd.redirects), readRedirectTargets(cmd.redirects));
+        if (synthetic) result.commands.push(synthetic);
         break;
       }
 
@@ -545,7 +565,7 @@ export function walkNode(node: Node, result: WalkResult): void {
         ? findShellCommandStringIndex(parsed.args)
         : -1;
       if (cmdStringIndex !== -1 && cmdStringIndex < parsed.args.length) {
-        const innerResult = parseCommand(parsed.args[cmdStringIndex]);
+        const innerResult = parseCommand(parsed.args[cmdStringIndex], result.copies);
         const offset = result.commands.length;
         if (innerResult.parseError) {
           if (innerResult.tooDeep) result.tooDeep = true;
@@ -562,10 +582,10 @@ export function walkNode(node: Node, result: WalkResult): void {
         } else {
           if (parsed.envPrefixes.length > 0) {
             result.commands.push(
-              ...innerResult.commands.map(cmd => ({
-                ...cmd,
-                envPrefixes: [...parsed.envPrefixes, ...cmd.envPrefixes],
-              })),
+              ...innerResult.commands.map(cmd => {
+                countCopies(result, parsed.envPrefixes.length + cmd.envPrefixes.length);
+                return { ...cmd, envPrefixes: [...parsed.envPrefixes, ...cmd.envPrefixes] };
+              }),
             );
           } else {
             result.commands.push(...innerResult.commands);
@@ -834,7 +854,7 @@ export function parseProbeShell(cmd: ParsedCommand): ParseResult | undefined {
   if (text !== undefined) return parseCommand(text);
 }
 
-export function parseCommand(input: string): ParseResult {
+export function parseCommand(input: string, copies: CopyCount = { used: 0 }): ParseResult {
   if (!input || !input.trim()) {
     return {
       commands: [],
@@ -875,6 +895,7 @@ export function parseCommand(input: string): ParseResult {
   }
 
   const result: WalkResult = {
+    copies,
     commands: [],
     hasSubshell: false,
     subshellCommands: [],
@@ -891,17 +912,8 @@ export function parseCommand(input: string): ParseResult {
       // file the shell would truncate/create.
       if (result.commands.length === before && typeof stmt.pos === 'number' && typeof stmt.end === 'number') {
         const slice = preprocessed.slice(stmt.pos, stmt.end);
-        const bareWrites = bareRedirectTargets(slice);
-        const bareReads = bareReadRedirectTargets(slice);
-        if (bareWrites.length > 0 || bareReads.length > 0) {
-          const synthetic: ParsedCommand = {
-            command: '', originalCommand: '', args: [], envPrefixes: [],
-            raw: [...bareWrites, ...bareReads].join(' '),
-          };
-          if (bareWrites.length > 0) synthetic.writeRedirects = bareWrites;
-          if (bareReads.length > 0) synthetic.readRedirects = bareReads;
-          result.commands.push(synthetic);
-        }
+        const synthetic = redirectCommand(bareRedirectTargets(slice), bareReadRedirectTargets(slice));
+        if (synthetic) result.commands.push(synthetic);
       }
     }
   } catch (err) {
