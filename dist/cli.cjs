@@ -29,10 +29,10 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   mod
 ));
 
-// node_modules/.pnpm/unbash@2.2.0/node_modules/unbash/dist/chars.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/unbash@2.2.0/node_modules/unbash/dist/chars.js
 var CH_TAB, CH_NL, CH_SPACE, CH_BANG, CH_DQUOTE, CH_HASH, CH_DOLLAR, CH_PERCENT, CH_AMP, CH_SQUOTE, CH_LPAREN, CH_RPAREN, CH_STAR, CH_PLUS, CH_COMMA, CH_DASH, CH_SLASH, CH_0, CH_9, CH_COLON, CH_SEMI, CH_LT, CH_EQ, CH_GT, CH_QUESTION, CH_AT, CH_A, CH_Z, CH_LBRACKET, CH_BACKSLASH, CH_RBRACKET, CH_CARET, CH_UNDERSCORE, CH_BACKTICK, CH_a, CH_z, CH_LBRACE, CH_PIPE, CH_RBRACE, CH_TILDE;
 var init_chars = __esm({
-  "node_modules/.pnpm/unbash@2.2.0/node_modules/unbash/dist/chars.js"() {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/unbash@2.2.0/node_modules/unbash/dist/chars.js"() {
     "use strict";
     CH_TAB = 9;
     CH_NL = 10;
@@ -77,7 +77,7 @@ var init_chars = __esm({
   }
 });
 
-// node_modules/.pnpm/unbash@2.2.0/node_modules/unbash/dist/arithmetic.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/unbash@2.2.0/node_modules/unbash/dist/arithmetic.js
 function opPrec(op) {
   switch (op) {
     case ",":
@@ -493,13 +493,13 @@ function parseArithmeticExpression(src, offset = 0) {
   return result;
 }
 var init_arithmetic = __esm({
-  "node_modules/.pnpm/unbash@2.2.0/node_modules/unbash/dist/arithmetic.js"() {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/unbash@2.2.0/node_modules/unbash/dist/arithmetic.js"() {
     "use strict";
     init_chars();
   }
 });
 
-// node_modules/.pnpm/unbash@2.2.0/node_modules/unbash/dist/word.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/unbash@2.2.0/node_modules/unbash/dist/word.js
 function dequoteValue(parts) {
   let s = "";
   for (const c of parts)
@@ -508,7 +508,7 @@ function dequoteValue(parts) {
 }
 var WordImpl;
 var init_word = __esm({
-  "node_modules/.pnpm/unbash@2.2.0/node_modules/unbash/dist/word.js"() {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/unbash@2.2.0/node_modules/unbash/dist/word.js"() {
     "use strict";
     WordImpl = class _WordImpl {
       static _resolve;
@@ -569,7 +569,7 @@ var init_word = __esm({
   }
 });
 
-// node_modules/.pnpm/unbash@2.2.0/node_modules/unbash/dist/lexer.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/unbash@2.2.0/node_modules/unbash/dist/lexer.js
 function findUnnested(s, target) {
   let depth = 0;
   for (let i = 0; i < s.length; i++) {
@@ -680,7 +680,7 @@ function scanBraceExpansion(src, pos, len) {
 }
 var Token, TokenValue, RESERVED_WORDS, charType, isIdChar, extglobPrefix, extglobOp, LexContext, Lexer;
 var init_lexer = __esm({
-  "node_modules/.pnpm/unbash@2.2.0/node_modules/unbash/dist/lexer.js"() {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/unbash@2.2.0/node_modules/unbash/dist/lexer.js"() {
     "use strict";
     init_arithmetic();
     init_word();
@@ -2689,7 +2689,7 @@ var init_lexer = __esm({
   }
 });
 
-// node_modules/.pnpm/unbash@2.2.0/node_modules/unbash/dist/parts.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/unbash@2.2.0/node_modules/unbash/dist/parts.js
 function computeWordParts(source, word) {
   const lexer = new Lexer(source);
   let parts;
@@ -2714,14 +2714,14 @@ function resolveExpansion(e) {
   }
 }
 var init_parts = __esm({
-  "node_modules/.pnpm/unbash@2.2.0/node_modules/unbash/dist/parts.js"() {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/unbash@2.2.0/node_modules/unbash/dist/parts.js"() {
     "use strict";
     init_lexer();
     init_parser();
   }
 });
 
-// node_modules/.pnpm/unbash@2.2.0/node_modules/unbash/dist/parser.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/unbash@2.2.0/node_modules/unbash/dist/parser.js
 function offsetArith(node, base) {
   node.pos += base;
   node.end += base;
@@ -2749,7 +2749,7 @@ function parse(source) {
 }
 var ArithmeticCommandImpl, ArithmeticForImpl, CASE_TERMINATORS, REDIRECT_OPS, listTerminators, commandStarts, UNARY_TEST_OPS, BINARY_TEST_OPS, EMPTY_PREFIX, EMPTY_SUFFIX, EMPTY_REDIRECTS, Parser;
 var init_parser = __esm({
-  "node_modules/.pnpm/unbash@2.2.0/node_modules/unbash/dist/parser.js"() {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/unbash@2.2.0/node_modules/unbash/dist/parser.js"() {
     "use strict";
     init_lexer();
     init_arithmetic();
@@ -3802,9 +3802,9 @@ function unescapeCommandName(word) {
 function makeCommand(word, args) {
   const command = unescapeCommandName(word);
   const isPathQualified = command.includes("/");
-  const basename4 = isPathQualified ? command.slice(command.lastIndexOf("/") + 1) : command;
+  const basename5 = isPathQualified ? command.slice(command.lastIndexOf("/") + 1) : command;
   return {
-    command: basename4,
+    command: basename5,
     originalCommand: command,
     args,
     envPrefixes: [],
@@ -4372,7 +4372,7 @@ function walkNode(node, result) {
         if (scriptIdx !== -1) {
           let scriptPath = parsed.args[scriptIdx];
           if (scriptPath.startsWith("~/")) {
-            scriptPath = (0, import_os.homedir)() + scriptPath.slice(1);
+            scriptPath = (0, import_os2.homedir)() + scriptPath.slice(1);
           }
           const scriptCommand = scriptPath.includes("/") ? (0, import_path.basename)(scriptPath) : scriptPath;
           const scriptArgs = parsed.args.slice(scriptIdx + 1);
@@ -4590,13 +4590,13 @@ function parseCommand(input) {
     ...result.quotedBacktickCommands ? { quotedBacktickCommands: result.quotedBacktickCommands } : {}
   };
 }
-var import_path, import_os, NO_COMMAND_NODE_TYPES, VAR_REF_REGEX, KNOWN_VALUELESS_LONG_FLAGS, KNOWN_VALUE_TAKING_LONG_FLAGS, KNOWN_VALUE_TAKING_SHORT_FLAGS;
+var import_path, import_os2, NO_COMMAND_NODE_TYPES, VAR_REF_REGEX, KNOWN_VALUELESS_LONG_FLAGS, KNOWN_VALUE_TAKING_LONG_FLAGS, KNOWN_VALUE_TAKING_SHORT_FLAGS;
 var init_parser2 = __esm({
   "src/parser.ts"() {
     "use strict";
     init_parser();
     import_path = require("path");
-    import_os = require("os");
+    import_os2 = require("os");
     init_shells();
     init_args();
     init_redirects();
@@ -4608,9 +4608,9 @@ var init_parser2 = __esm({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/identity.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/identity.js
 var require_identity = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/identity.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/identity.js"(exports2) {
     "use strict";
     var ALIAS = /* @__PURE__ */ Symbol.for("yaml.alias");
     var DOC = /* @__PURE__ */ Symbol.for("yaml.document");
@@ -4665,9 +4665,9 @@ var require_identity = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/visit.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/visit.js
 var require_visit = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/visit.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/visit.js"(exports2) {
     "use strict";
     var identity = require_identity();
     var BREAK = /* @__PURE__ */ Symbol("break visit");
@@ -4823,9 +4823,9 @@ var require_visit = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/doc/directives.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/doc/directives.js
 var require_directives = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/doc/directives.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/doc/directives.js"(exports2) {
     "use strict";
     var identity = require_identity();
     var visit = require_visit();
@@ -4994,9 +4994,9 @@ var require_directives = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/doc/anchors.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/doc/anchors.js
 var require_anchors = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/doc/anchors.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/doc/anchors.js"(exports2) {
     "use strict";
     var identity = require_identity();
     var visit = require_visit();
@@ -5064,9 +5064,9 @@ var require_anchors = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/doc/applyReviver.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/doc/applyReviver.js
 var require_applyReviver = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/doc/applyReviver.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/doc/applyReviver.js"(exports2) {
     "use strict";
     function applyReviver(reviver, obj, key, val) {
       if (val && typeof val === "object") {
@@ -5114,9 +5114,9 @@ var require_applyReviver = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/toJS.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/toJS.js
 var require_toJS = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/toJS.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/toJS.js"(exports2) {
     "use strict";
     var identity = require_identity();
     function toJS(value, arg, ctx) {
@@ -5144,9 +5144,9 @@ var require_toJS = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/Node.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/Node.js
 var require_Node = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/Node.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/Node.js"(exports2) {
     "use strict";
     var applyReviver = require_applyReviver();
     var identity = require_identity();
@@ -5185,9 +5185,9 @@ var require_Node = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/Alias.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/Alias.js
 var require_Alias = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/Alias.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/Alias.js"(exports2) {
     "use strict";
     var anchors = require_anchors();
     var visit = require_visit();
@@ -5299,9 +5299,9 @@ var require_Alias = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/Scalar.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/Scalar.js
 var require_Scalar = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/Scalar.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/Scalar.js"(exports2) {
     "use strict";
     var identity = require_identity();
     var Node = require_Node();
@@ -5329,9 +5329,9 @@ var require_Scalar = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/doc/createNode.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/doc/createNode.js
 var require_createNode = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/doc/createNode.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/doc/createNode.js"(exports2) {
     "use strict";
     var Alias = require_Alias();
     var identity = require_identity();
@@ -5404,9 +5404,9 @@ var require_createNode = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/Collection.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/Collection.js
 var require_Collection = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/Collection.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/Collection.js"(exports2) {
     "use strict";
     var createNode = require_createNode();
     var identity = require_identity();
@@ -5547,9 +5547,9 @@ var require_Collection = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringifyComment.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringifyComment.js
 var require_stringifyComment = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringifyComment.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringifyComment.js"(exports2) {
     "use strict";
     var stringifyComment = (str) => str.replace(/^(?!$)(?: $)?/gm, "#");
     function indentComment(comment, indent) {
@@ -5564,9 +5564,9 @@ var require_stringifyComment = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/foldFlowLines.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/foldFlowLines.js
 var require_foldFlowLines = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/foldFlowLines.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/foldFlowLines.js"(exports2) {
     "use strict";
     var FOLD_FLOW = "flow";
     var FOLD_BLOCK = "block";
@@ -5700,9 +5700,9 @@ ${indent}${text.slice(fold + 1, end2)}`;
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringifyString.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringifyString.js
 var require_stringifyString = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringifyString.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringifyString.js"(exports2) {
     "use strict";
     var Scalar = require_Scalar();
     var foldFlowLines = require_foldFlowLines();
@@ -5983,9 +5983,9 @@ ${indent}`);
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringify.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringify.js
 var require_stringify = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringify.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringify.js"(exports2) {
     "use strict";
     var anchors = require_anchors();
     var identity = require_identity();
@@ -6106,9 +6106,9 @@ ${ctx.indent}${str}`;
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringifyPair.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringifyPair.js
 var require_stringifyPair = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringifyPair.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringifyPair.js"(exports2) {
     "use strict";
     var identity = require_identity();
     var Scalar = require_Scalar();
@@ -6239,9 +6239,9 @@ ${ctx.indent}`;
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/log.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/log.js
 var require_log = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/log.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/log.js"(exports2) {
     "use strict";
     var node_process = require("process");
     function debug(logLevel, ...messages) {
@@ -6261,9 +6261,9 @@ var require_log = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/merge.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/merge.js
 var require_merge = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/merge.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/merge.js"(exports2) {
     "use strict";
     var identity = require_identity();
     var Scalar = require_Scalar();
@@ -6318,9 +6318,9 @@ var require_merge = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/addPairToJSMap.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/addPairToJSMap.js
 var require_addPairToJSMap = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/addPairToJSMap.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/addPairToJSMap.js"(exports2) {
     "use strict";
     var log = require_log();
     var merge = require_merge();
@@ -6382,9 +6382,9 @@ var require_addPairToJSMap = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/Pair.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/Pair.js
 var require_Pair = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/Pair.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/Pair.js"(exports2) {
     "use strict";
     var createNode = require_createNode();
     var stringifyPair = require_stringifyPair();
@@ -6422,9 +6422,9 @@ var require_Pair = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringifyCollection.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringifyCollection.js
 var require_stringifyCollection = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringifyCollection.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringifyCollection.js"(exports2) {
     "use strict";
     var identity = require_identity();
     var stringify = require_stringify();
@@ -6566,9 +6566,9 @@ ${indent}${end}`;
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/YAMLMap.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/YAMLMap.js
 var require_YAMLMap = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/YAMLMap.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/YAMLMap.js"(exports2) {
     "use strict";
     var stringifyCollection = require_stringifyCollection();
     var addPairToJSMap = require_addPairToJSMap();
@@ -6710,9 +6710,9 @@ var require_YAMLMap = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/common/map.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/common/map.js
 var require_map = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/common/map.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/common/map.js"(exports2) {
     "use strict";
     var identity = require_identity();
     var YAMLMap = require_YAMLMap();
@@ -6732,9 +6732,9 @@ var require_map = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/YAMLSeq.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/YAMLSeq.js
 var require_YAMLSeq = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/YAMLSeq.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/nodes/YAMLSeq.js"(exports2) {
     "use strict";
     var createNode = require_createNode();
     var stringifyCollection = require_stringifyCollection();
@@ -6848,9 +6848,9 @@ var require_YAMLSeq = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/common/seq.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/common/seq.js
 var require_seq = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/common/seq.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/common/seq.js"(exports2) {
     "use strict";
     var identity = require_identity();
     var YAMLSeq = require_YAMLSeq();
@@ -6870,9 +6870,9 @@ var require_seq = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/common/string.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/common/string.js
 var require_string = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/common/string.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/common/string.js"(exports2) {
     "use strict";
     var stringifyString = require_stringifyString();
     var string = {
@@ -6889,9 +6889,9 @@ var require_string = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/common/null.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/common/null.js
 var require_null = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/common/null.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/common/null.js"(exports2) {
     "use strict";
     var Scalar = require_Scalar();
     var nullTag = {
@@ -6907,9 +6907,9 @@ var require_null = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/core/bool.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/core/bool.js
 var require_bool = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/core/bool.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/core/bool.js"(exports2) {
     "use strict";
     var Scalar = require_Scalar();
     var boolTag = {
@@ -6931,9 +6931,9 @@ var require_bool = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringifyNumber.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringifyNumber.js
 var require_stringifyNumber = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringifyNumber.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringifyNumber.js"(exports2) {
     "use strict";
     function stringifyNumber({ format, minFractionDigits, tag, value }) {
       if (typeof value === "bigint")
@@ -6958,9 +6958,9 @@ var require_stringifyNumber = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/core/float.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/core/float.js
 var require_float = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/core/float.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/core/float.js"(exports2) {
     "use strict";
     var Scalar = require_Scalar();
     var stringifyNumber = require_stringifyNumber();
@@ -7004,9 +7004,9 @@ var require_float = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/core/int.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/core/int.js
 var require_int = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/core/int.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/core/int.js"(exports2) {
     "use strict";
     var stringifyNumber = require_stringifyNumber();
     var intIdentify = (value) => typeof value === "bigint" || Number.isInteger(value);
@@ -7049,9 +7049,9 @@ var require_int = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/core/schema.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/core/schema.js
 var require_schema = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/core/schema.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/core/schema.js"(exports2) {
     "use strict";
     var map = require_map();
     var _null = require_null();
@@ -7077,9 +7077,9 @@ var require_schema = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/json/schema.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/json/schema.js
 var require_schema2 = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/json/schema.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/json/schema.js"(exports2) {
     "use strict";
     var Scalar = require_Scalar();
     var map = require_map();
@@ -7144,9 +7144,9 @@ var require_schema2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/binary.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/binary.js
 var require_binary = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/binary.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/binary.js"(exports2) {
     "use strict";
     var node_buffer = require("buffer");
     var Scalar = require_Scalar();
@@ -7210,9 +7210,9 @@ var require_binary = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/pairs.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/pairs.js
 var require_pairs = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/pairs.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/pairs.js"(exports2) {
     "use strict";
     var identity = require_identity();
     var Pair = require_Pair();
@@ -7288,9 +7288,9 @@ ${cn.comment}` : item.comment;
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/omap.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/omap.js
 var require_omap = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/omap.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/omap.js"(exports2) {
     "use strict";
     var identity = require_identity();
     var toJS = require_toJS();
@@ -7366,9 +7366,9 @@ var require_omap = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/bool.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/bool.js
 var require_bool2 = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/bool.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/bool.js"(exports2) {
     "use strict";
     var Scalar = require_Scalar();
     function boolStringify({ value, source }, ctx) {
@@ -7398,9 +7398,9 @@ var require_bool2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/float.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/float.js
 var require_float2 = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/float.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/float.js"(exports2) {
     "use strict";
     var Scalar = require_Scalar();
     var stringifyNumber = require_stringifyNumber();
@@ -7447,9 +7447,9 @@ var require_float2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/int.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/int.js
 var require_int2 = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/int.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/int.js"(exports2) {
     "use strict";
     var stringifyNumber = require_stringifyNumber();
     var intIdentify = (value) => typeof value === "bigint" || Number.isInteger(value);
@@ -7526,9 +7526,9 @@ var require_int2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/set.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/set.js
 var require_set = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/set.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/set.js"(exports2) {
     "use strict";
     var identity = require_identity();
     var Pair = require_Pair();
@@ -7615,9 +7615,9 @@ var require_set = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/timestamp.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/timestamp.js
 var require_timestamp = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/timestamp.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/timestamp.js"(exports2) {
     "use strict";
     var stringifyNumber = require_stringifyNumber();
     function parseSexagesimal(str, asBigInt) {
@@ -7703,9 +7703,9 @@ var require_timestamp = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/schema.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/schema.js
 var require_schema3 = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/schema.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/yaml-1.1/schema.js"(exports2) {
     "use strict";
     var map = require_map();
     var _null = require_null();
@@ -7747,9 +7747,9 @@ var require_schema3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/tags.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/tags.js
 var require_tags = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/tags.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/tags.js"(exports2) {
     "use strict";
     var map = require_map();
     var _null = require_null();
@@ -7841,9 +7841,9 @@ var require_tags = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/Schema.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/Schema.js
 var require_Schema = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/Schema.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/schema/Schema.js"(exports2) {
     "use strict";
     var identity = require_identity();
     var map = require_map();
@@ -7873,9 +7873,9 @@ var require_Schema = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringifyDocument.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringifyDocument.js
 var require_stringifyDocument = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringifyDocument.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/stringify/stringifyDocument.js"(exports2) {
     "use strict";
     var identity = require_identity();
     var stringify = require_stringify();
@@ -7953,9 +7953,9 @@ var require_stringifyDocument = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/doc/Document.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/doc/Document.js
 var require_Document = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/doc/Document.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/doc/Document.js"(exports2) {
     "use strict";
     var Alias = require_Alias();
     var Collection = require_Collection();
@@ -8262,9 +8262,9 @@ var require_Document = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/errors.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/errors.js
 var require_errors = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/errors.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/errors.js"(exports2) {
     "use strict";
     var YAMLError = class extends Error {
       constructor(name, pos, code, message) {
@@ -8327,9 +8327,9 @@ ${pointer}
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-props.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-props.js
 var require_resolve_props = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-props.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-props.js"(exports2) {
     "use strict";
     function resolveProps(tokens, { flow, indicator, next, offset, onError, parentIndent, startOnNewline }) {
       let spaceBefore = false;
@@ -8461,9 +8461,9 @@ var require_resolve_props = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/util-contains-newline.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/util-contains-newline.js
 var require_util_contains_newline = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/util-contains-newline.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/util-contains-newline.js"(exports2) {
     "use strict";
     function containsNewline(key) {
       if (!key)
@@ -8503,9 +8503,9 @@ var require_util_contains_newline = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/util-flow-indent-check.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/util-flow-indent-check.js
 var require_util_flow_indent_check = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/util-flow-indent-check.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/util-flow-indent-check.js"(exports2) {
     "use strict";
     var utilContainsNewline = require_util_contains_newline();
     function flowIndentCheck(indent, fc, onError) {
@@ -8521,9 +8521,9 @@ var require_util_flow_indent_check = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/util-map-includes.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/util-map-includes.js
 var require_util_map_includes = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/util-map-includes.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/util-map-includes.js"(exports2) {
     "use strict";
     var identity = require_identity();
     function mapIncludes(ctx, items, search) {
@@ -8537,9 +8537,9 @@ var require_util_map_includes = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-block-map.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-block-map.js
 var require_resolve_block_map = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-block-map.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-block-map.js"(exports2) {
     "use strict";
     var Pair = require_Pair();
     var YAMLMap = require_YAMLMap();
@@ -8645,9 +8645,9 @@ var require_resolve_block_map = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-block-seq.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-block-seq.js
 var require_resolve_block_seq = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-block-seq.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-block-seq.js"(exports2) {
     "use strict";
     var YAMLSeq = require_YAMLSeq();
     var resolveProps = require_resolve_props();
@@ -8696,9 +8696,9 @@ var require_resolve_block_seq = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-end.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-end.js
 var require_resolve_end = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-end.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-end.js"(exports2) {
     "use strict";
     function resolveEnd(end, offset, reqSpace, onError) {
       let comment = "";
@@ -8739,9 +8739,9 @@ var require_resolve_end = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-flow-collection.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-flow-collection.js
 var require_resolve_flow_collection = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-flow-collection.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-flow-collection.js"(exports2) {
     "use strict";
     var identity = require_identity();
     var Pair = require_Pair();
@@ -8933,9 +8933,9 @@ var require_resolve_flow_collection = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/compose-collection.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/compose-collection.js
 var require_compose_collection = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/compose-collection.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/compose-collection.js"(exports2) {
     "use strict";
     var identity = require_identity();
     var Scalar = require_Scalar();
@@ -8998,9 +8998,9 @@ var require_compose_collection = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-block-scalar.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-block-scalar.js
 var require_resolve_block_scalar = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-block-scalar.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-block-scalar.js"(exports2) {
     "use strict";
     var Scalar = require_Scalar();
     function resolveBlockScalar(ctx, scalar, onError) {
@@ -9181,9 +9181,9 @@ var require_resolve_block_scalar = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-flow-scalar.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-flow-scalar.js
 var require_resolve_flow_scalar = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-flow-scalar.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/resolve-flow-scalar.js"(exports2) {
     "use strict";
     var Scalar = require_Scalar();
     var resolveEnd = require_resolve_end();
@@ -9400,9 +9400,9 @@ var require_resolve_flow_scalar = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/compose-scalar.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/compose-scalar.js
 var require_compose_scalar = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/compose-scalar.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/compose-scalar.js"(exports2) {
     "use strict";
     var identity = require_identity();
     var Scalar = require_Scalar();
@@ -9481,9 +9481,9 @@ var require_compose_scalar = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/util-empty-scalar-position.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/util-empty-scalar-position.js
 var require_util_empty_scalar_position = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/util-empty-scalar-position.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/util-empty-scalar-position.js"(exports2) {
     "use strict";
     function emptyScalarPosition(offset, before, pos) {
       if (before) {
@@ -9511,9 +9511,9 @@ var require_util_empty_scalar_position = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/compose-node.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/compose-node.js
 var require_compose_node = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/compose-node.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/compose-node.js"(exports2) {
     "use strict";
     var Alias = require_Alias();
     var identity = require_identity();
@@ -9612,9 +9612,9 @@ var require_compose_node = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/compose-doc.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/compose-doc.js
 var require_compose_doc = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/compose-doc.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/compose-doc.js"(exports2) {
     "use strict";
     var Document = require_Document();
     var composeNode = require_compose_node();
@@ -9655,9 +9655,9 @@ var require_compose_doc = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/composer.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/composer.js
 var require_composer = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/composer.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/compose/composer.js"(exports2) {
     "use strict";
     var node_process = require("process");
     var directives = require_directives();
@@ -9861,9 +9861,9 @@ ${end.comment}` : end.comment;
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/cst-scalar.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/cst-scalar.js
 var require_cst_scalar = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/cst-scalar.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/cst-scalar.js"(exports2) {
     "use strict";
     var resolveBlockScalar = require_resolve_block_scalar();
     var resolveFlowScalar = require_resolve_flow_scalar();
@@ -10046,9 +10046,9 @@ var require_cst_scalar = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/cst-stringify.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/cst-stringify.js
 var require_cst_stringify = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/cst-stringify.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/cst-stringify.js"(exports2) {
     "use strict";
     var stringify = (cst) => "type" in cst ? stringifyToken(cst) : stringifyItem(cst);
     function stringifyToken(token) {
@@ -10107,9 +10107,9 @@ var require_cst_stringify = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/cst-visit.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/cst-visit.js
 var require_cst_visit = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/cst-visit.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/cst-visit.js"(exports2) {
     "use strict";
     var BREAK = /* @__PURE__ */ Symbol("break visit");
     var SKIP = /* @__PURE__ */ Symbol("skip children");
@@ -10169,9 +10169,9 @@ var require_cst_visit = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/cst.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/cst.js
 var require_cst = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/cst.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/cst.js"(exports2) {
     "use strict";
     var cstScalar = require_cst_scalar();
     var cstStringify = require_cst_stringify();
@@ -10271,9 +10271,9 @@ var require_cst = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/lexer.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/lexer.js
 var require_lexer = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/lexer.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/lexer.js"(exports2) {
     "use strict";
     var cst = require_cst();
     function isEmpty(ch) {
@@ -10850,9 +10850,9 @@ var require_lexer = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/line-counter.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/line-counter.js
 var require_line_counter = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/line-counter.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/line-counter.js"(exports2) {
     "use strict";
     var LineCounter = class {
       constructor() {
@@ -10881,9 +10881,9 @@ var require_line_counter = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/parser.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/parser.js
 var require_parser = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/parser.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/parse/parser.js"(exports2) {
     "use strict";
     var node_process = require("process");
     var cst = require_cst();
@@ -11748,9 +11748,9 @@ var require_parser = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/public-api.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/public-api.js
 var require_public_api = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/public-api.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/public-api.js"(exports2) {
     "use strict";
     var composer = require_composer();
     var Document = require_Document();
@@ -11845,9 +11845,9 @@ var require_public_api = __commonJS({
   }
 });
 
-// node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/index.js
+// ../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/index.js
 var require_dist = __commonJS({
-  "node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/index.js"(exports2) {
+  "../../../github.com/buvis/claude-warden/node_modules/.pnpm/yaml@2.8.2/node_modules/yaml/dist/index.js"(exports2) {
     "use strict";
     var composer = require_composer();
     var Document = require_Document();
@@ -11897,11 +11897,160 @@ var require_dist = __commonJS({
   }
 });
 
+// src/probe.ts
+var import_child_process = require("child_process");
+var import_os = require("os");
+function isProbe(args) {
+  return args[0] === "probe" && /^[1-9]\d{0,4}$/.test(args[1]) && Number(args[1]) <= 86400 && !!args[2];
+}
+function runProbe(args) {
+  if (!isProbe(args)) {
+    process.stderr.write("Usage: warden probe <seconds (1-86400)> <command> [args...]\n");
+    process.exitCode = 2;
+    return;
+  }
+  const child = (0, import_child_process.spawn)(args[2], args.slice(3), { stdio: "inherit" });
+  let stopCode;
+  let force;
+  function stop(code) {
+    if (stopCode !== void 0 || child.exitCode !== null || child.signalCode !== null) return;
+    stopCode = code;
+    if (child.kill("SIGTERM")) {
+      force = setTimeout(() => child.kill("SIGKILL"), 2e3);
+    }
+  }
+  const deadline = setTimeout(() => stop(124), Number(args[1]) * 1e3);
+  const interrupt = () => stop(130);
+  const terminate = () => stop(143);
+  const hangup = () => stop(129);
+  process.on("SIGINT", interrupt);
+  process.on("SIGTERM", terminate);
+  process.on("SIGHUP", hangup);
+  child.on("error", (err) => {
+    process.stderr.write(`warden probe: ${err.message}
+`);
+    process.exitCode = err.code === "ENOENT" ? 127 : 126;
+  });
+  child.once("close", (code, signal) => {
+    clearTimeout(deadline);
+    clearTimeout(force);
+    process.off("SIGINT", interrupt);
+    process.off("SIGTERM", terminate);
+    process.off("SIGHUP", hangup);
+    process.exitCode ??= stopCode ?? code ?? (signal ? 128 + import_os.constants.signals[signal] : 1);
+  });
+}
+
 // src/core.ts
 init_parser2();
 
+// src/process-signals.ts
+var import_child_process2 = require("child_process");
+var import_os3 = require("os");
+var import_path2 = require("path");
+var MAX_TARGETS = 12;
+var POSITIVE_PID = /^[1-9]\d{0,8}$/;
+function isExistenceCheck(args) {
+  return args[0] === "-0" && args.length > 1 && args.slice(1).every((pid) => POSITIVE_PID.test(pid));
+}
+function isSignalCommand(command) {
+  return command === "kill" || command === "pkill" || command === "killall";
+}
+var MAC_PROCESS_INFO = `
+import ctypes, struct, sys, time
+proc_pidinfo = ctypes.CDLL(None).proc_pidinfo
+PROC_PIDTBSDINFO = 3
+info = ctypes.create_string_buffer(136)
+for text in sys.argv[1:]:
+    pid = int(text)
+    if proc_pidinfo(pid, PROC_PIDTBSDINFO, ctypes.c_uint64(0), info, len(info)) != len(info):
+        continue
+    actual, parent = struct.unpack_from("II", info, 12)
+    if actual != pid:
+        continue
+    comm, name = struct.unpack_from("16s32s", info, 48)
+    name = name.split(b"\\0")[0] or comm.split(b"\\0")[0]
+    seconds = max(0, int(time.time()) - struct.unpack_from("Q", info, 120)[0])
+    minutes, s = divmod(seconds, 60)
+    hours, m = divmod(minutes, 60)
+    print(pid, parent, f"{hours:02}:{m:02}:{s:02}", "".join(chr(c) if 32 <= c < 127 else "?" for c in name))
+`;
+function readProcesses(pids) {
+  const mac = process.platform === "darwin";
+  const file = mac ? "/usr/bin/python3" : "/bin/ps";
+  const args = mac ? ["-I", "-S", "-c", MAC_PROCESS_INFO, ...pids] : ["-p", pids.join(","), "-o", "pid=", "-o", "ppid=", "-o", "etime=", "-o", "comm="];
+  const result = (0, import_child_process2.spawnSync)(file, args, {
+    encoding: "utf8",
+    timeout: 500,
+    killSignal: "SIGKILL",
+    maxBuffer: 16384,
+    env: { LC_ALL: "C" }
+  });
+  return result.status === 0 ? result.stdout : "";
+}
+function lookup(pids, read) {
+  const rows = /* @__PURE__ */ new Map();
+  if (!pids.length) return rows;
+  for (const line of read(pids).split("\n")) {
+    const match = /^\s*(\d+)\s+(\d+)\s+([\d:-]+)\s+(.+)$/.exec(line);
+    if (!match || !pids.includes(match[1])) continue;
+    const [, pid, parent, age, comm] = match;
+    const name = (0, import_path2.basename)(comm.trim()).replace(/[^a-zA-Z0-9._+ -]/g, "?").slice(0, 40);
+    rows.set(pid, { name: name || "?", parent, age });
+  }
+  return rows;
+}
+function parseSignal(args) {
+  const first = args[0] ?? "";
+  const count = first === "-s" ? 2 : first.startsWith("-") && first !== "--" ? 1 : 0;
+  const raw = count === 0 ? "TERM" : count === 2 ? args[1] : first.slice(1);
+  const name = "SIG" + raw?.toUpperCase().replace(/^SIG/, "");
+  const signal = raw === "0" ? "signal 0 (check only)" : Object.entries(import_os3.constants.signals).find(([key, n]) => key === name || String(n) === raw)?.[0];
+  const targets = args.slice(args[count] === "--" ? count + 1 : count);
+  return { signal, targets };
+}
+function describeTarget(pid, rows, parents) {
+  if (pid === "-1") return "all permitted processes";
+  if (pid === "0") return "current process group";
+  if (/^-[1-9]\d{0,8}$/.test(pid)) return "process group " + pid.slice(1);
+  if (!POSITIVE_PID.test(pid)) return "unknown target";
+  const info = rows.get(pid);
+  if (!info) return `PID ${pid} (details unavailable)`;
+  const parent = parents.get(info.parent);
+  return `PID ${pid} ${info.name} (age ${info.age}, parent ${parent ? parent.name + " " : ""}${info.parent})`;
+}
+function parseTargets(detail) {
+  const { command, args } = detail;
+  if (command === "kill") {
+    const { signal, targets } = parseSignal(args);
+    const prefix = signal === "SIGKILL" ? "SIGKILL (forced)" : signal;
+    return signal && targets.length ? { prefix: prefix + " to ", targets } : { prefix: "unknown signal or targets", targets: [] };
+  }
+  if (command === "pkill" && args.at(-2) === "-P" && (args.length === 2 || args.length === 3 && args[0].startsWith("-"))) {
+    const { signal } = parseSignal(args.slice(0, -2));
+    return { prefix: `${signal ?? "signal"} to potentially multiple children of `, targets: args.slice(-1) };
+  }
+  return { prefix: "may signal multiple processes by name or pattern", targets: [] };
+}
+function describeSignals(details, read = readProcesses) {
+  const requests = details.filter((d) => d.decision === "ask" && isSignalCommand(d.command)).map((detail) => ({ detail, ...parseTargets(detail) }));
+  const pids = /* @__PURE__ */ new Set();
+  for (const { targets } of requests) {
+    for (const pid of targets.slice(0, MAX_TARGETS)) {
+      if (pids.size < MAX_TARGETS && POSITIVE_PID.test(pid)) pids.add(pid);
+    }
+  }
+  const rows = lookup([...pids], read);
+  const parents = lookup([...new Set([...rows.values()].map((r) => r.parent).filter((p) => POSITIVE_PID.test(p)))], read);
+  return new Map(requests.map(({ detail, prefix, targets }) => {
+    const names = targets.slice(0, MAX_TARGETS).map((pid) => describeTarget(pid, rows, parents));
+    if (names.length < targets.length) names.push(`+${targets.length - names.length} more`);
+    return [detail, prefix + names.join(", ")];
+  }));
+}
+
 // src/evaluator.ts
-var import_os6 = require("os");
+var import_os8 = require("os");
 
 // src/decision-rank.ts
 var DECISION_RANK = { allow: 0, ask: 1, deny: 2 };
@@ -11965,18 +12114,18 @@ function pathGlobToRegex(pattern) {
 }
 
 // src/targets.ts
-var import_path6 = require("path");
-var import_os5 = require("os");
+var import_path7 = require("path");
+var import_os7 = require("os");
 
 // src/rules.ts
 var import_fs2 = require("fs");
 var import_yaml = __toESM(require_dist(), 1);
-var import_os4 = require("os");
-var import_path5 = require("path");
+var import_os6 = require("os");
+var import_path6 = require("path");
 
 // src/defaults.ts
-var import_os2 = require("os");
-var import_path2 = require("path");
+var import_os4 = require("os");
+var import_path3 = require("path");
 
 // src/env-danger.ts
 var DANGEROUS_EXEC_ENV = /* @__PURE__ */ new Set([
@@ -12170,6 +12319,7 @@ function buildDefaultSessionGuidance(tempScriptDir) {
     "",
     "- For JSON in shell pipelines, prefer `jq` (auto-allowed) over `python3 -c` / `node -e`.",
     `- For multi-line logic, save a temp script under \`${tempScriptDir}/\` (e.g. \`${tempScriptDir}/warden-task.sh\`) or add a \`package.json\` script rather than inline \`bash -c\` / \`node -e\`. Avoid polluting the repo with throwaway scripts.`,
+    "- For a disposable foreground probe, use `warden probe 10 <command> [args...]` when installed. It stops its own child at the deadline. Otherwise use `timeout --foreground -k 2 10 <command>` where available. Do not use these for persistent services or daemons.",
     "- When Warden denies or asks, read the reason \u2014 it often names the preferred alternative.",
     "- To permanently allow a specific command, run `/warden:allow <cmd>`. To temporarily bypass filtering, `/warden:yolo`."
   ].join("\n");
@@ -12182,7 +12332,7 @@ var DEFAULT_CONFIG = {
   notifyOnAsk: true,
   notifyOnDeny: true,
   audit: true,
-  auditPath: (0, import_path2.join)((0, import_os2.homedir)(), ".claude", "warden-audit.jsonl"),
+  auditPath: (0, import_path3.join)((0, import_os4.homedir)(), ".claude", "warden-audit.jsonl"),
   // Stays false by design (PRD 00011): this flag is global, so true would log every
   // allow across all ~100 always-allow commands (every ls/cat/grep), adding hot-path I/O
   // and churning the 5MB rotation. The script-allow safety hole is closed by the scanner's
@@ -12521,6 +12671,7 @@ var DEFAULT_CONFIG = {
       transparentRunnerRule("env"),
       transparentRunnerRule("time"),
       transparentRunnerRule("timeout"),
+      transparentRunnerRule("warden"),
       transparentRunnerRule("nohup"),
       transparentRunnerRule("nice"),
       transparentRunnerRule("watch"),
@@ -12991,14 +13142,14 @@ var TRUSTED_PROJECT_ENTRY_SPEC = {
 var KNOWN_TRUSTED_PROJECT_ENTRY_KEYS = new Set(Object.keys(TRUSTED_PROJECT_ENTRY_SPEC));
 
 // src/private-paths.ts
-var import_path4 = require("path");
+var import_path5 = require("path");
 init_args();
 init_parser2();
 
 // src/write-scope.ts
 var import_fs = require("fs");
-var import_os3 = require("os");
-var import_path3 = require("path");
+var import_os5 = require("os");
+var import_path4 = require("path");
 var MARKER = "CLAUDE_UNATTENDED";
 var KILL_SWITCH = "_AUTOPILOT_WRITE_SCOPE";
 var EXTRA_ROOTS_VAR = "_AUTOPILOT_WRITE_SCOPE_EXTRA";
@@ -13029,6 +13180,7 @@ var VALUE_FLAGS = {
   ])
 };
 var WRAPPERS = {
+  warden: /* @__PURE__ */ new Set(),
   env: /* @__PURE__ */ new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]),
   command: /* @__PURE__ */ new Set([]),
   nohup: /* @__PURE__ */ new Set([]),
@@ -13049,7 +13201,7 @@ function isInside(path, root) {
   return path === root || path.startsWith(root.endsWith("/") ? root : root + "/");
 }
 function homeOf(env) {
-  return env.HOME || (0, import_os3.homedir)();
+  return env.HOME || (0, import_os5.homedir)();
 }
 function expandHome(p, env) {
   if (p === "~") return homeOf(env);
@@ -13057,12 +13209,12 @@ function expandHome(p, env) {
   return p;
 }
 function realpathLenient(p, hops = 0) {
-  if (hops > 40) return (0, import_path3.resolve)(p);
-  const abs = (0, import_path3.resolve)(p);
-  const parent = (0, import_path3.dirname)(abs);
-  const base = (0, import_path3.basename)(abs);
+  if (hops > 40) return (0, import_path4.resolve)(p);
+  const abs = (0, import_path4.resolve)(p);
+  const parent = (0, import_path4.dirname)(abs);
+  const base = (0, import_path4.basename)(abs);
   const realParent = parent === abs ? abs : realpathLenient(parent, hops);
-  const full = (0, import_path3.join)(realParent, base);
+  const full = (0, import_path4.join)(realParent, base);
   let link;
   try {
     if (!(0, import_fs.lstatSync)(full).isSymbolicLink()) return full;
@@ -13070,7 +13222,7 @@ function realpathLenient(p, hops = 0) {
   } catch {
     return full;
   }
-  const target = (0, import_path3.isAbsolute)(link) ? link : (0, import_path3.join)(realParent, link);
+  const target = (0, import_path4.isAbsolute)(link) ? link : (0, import_path4.join)(realParent, link);
   return realpathLenient(target, hops + 1);
 }
 function isDir(p) {
@@ -13085,16 +13237,16 @@ function repoRoot(cwd, env) {
   let dir = cwd;
   for (; ; ) {
     if (isInside(home, dir)) break;
-    if (isDir((0, import_path3.join)(dir, ...REPO_MARKER))) return dir;
-    const parent = (0, import_path3.dirname)(dir);
+    if (isDir((0, import_path4.join)(dir, ...REPO_MARKER))) return dir;
+    const parent = (0, import_path4.dirname)(dir);
     if (parent === dir) break;
     dir = parent;
   }
   return cwd;
 }
 function allowedRoots(cwd, env = process.env) {
-  const repo = repoRoot((0, import_path3.resolve)(cwd), env);
-  const candidates = [repo, (0, import_path3.join)(repo, "docs", "dev", "tmp")];
+  const repo = repoRoot((0, import_path4.resolve)(cwd), env);
+  const candidates = [repo, (0, import_path4.join)(repo, "docs", "dev", "tmp")];
   if (env.TMPDIR) candidates.push(env.TMPDIR);
   candidates.push(...TMP_ROOTS);
   for (const extra of (env[EXTRA_ROOTS_VAR] ?? "").split(":")) {
@@ -13103,7 +13255,7 @@ function allowedRoots(cwd, env = process.env) {
   const home = realpathLenient(homeOf(env));
   const roots = [];
   for (const candidate of candidates) {
-    const root = realpathLenient((0, import_path3.resolve)(candidate));
+    const root = realpathLenient((0, import_path4.resolve)(candidate));
     if (isInside(home, root) || roots.includes(root)) continue;
     roots.push(root);
   }
@@ -13203,7 +13355,8 @@ function peelWrappers(command, args) {
   while (WRAPPERS[cmd] && rest.length > 0 && !guard.has(cmd)) {
     guard.add(cmd);
     const valueFlags = WRAPPERS[cmd];
-    let i = 0;
+    if (cmd === "warden" && !isProbe(rest)) break;
+    let i = cmd === "warden" ? 2 : 0;
     while (i < rest.length) {
       const a = rest[i];
       if (a === "--") {
@@ -13251,13 +13404,13 @@ function writeTargets(cmd) {
 }
 function expandVars(word, env, assignments) {
   let unresolved = false;
-  const lookup = (name) => {
+  const lookup2 = (name) => {
     const assigned = assignments.get(name);
     if (assigned) return assigned.isDynamic || assigned.value === null ? void 0 : assigned.value;
     return env[name];
   };
   const expanded = word.replace(/\$(\w+)|\$\{(\w+)\}/g, (_m, a, b) => {
-    const value = lookup(a ?? b);
+    const value = lookup2(a ?? b);
     if (value === void 0) unresolved = true;
     return value ?? "";
   });
@@ -13277,9 +13430,9 @@ function resolveTarget(target, base, env, assignments) {
   if (expanded === null) return null;
   const homed = expandHome(expanded, env);
   if (homed.startsWith("~")) return null;
-  if ((0, import_path3.isAbsolute)(homed)) return realpathLenient(homed);
+  if ((0, import_path4.isAbsolute)(homed)) return realpathLenient(homed);
   if (base === null) return null;
-  return realpathLenient((0, import_path3.join)(base, homed));
+  return realpathLenient((0, import_path4.join)(base, homed));
 }
 function assignmentsBefore(assignments, index) {
   const inForce = /* @__PURE__ */ new Map();
@@ -13347,11 +13500,11 @@ function parsePrivatePaths(raw, env) {
       return;
     }
     const expanded = expandHome2(entry, env.HOME);
-    if (!(0, import_path4.isAbsolute)(expanded)) {
+    if (!(0, import_path5.isAbsolute)(expanded)) {
       warnings.push(`privatePaths.roots[${i}]: root ${JSON.stringify(entry)} is not absolute, skipping`);
       return;
     }
-    const root = (0, import_path4.resolve)(expanded);
+    const root = (0, import_path5.resolve)(expanded);
     config.roots.push(root);
     config.rootsReal.push(realpathLenient(root));
   });
@@ -13409,8 +13562,8 @@ function scanKeys(obj, known, pathPrefix) {
   }
 }
 var USER_CONFIG_PATHS = [
-  (0, import_path5.join)((0, import_os4.homedir)(), ".claude", "warden.yaml"),
-  (0, import_path5.join)((0, import_os4.homedir)(), ".claude", "warden.json")
+  (0, import_path6.join)((0, import_os6.homedir)(), ".claude", "warden.yaml"),
+  (0, import_path6.join)((0, import_os6.homedir)(), ".claude", "warden.json")
 ];
 var PROJECT_CONFIG_NAMES = [
   ".claude/warden.yaml",
@@ -13455,7 +13608,7 @@ function loadConfig(cwd) {
     const config = structuredClone(DEFAULT_CONFIG);
     const defaultLayer = config.layers[0];
     const userResult = findConfigFile(USER_CONFIG_PATHS, false);
-    const projectPaths = cwd ? PROJECT_CONFIG_NAMES.map((n) => (0, import_path5.join)(cwd, n)) : [];
+    const projectPaths = cwd ? PROJECT_CONFIG_NAMES.map((n) => (0, import_path6.join)(cwd, n)) : [];
     const workspaceResult = findConfigFile(projectPaths, true);
     currentFile = userResult ? userResult.path : currentFile;
     currentIsProject = false;
@@ -13858,8 +14011,8 @@ var PATH_COMMANDS = ["rm", "chmod", "chown", "cp", "mv", "tee", "mkdir", "rmdir"
 var DATABASE_COMMANDS = ["psql", "mysql", "mariadb", "redis-cli", "mongosh", "mongo", "pg_dump", "mysqldump", "mongodump"];
 var ENDPOINT_COMMANDS = ["curl", "wget", "http", "httpie"];
 function expandHome3(p) {
-  if (p === "~") return (0, import_os5.homedir)();
-  if (p.startsWith("~/")) return (0, import_os5.homedir)() + p.slice(1);
+  if (p === "~") return (0, import_os7.homedir)();
+  if (p.startsWith("~/")) return (0, import_os7.homedir)() + p.slice(1);
   return p;
 }
 function expandCwd(p, cwd) {
@@ -13886,7 +14039,7 @@ function hasGlobChars(s) {
 function evaluatePathPolicy(policy, cmd, cwd) {
   const recursive = policy.recursive ?? true;
   const expandedPath = expandHome3(expandCwd(policy.path, cwd));
-  const policyPath = (0, import_path6.normalize)((0, import_path6.resolve)(cwd, expandedPath));
+  const policyPath = (0, import_path7.normalize)((0, import_path7.resolve)(cwd, expandedPath));
   const isRoot = policyPath === "/";
   const pathWithoutTemplate = policy.path.replace(/\{\{cwd\}\}/g, "");
   const useGlob = hasGlobChars(pathWithoutTemplate);
@@ -13902,7 +14055,7 @@ function evaluatePathPolicy(policy, cmd, cwd) {
   }
   for (const arg of cmd.args) {
     if (arg.startsWith("-")) continue;
-    const argPath = (0, import_path6.normalize)((0, import_path6.resolve)(cwd, expandHome3(arg)));
+    const argPath = (0, import_path7.normalize)((0, import_path7.resolve)(cwd, expandHome3(arg)));
     if (globRegex) {
       if (globRegex.test(argPath)) return true;
     } else if (isRoot) {
@@ -14465,7 +14618,7 @@ function tryRemoteExec(cmd, config, depth) {
 }
 
 // src/subcommand-runner.ts
-var import_path7 = require("path");
+var import_path8 = require("path");
 init_parser2();
 init_args();
 init_shells();
@@ -14797,7 +14950,7 @@ var RUNNER_SPECS = {
 var SYSTEM_SHELL_DIRS = /* @__PURE__ */ new Set(["/bin", "/usr/bin"]);
 function isUnwrappableShell(cmd) {
   if (!SHELL_INTERPRETERS.has(cmd.command)) return false;
-  return !cmd.originalPath || SYSTEM_SHELL_DIRS.has((0, import_path7.dirname)(cmd.originalPath));
+  return !cmd.originalPath || SYSTEM_SHELL_DIRS.has((0, import_path8.dirname)(cmd.originalPath));
 }
 function extractInnerCommand(innerCommand, innerArgs) {
   const subcommand = makeCommand(innerCommand, innerArgs);
@@ -14911,6 +15064,10 @@ function trySubcommandRunner(cmd, config, depth, cwd, pathTampered = false) {
     case "bunx":
     case "pnpx":
       return evaluatePkgRunnerSubcommand(cmd, config, depth, cwd, pathTampered);
+    case "warden":
+      if (!isProbe(cmd.args)) return null;
+      if (!/^[a-zA-Z0-9_./][a-zA-Z0-9_./+:-]*$/.test(cmd.args[2])) return unresolvedAskDetail(cmd.command, cmd.args, "probe");
+      return evaluateRunnerCommand({ ...cmd, args: cmd.args.slice(2) }, RUNNER_SPECS.command, config, depth, cwd, pathTampered);
     case "command":
     case "env":
     case "time":
@@ -14925,7 +15082,7 @@ function trySubcommandRunner(cmd, config, depth, cwd, pathTampered = false) {
 
 // src/script-scanner.ts
 var import_fs3 = require("fs");
-var import_path8 = require("path");
+var import_path9 = require("path");
 var PYTHON_PATTERNS = [
   // Dangerous
   { regex: /\bos\.system\s*\(/, level: "dangerous", reason: "os.system() executes shell commands" },
@@ -15111,7 +15268,7 @@ function scanScriptCode(code, language) {
   return { verdict: "unknown", reason: "no recognized danger or safe-shape pattern" };
 }
 function readScriptFile(filePath, cwd) {
-  const fullPath = (0, import_path8.isAbsolute)(filePath) ? filePath : (0, import_path8.resolve)(cwd, filePath);
+  const fullPath = (0, import_path9.isAbsolute)(filePath) ? filePath : (0, import_path9.resolve)(cwd, filePath);
   try {
     const stat = (0, import_fs3.statSync)(fullPath);
     if (stat.size > MAX_SCRIPT_SIZE) {
@@ -15368,12 +15525,12 @@ function tryScriptEval(cmd, config, cwd) {
 
 // src/project-cli.ts
 var import_fs4 = require("fs");
-var import_path9 = require("path");
+var import_path10 = require("path");
 function findProjectRoot(cwd) {
   let dir = realpathLenient(cwd);
   if (!(0, import_fs4.existsSync)(dir)) return null;
-  for (; (0, import_path9.dirname)(dir) !== dir; dir = (0, import_path9.dirname)(dir)) {
-    if ((0, import_fs4.existsSync)((0, import_path9.join)(dir, ".git"))) return dir;
+  for (; (0, import_path10.dirname)(dir) !== dir; dir = (0, import_path10.dirname)(dir)) {
+    if ((0, import_fs4.existsSync)((0, import_path10.join)(dir, ".git"))) return dir;
   }
   return null;
 }
@@ -15411,14 +15568,14 @@ function resolveProjectCli(cmd, cwd, env) {
   const projectRoot = findProjectRoot(cwd);
   if (!projectRoot) return null;
   if (cmd.originalPath?.includes("/")) {
-    if ((0, import_path9.isAbsolute)(cmd.originalPath)) return null;
-    const candidate = (0, import_path9.resolve)(cwd, cmd.originalPath);
+    if ((0, import_path10.isAbsolute)(cmd.originalPath)) return null;
+    const candidate = (0, import_path10.resolve)(cwd, cmd.originalPath);
     return isExecutableFile(candidate) ? classify(candidate, projectRoot) : null;
   }
   for (const dir of (env.PATH ?? "").split(":")) {
     if (!dir) continue;
-    const resolvedDir = (0, import_path9.isAbsolute)(dir) ? dir : (0, import_path9.resolve)(cwd, dir);
-    const candidate = (0, import_path9.join)(resolvedDir, cmd.command);
+    const resolvedDir = (0, import_path10.isAbsolute)(dir) ? dir : (0, import_path10.resolve)(cwd, dir);
+    const candidate = (0, import_path10.join)(resolvedDir, cmd.command);
     if (!isExecutableFile(candidate)) continue;
     return classify(candidate, projectRoot);
   }
@@ -15436,7 +15593,7 @@ function safeRegexTest(pattern, input) {
   }
 }
 function expandTilde(path) {
-  return path.startsWith("~/") ? (0, import_os6.homedir)() + path.slice(1) : path;
+  return path.startsWith("~/") ? (0, import_os8.homedir)() + path.slice(1) : path;
 }
 function commandMatchesName(cmd, name) {
   if (name.includes("*")) {
@@ -15454,7 +15611,7 @@ function commandMatchesName(cmd, name) {
     return expandTilde(cmd.originalCommand) === name;
   }
   if (name.startsWith("~/")) {
-    return expandTilde(cmd.originalCommand) === (0, import_os6.homedir)() + name.slice(1);
+    return expandTilde(cmd.originalCommand) === (0, import_os8.homedir)() + name.slice(1);
   }
   return cmd.command === name;
 }
@@ -15555,6 +15712,7 @@ var scopedAlwaysPolicy = ({ cmd, config }) => {
       return { command: cmd.command, args: cmd.args, decision: "deny", reason: "blocked by policy", matchedRule: "alwaysDeny" };
     }
     if (layer.alwaysAllow.some((pattern) => commandMatchesName(cmd, pattern))) {
+      if (cmd.command === "warden" && isProbe(cmd.args)) return null;
       return { command: cmd.command, args: cmd.args, decision: "allow", reason: "safe", matchedRule: "alwaysAllow" };
     }
   }
@@ -15575,6 +15733,17 @@ var localBinary = ({ cmd, config }) => {
   if (collectMergedRule(cmd, config)) return null;
   return { command: cmd.command, args: cmd.args, decision: "allow", reason: `local binary (${cmd.originalPath})`, matchedRule: "localBinary" };
 };
+function configuredRule(cmd, config) {
+  const rule = collectMergedRule(cmd, { ...config, layers: config.layers.slice(0, -1) });
+  return rule && evaluateRule(cmd, rule);
+}
+var signalZero = ({ cmd, config, pathTampered }) => {
+  if (cmd.command !== "kill" || !isExistenceCheck(cmd.args)) return null;
+  if (pathTampered || !["kill", "/bin/kill", "/usr/bin/kill"].includes(cmd.originalCommand) || cmd.resolvedFrom) return null;
+  const restriction = configuredRule(cmd, config);
+  if (restriction && restriction.decision !== "allow") return null;
+  return { command: cmd.command, args: cmd.args, decision: "allow", reason: "signal 0 checks existence only", matchedRule: "kill:check" };
+};
 var shellSyntaxCheckLayer = ({ cmd, config, pathTampered }) => {
   if (!cmd.shellSyntaxCheck || pathTampered || cmd.resolvedFrom) return null;
   if (!isUnwrappableShell(cmd)) return null;
@@ -15585,7 +15754,14 @@ var shellSyntaxCheckLayer = ({ cmd, config, pathTampered }) => {
 };
 var tempDirRmLayer = ({ cmd, config }) => cmd.command === "rm" && cmd.effectiveCwd ? evaluateRmTempDir(cmd, config) : null;
 var chainLocalRmLayer = ({ cmd, config, chain, cwd }) => cmd.command === "rm" && chain?.size ? evaluateRmChainLocal(cmd, chain, config, cwd) : null;
-var specializedLayer = ({ cmd, config, depth, cwd, pathTampered }) => tryRemoteExec(cmd, config, depth) ?? trySubcommandRunner(cmd, config, depth, cwd, pathTampered) ?? tryScriptEval(cmd, config, cwd);
+var specializedLayer = ({ cmd, config, depth, cwd, pathTampered }) => {
+  const result = tryRemoteExec(cmd, config, depth) ?? trySubcommandRunner(cmd, config, depth, cwd, pathTampered) ?? tryScriptEval(cmd, config, cwd);
+  if (cmd.command !== "warden" || !result) return result;
+  const policy = configuredRule(cmd, config);
+  if (policy && DECISION_RANK[policy.decision] > DECISION_RANK[result.decision]) return policy;
+  if (result.decision === "allow" && (cmd.originalPath || cmd.resolvedFrom || pathTampered || config.defaultDecision === "deny")) return null;
+  return { ...result, args: cmd.args };
+};
 var commandRulesLayer = ({ cmd, config }) => {
   const merged = collectMergedRule(cmd, config);
   const result = merged ? evaluateRule(cmd, merged) : null;
@@ -15603,7 +15779,7 @@ var projectCliLayer = ({ cmd, config, cwd, pathTampered }) => {
   return { command: cmd.command, args: cmd.args, decision: "ask", reason: `project CLI: ${match.realPath} (repo-built tool)`, matchedRule: "project-cli", realPath: match.realPath };
 };
 var PRE_LAYERS = [scopedAlwaysPolicy, targetPolicyLayer];
-var AUTO_ALLOW_LAYERS = [chainResolvedBinary, localBinary, shellSyntaxCheckLayer, tempDirRmLayer, chainLocalRmLayer];
+var AUTO_ALLOW_LAYERS = [chainResolvedBinary, localBinary, signalZero, shellSyntaxCheckLayer, tempDirRmLayer, chainLocalRmLayer];
 var RESOLVE_LAYERS = [specializedLayer, commandRulesLayer];
 var POST_RESOLVE_AUTO_ALLOW_LAYERS = [projectCliLayer];
 function evaluateCommand(cmd, config, depth = 0, chainAssignments, cwd, chainTampered = false) {
@@ -15801,6 +15977,162 @@ function anyRuleDenies(cmd, config) {
   return false;
 }
 
+// src/suggest.ts
+function generateFullAllowSnippet(command) {
+  const lines = [
+    "rules:",
+    `  - command: "${command}"`,
+    "    default: allow"
+  ];
+  return lines.join("\n");
+}
+function generateSubcommandSnippet(command, subcommand) {
+  const lines = [
+    "rules:",
+    `  - command: "${command}"`,
+    "    default: ask",
+    "    argPatterns:",
+    "      - match:",
+    `          anyArgMatches: ['^${escapeRegex(subcommand)}$']`,
+    "        decision: allow",
+    `        description: Allow ${command} ${subcommand}`
+  ];
+  return lines.join("\n");
+}
+function escapeRegex(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function generateMultiSubcommandSnippet(command, subs) {
+  const lines = [
+    "rules:",
+    `  - command: "${command}"`,
+    "    default: ask",
+    "    argPatterns:"
+  ];
+  for (const sub of subs) {
+    lines.push("      - match:");
+    lines.push(`          anyArgMatches: ['^${escapeRegex(sub)}$']`);
+    lines.push("        decision: allow");
+    lines.push(`        description: Allow ${command} ${sub}`);
+  }
+  return lines.join("\n");
+}
+function displayReason(d) {
+  if (d.displayReason !== void 0) return d.displayReason;
+  return d.fromProjectConfig ? `project rule for ${d.command}` : d.reason;
+}
+function isSuggestable(g) {
+  if (g.decisionSample !== "ask") return false;
+  return g.matchedRuleSample === void 0 || g.matchedRuleSample === "default" || g.matchedRuleSample === `${g.command}:default`;
+}
+function commandFragments(command, cGroups) {
+  const ruleBearing = cGroups.some((g) => g.matchedRuleSample === `${command}:default`);
+  const hasBare = cGroups.some((g) => g.argShape === "");
+  const subs = [];
+  for (const g of cGroups) {
+    if (g.argShape !== "" && !subs.includes(g.argShape)) subs.push(g.argShape);
+  }
+  const bareComment = `# review manually: ${command} asked bare but is rule-gated`;
+  const subFragment = () => subs.length === 1 ? [generateSubcommandSnippet(command, subs[0])] : [generateMultiSubcommandSnippet(command, subs)];
+  if (ruleBearing) {
+    if (subs.length === 0) {
+      return { fragments: [], comment: bareComment };
+    }
+    return { fragments: subFragment(), comment: hasBare ? bareComment : null };
+  }
+  if (hasBare && subs.length === 0) {
+    return { fragments: [generateFullAllowSnippet(command)], comment: null };
+  }
+  if (hasBare && subs.length > 0) {
+    return {
+      fragments: subFragment(),
+      comment: `# review manually: ${command} asked bare AND with subcommands (${subs.join(", ")}) - no blanket allow emitted`
+    };
+  }
+  return { fragments: subFragment(), comment: null };
+}
+function projectCliHint(groups) {
+  const pcGroups = groups.filter((g) => g.matchedRuleSample === "project-cli");
+  if (pcGroups.length === 0) return null;
+  const commands = [];
+  for (const g of pcGroups) {
+    if (!commands.includes(g.command)) commands.push(g.command);
+  }
+  return [
+    `# ${pcGroups.length} command(s) classified project-cli (${commands.join(", ")}):`,
+    "# set projectCliDefault: allow in ~/.claude/warden.yaml",
+    "# to stop asking for repo-built tools instead of adding per-name rules."
+  ].join("\n");
+}
+function buildAllowlistSnippet(groups, hint) {
+  const commentLines = [];
+  const allowFragments = [];
+  if (hint !== null) commentLines.push(hint);
+  const nonProjectCliGroups = groups.filter((g) => g.matchedRuleSample !== "project-cli");
+  const suggestableByCommand = /* @__PURE__ */ new Map();
+  for (const g of nonProjectCliGroups) {
+    if (!isSuggestable(g)) {
+      const argPart = g.argShape ? ` ${g.argShape}` : "";
+      commentLines.push(`# review manually: ${g.command}${argPart} (${g.sampleReason})`);
+    } else {
+      const list = suggestableByCommand.get(g.command);
+      if (list) list.push(g);
+      else suggestableByCommand.set(g.command, [g]);
+    }
+  }
+  for (const [command, cGroups] of suggestableByCommand) {
+    const { fragments, comment } = commandFragments(command, cGroups);
+    allowFragments.push(...fragments);
+    if (comment) commentLines.push(comment);
+  }
+  if (commentLines.length === 0 && allowFragments.length === 0) return "";
+  const lines = [...commentLines];
+  if (allowFragments.length > 0) {
+    lines.push("rules:");
+    for (const frag of allowFragments) {
+      for (const line of frag.split("\n").slice(1)) lines.push(line);
+    }
+  }
+  return lines.join("\n");
+}
+function formatSuggestionReport(groups, opts) {
+  const topN = opts?.top ?? 10;
+  const topGroups = groups.slice(0, topN);
+  if (groups.length === 0) {
+    if (opts?.json) {
+      return JSON.stringify({ period: { from: null, to: null }, totalAskDeny: 0, distinctGroups: 0, top: [], snippet: "" });
+    }
+    return "No recurring ask/deny entries found.";
+  }
+  let totalAskDeny = 0;
+  let from = null;
+  let to = null;
+  for (const g of groups) {
+    totalAskDeny += g.count;
+    if (from === null || Date.parse(g.firstSeen) < Date.parse(from)) from = g.firstSeen;
+    if (to === null || Date.parse(g.lastSeen) > Date.parse(to)) to = g.lastSeen;
+  }
+  const distinctGroups = groups.length;
+  const hint = projectCliHint(groups);
+  const snippet = buildAllowlistSnippet(topGroups, hint);
+  if (opts?.json) {
+    return JSON.stringify({ period: { from, to }, totalAskDeny, distinctGroups, top: topGroups, snippet });
+  }
+  const lines = [];
+  lines.push(`Warden suggest \u2014 ${from} .. ${to}`);
+  lines.push(`${totalAskDeny} recurring ask/deny occurrences across ${distinctGroups} commands`);
+  lines.push("");
+  lines.push("Top repeated ask/deny entries:");
+  for (const g of topGroups) {
+    const argPart = g.argShape ? ` ${g.argShape}` : "";
+    lines.push(`  ${g.count}x  ${g.command}${argPart}   [${g.decisionSample}] (${g.sampleReason})`);
+  }
+  lines.push("");
+  lines.push("Suggested warden.yaml additions:");
+  lines.push(snippet);
+  return lines.join("\n");
+}
+
 // src/core.ts
 function wardenEval(command, options) {
   const config = loadConfig(options?.cwd);
@@ -15808,7 +16140,18 @@ function wardenEval(command, options) {
 }
 function wardenEvalWithConfig(command, config, cwd) {
   const parsed = parseCommand(command);
-  return evaluate(parsed, config, 0, cwd);
+  const result = evaluate(parsed, config, 0, cwd);
+  if (result.decision !== "ask") return result;
+  const summaries = describeSignals(result.details);
+  if (!summaries.size) return result;
+  const details = result.details.map((d) => {
+    const summary = summaries.get(d);
+    if (!summary) return d;
+    const prior = displayReason(d);
+    return { ...d, displayReason: (prior === "needs review" ? "" : prior + " - ") + summary };
+  });
+  const reason = details.filter((d) => d.decision === "ask").map((d) => `${d.command}: ${displayReason(d)}`).join("; ");
+  return { ...result, details, reason: result.reason.startsWith("Subshell command: ") ? "Subshell command: " + reason : reason };
 }
 
 // src/audit-analyze.ts
@@ -15976,162 +16319,10 @@ function parseDurationMs(spec) {
   return Number(m[1]) * mult[m[2]];
 }
 
-// src/suggest.ts
-function generateFullAllowSnippet(command) {
-  const lines = [
-    "rules:",
-    `  - command: "${command}"`,
-    "    default: allow"
-  ];
-  return lines.join("\n");
-}
-function generateSubcommandSnippet(command, subcommand) {
-  const lines = [
-    "rules:",
-    `  - command: "${command}"`,
-    "    default: ask",
-    "    argPatterns:",
-    "      - match:",
-    `          anyArgMatches: ['^${escapeRegex(subcommand)}$']`,
-    "        decision: allow",
-    `        description: Allow ${command} ${subcommand}`
-  ];
-  return lines.join("\n");
-}
-function escapeRegex(s) {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-function generateMultiSubcommandSnippet(command, subs) {
-  const lines = [
-    "rules:",
-    `  - command: "${command}"`,
-    "    default: ask",
-    "    argPatterns:"
-  ];
-  for (const sub of subs) {
-    lines.push("      - match:");
-    lines.push(`          anyArgMatches: ['^${escapeRegex(sub)}$']`);
-    lines.push("        decision: allow");
-    lines.push(`        description: Allow ${command} ${sub}`);
-  }
-  return lines.join("\n");
-}
-function isSuggestable(g) {
-  if (g.decisionSample !== "ask") return false;
-  return g.matchedRuleSample === void 0 || g.matchedRuleSample === "default" || g.matchedRuleSample === `${g.command}:default`;
-}
-function commandFragments(command, cGroups) {
-  const ruleBearing = cGroups.some((g) => g.matchedRuleSample === `${command}:default`);
-  const hasBare = cGroups.some((g) => g.argShape === "");
-  const subs = [];
-  for (const g of cGroups) {
-    if (g.argShape !== "" && !subs.includes(g.argShape)) subs.push(g.argShape);
-  }
-  const bareComment = `# review manually: ${command} asked bare but is rule-gated`;
-  const subFragment = () => subs.length === 1 ? [generateSubcommandSnippet(command, subs[0])] : [generateMultiSubcommandSnippet(command, subs)];
-  if (ruleBearing) {
-    if (subs.length === 0) {
-      return { fragments: [], comment: bareComment };
-    }
-    return { fragments: subFragment(), comment: hasBare ? bareComment : null };
-  }
-  if (hasBare && subs.length === 0) {
-    return { fragments: [generateFullAllowSnippet(command)], comment: null };
-  }
-  if (hasBare && subs.length > 0) {
-    return {
-      fragments: subFragment(),
-      comment: `# review manually: ${command} asked bare AND with subcommands (${subs.join(", ")}) - no blanket allow emitted`
-    };
-  }
-  return { fragments: subFragment(), comment: null };
-}
-function projectCliHint(groups) {
-  const pcGroups = groups.filter((g) => g.matchedRuleSample === "project-cli");
-  if (pcGroups.length === 0) return null;
-  const commands = [];
-  for (const g of pcGroups) {
-    if (!commands.includes(g.command)) commands.push(g.command);
-  }
-  return [
-    `# ${pcGroups.length} command(s) classified project-cli (${commands.join(", ")}):`,
-    "# set projectCliDefault: allow in ~/.claude/warden.yaml",
-    "# to stop asking for repo-built tools instead of adding per-name rules."
-  ].join("\n");
-}
-function buildAllowlistSnippet(groups, hint) {
-  const commentLines = [];
-  const allowFragments = [];
-  if (hint !== null) commentLines.push(hint);
-  const nonProjectCliGroups = groups.filter((g) => g.matchedRuleSample !== "project-cli");
-  const suggestableByCommand = /* @__PURE__ */ new Map();
-  for (const g of nonProjectCliGroups) {
-    if (!isSuggestable(g)) {
-      const argPart = g.argShape ? ` ${g.argShape}` : "";
-      commentLines.push(`# review manually: ${g.command}${argPart} (${g.sampleReason})`);
-    } else {
-      const list = suggestableByCommand.get(g.command);
-      if (list) list.push(g);
-      else suggestableByCommand.set(g.command, [g]);
-    }
-  }
-  for (const [command, cGroups] of suggestableByCommand) {
-    const { fragments, comment } = commandFragments(command, cGroups);
-    allowFragments.push(...fragments);
-    if (comment) commentLines.push(comment);
-  }
-  if (commentLines.length === 0 && allowFragments.length === 0) return "";
-  const lines = [...commentLines];
-  if (allowFragments.length > 0) {
-    lines.push("rules:");
-    for (const frag of allowFragments) {
-      for (const line of frag.split("\n").slice(1)) lines.push(line);
-    }
-  }
-  return lines.join("\n");
-}
-function formatSuggestionReport(groups, opts) {
-  const topN = opts?.top ?? 10;
-  const topGroups = groups.slice(0, topN);
-  if (groups.length === 0) {
-    if (opts?.json) {
-      return JSON.stringify({ period: { from: null, to: null }, totalAskDeny: 0, distinctGroups: 0, top: [], snippet: "" });
-    }
-    return "No recurring ask/deny entries found.";
-  }
-  let totalAskDeny = 0;
-  let from = null;
-  let to = null;
-  for (const g of groups) {
-    totalAskDeny += g.count;
-    if (from === null || Date.parse(g.firstSeen) < Date.parse(from)) from = g.firstSeen;
-    if (to === null || Date.parse(g.lastSeen) > Date.parse(to)) to = g.lastSeen;
-  }
-  const distinctGroups = groups.length;
-  const hint = projectCliHint(groups);
-  const snippet = buildAllowlistSnippet(topGroups, hint);
-  if (opts?.json) {
-    return JSON.stringify({ period: { from, to }, totalAskDeny, distinctGroups, top: topGroups, snippet });
-  }
-  const lines = [];
-  lines.push(`Warden suggest \u2014 ${from} .. ${to}`);
-  lines.push(`${totalAskDeny} recurring ask/deny occurrences across ${distinctGroups} commands`);
-  lines.push("");
-  lines.push("Top repeated ask/deny entries:");
-  for (const g of topGroups) {
-    const argPart = g.argShape ? ` ${g.argShape}` : "";
-    lines.push(`  ${g.count}x  ${g.command}${argPart}   [${g.decisionSample}] (${g.sampleReason})`);
-  }
-  lines.push("");
-  lines.push("Suggested warden.yaml additions:");
-  lines.push(snippet);
-  return lines.join("\n");
-}
-
 // src/diagnose.ts
 var import_fs6 = require("fs");
-var import_path10 = require("path");
-var import_os7 = __toESM(require("os"), 1);
+var import_path11 = require("path");
+var import_os9 = __toESM(require("os"), 1);
 function extractVersionField(obj) {
   if (obj && typeof obj === "object") {
     const v = obj.version;
@@ -16154,7 +16345,7 @@ function extractMarketplaceWardenVersion(obj) {
   return void 0;
 }
 function readStamp(root, relPath, extract, stamps, unparseable, invalid) {
-  const fullPath = (0, import_path10.join)(root, relPath);
+  const fullPath = (0, import_path11.join)(root, relPath);
   if (!(0, import_fs6.existsSync)(fullPath)) return;
   try {
     const raw = (0, import_fs6.readFileSync)(fullPath, "utf-8");
@@ -16195,7 +16386,7 @@ function scanSettingsFile(path, denyBash, askBash, allowBash) {
   }
 }
 function readHooksJson(root) {
-  const hooksJsonPath = (0, import_path10.join)(root, "hooks", "hooks.json");
+  const hooksJsonPath = (0, import_path11.join)(root, "hooks", "hooks.json");
   try {
     const raw = (0, import_fs6.readFileSync)(hooksJsonPath, "utf-8");
     return [JSON.parse(raw), null];
@@ -16262,7 +16453,7 @@ function lookupInstalledPlugin(pluginsJsonPath, repoRoot2) {
   return null;
 }
 function isWardenSourceTree(repoRoot2) {
-  const pkgPath = (0, import_path10.join)(repoRoot2, "package.json");
+  const pkgPath = (0, import_path11.join)(repoRoot2, "package.json");
   try {
     if ((0, import_fs6.existsSync)(pkgPath)) {
       const raw = (0, import_fs6.readFileSync)(pkgPath, "utf-8");
@@ -16276,18 +16467,18 @@ function isWardenSourceTree(repoRoot2) {
   return false;
 }
 function resolvePluginRoot(env) {
-  const pluginsJsonPath = (0, import_path10.join)(env.home, ".claude", "plugins", "installed_plugins.json");
+  const pluginsJsonPath = (0, import_path11.join)(env.home, ".claude", "plugins", "installed_plugins.json");
   const installed = lookupInstalledPlugin(pluginsJsonPath, env.repoRoot);
   if (installed && installed.inspectError) return installed;
-  if (installed && (0, import_path10.resolve)(installed.installPath ?? "") === (0, import_path10.resolve)(env.repoRoot)) return installed;
+  if (installed && (0, import_path11.resolve)(installed.installPath ?? "") === (0, import_path11.resolve)(env.repoRoot)) return installed;
   if (isWardenSourceTree(env.repoRoot)) return { mode: "dev", root: env.repoRoot };
   if (installed) return installed;
   return { mode: "not-found", root: env.repoRoot };
 }
 var SETTINGS_FILES = [
-  (env) => (0, import_path10.join)(env.home, ".claude", "settings.json"),
-  (env) => (0, import_path10.join)(env.cwd, ".claude", "settings.json"),
-  (env) => (0, import_path10.join)(env.cwd, ".claude", "settings.local.json")
+  (env) => (0, import_path11.join)(env.home, ".claude", "settings.json"),
+  (env) => (0, import_path11.join)(env.cwd, ".claude", "settings.json"),
+  (env) => (0, import_path11.join)(env.cwd, ".claude", "settings.local.json")
 ];
 function isBashEntry(entry) {
   return entry === "Bash" || entry.startsWith("Bash(");
@@ -16413,7 +16604,7 @@ function checkBinary(env) {
       fix: "Install or reinstall the Warden plugin."
     };
   }
-  const binaryPath = (0, import_path10.join)(pr.root, "dist", "index.cjs");
+  const binaryPath = (0, import_path11.join)(pr.root, "dist", "index.cjs");
   const rebuildFix = pr.mode === "dev" ? 'Run "pnpm run build" to compile the plugin.' : "Reinstall the plugin.";
   const permFix = pr.mode === "dev" ? 'Check permissions on dist/index.cjs, then run "pnpm run build".' : "Check permissions on the installed plugin binary or reinstall the plugin.";
   try {
@@ -16475,8 +16666,8 @@ function checkPathWritable(path, mode, notWritableDetail, notWritableFix, unknow
 function checkAuditWritable(env) {
   setQuiet(true);
   const rawAuditPath = loadConfig(env.cwd).auditPath;
-  const auditPath = (0, import_path10.isAbsolute)(rawAuditPath) ? rawAuditPath : (0, import_path10.resolve)(env.cwd, rawAuditPath);
-  const auditDir = (0, import_path10.dirname)(auditPath);
+  const auditPath = (0, import_path11.isAbsolute)(rawAuditPath) ? rawAuditPath : (0, import_path11.resolve)(env.cwd, rawAuditPath);
+  const auditDir = (0, import_path11.dirname)(auditPath);
   if (!(0, import_fs6.existsSync)(auditDir)) {
     return {
       id: "audit-writable",
@@ -16605,7 +16796,7 @@ function checkVersionSync(env) {
   }
   const root = pr.root;
   const isKnownWardenRoot = pr.mode === "installed" || pr.mode === "dev";
-  if (!isKnownWardenRoot && !(0, import_fs6.existsSync)((0, import_path10.join)(root, "package.json"))) {
+  if (!isKnownWardenRoot && !(0, import_fs6.existsSync)((0, import_path11.join)(root, "package.json"))) {
     return {
       id: "version-sync",
       status: "skip",
@@ -16625,9 +16816,9 @@ function checkVersionSync(env) {
 }
 function runDiagnostics(env) {
   const resolved = {
-    home: env?.home ?? import_os7.default.homedir(),
+    home: env?.home ?? import_os9.default.homedir(),
     cwd: env?.cwd ?? process.cwd(),
-    repoRoot: env?.repoRoot ?? (0, import_path10.resolve)(__dirname, "..")
+    repoRoot: env?.repoRoot ?? (0, import_path11.resolve)(__dirname, "..")
   };
   const checks = [
     { id: "native-permissions", fn: () => checkNativePermissions(resolved) },
@@ -16660,6 +16851,7 @@ function printHelp() {
   process.stdout.write(
     [
       "Usage: warden eval [options] <command>",
+      "       warden probe <seconds> <command> [args...]",
       "       warden suggest [options]",
       "       warden validate [options]",
       "       warden diagnose [options]",
@@ -16671,6 +16863,7 @@ function printHelp() {
       "",
       "Commands:",
       "  eval       Evaluate a shell command",
+      "  probe      Run a disposable foreground command for up to 1-86400 seconds",
       "  suggest    Suggest rules from audit log",
       "  validate   Validate warden.yaml config files",
       "  diagnose   Run diagnostics health-check",
@@ -16682,6 +16875,7 @@ function printHelp() {
       "  -h, --help    Show this help",
       "",
       "Exit codes:",
+      "  probe:        child status, 124 on timeout, 126/127 on launch failure",
       "  eval/suggest: 0 = allow, 1 = ask, 2 = deny",
       "  validate:     0 = no warnings, 1 = warnings found",
       "  diagnose:     0 = all checks pass, 1 = fail/unknown found",
@@ -16896,7 +17090,9 @@ function main() {
   }
   const subcommand = argv[0];
   const rest = argv.slice(1);
-  if (subcommand === "eval") {
+  if (subcommand === "probe") {
+    runProbe(argv);
+  } else if (subcommand === "eval") {
     runEval(rest);
   } else if (subcommand === "suggest") {
     runSuggest(rest);

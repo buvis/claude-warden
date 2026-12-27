@@ -2,6 +2,7 @@ import { writeSync } from 'fs';
 import { wardenEvalWithConfig } from './core';
 import { loadConfig } from './rules';
 import { formatSystemMessage } from './suggest';
+import { isSignalCommand } from './process-signals';
 import { sendNotification } from './notify';
 import { logDecision, logPrivateDecision } from './audit';
 import { getYoloState, activateYolo, deactivateYolo, parseYoloCommand } from './yolo';
@@ -347,7 +348,9 @@ async function main() {
   // decision === 'ask' - provide feedback via systemMessage
   logDecision(config, input, result, elapsed, false);
   if (config.notifyOnAsk) {
-    const truncated = command.length > 80 ? command.slice(0, 77) + '...' : command;
+    const target = result.details.find(d => d.decision === 'ask' && isSignalCommand(d.command));
+    const message = target?.displayReason ?? command;
+    const truncated = message.length > 80 ? message.slice(0, 77) + '...' : message;
     sendNotification('Claude Warden', `Permission needed: ${truncated}`, config);
   }
   const { reason, systemMessage } = formatSystemMessage('ask', command, result.details, result.reason);

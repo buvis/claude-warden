@@ -25,6 +25,25 @@ Also asks before any tool - Bash, `Read`/`Edit`/`Write`/`Grep`/`Glob`, or an
 MCP tool - reads a configured private-paths root (a notes vault, secrets
 directory). See [Private Paths](docs/guide/private-paths.md).
 
+## Disposable probes and kill prompts
+
+For a temporary foreground command, use `warden probe 10 sleep 30` with the Warden CLI.
+The first number is the time limit in seconds (1 to 86400). The hook checks the
+inner command. The launcher passes arguments directly to it, without a shell.
+At the deadline it sends SIGTERM to its own child, waits two seconds, then
+sends SIGKILL if the child is still running. A timeout returns 124. An earlier
+exit returns the child's status. Cancelling the launcher with SIGINT, SIGHUP or
+SIGTERM also stops the child. Use this only for single foreground processes.
+It does not manage grandchildren, daemons or persistent services.
+
+A separate `kill 123` still asks. Warden shows the signal and a snapshot of up to
+12 local targets, including their names, elapsed times and parents when available.
+It uses macOS process information through the Apple developer tools' Python 3,
+or `/bin/ps` on Linux. Missing details never grant permission. A name or PID
+cannot prove that the process belongs to a probe. Group and pattern requests
+can affect multiple processes. A literal `kill -0 123` sends no signal and can
+run without a prompt unless a stricter rule applies.
+
 ## Install
 
 Two commands inside Claude Code:

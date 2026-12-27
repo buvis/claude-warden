@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **processes**: show target names, ages, parents and signals in kill prompts, allow literal `kill -0` checks, and stop disposable commands automatically with `warden probe`
+
 ### Fixed
 
 - **evaluator**: allow `sh -n` and `bash -n` syntax checks without prompting for permission to run the script

@@ -1,3 +1,5 @@
+import { isProbe } from './probe';
+import { isExistenceCheck } from './process-signals';
 import { homedir } from 'os';
 import type {
   ParseResult, WardenConfig, EvalResult,
@@ -209,6 +211,8 @@ const scopedAlwaysPolicy: DecisionLayer = ({ cmd, config }) => {
       return { command: cmd.command, args: cmd.args, decision: 'deny', reason: 'blocked by policy', matchedRule: 'alwaysDeny' };
     }
     if (layer.alwaysAllow.some(pattern => commandMatchesName(cmd, pattern))) {
+      // Permission to invoke Warden never extends to the program being probed.
+      if (cmd.command === 'warden' && isProbe(cmd.args)) return null;
       return { command: cmd.command, args: cmd.args, decision: 'allow', reason: 'safe', matchedRule: 'alwaysAllow' };
     }
   }
@@ -240,6 +244,20 @@ const localBinary: DecisionLayer = ({ cmd, config }) => {
   return { command: cmd.command, args: cmd.args, decision: 'allow', reason: `local binary (${cmd.originalPath})`, matchedRule: 'localBinary' };
 };
 
+function configuredRule(cmd: ParsedCommand, config: WardenConfig): CommandEvalDetail | null {
+  const rule = collectMergedRule(cmd, { ...config, layers: config.layers.slice(0, -1) });
+  return rule && evaluateRule(cmd, rule);
+}
+
+// Only relax the built-in prompt. Explicit user/project restrictions still win.
+const signalZero: DecisionLayer = ({ cmd, config, pathTampered }) => {
+  if (cmd.command !== 'kill' || !isExistenceCheck(cmd.args)) return null;
+  if (pathTampered || !['kill', '/bin/kill', '/usr/bin/kill'].includes(cmd.originalCommand) || cmd.resolvedFrom) return null;
+  const restriction = configuredRule(cmd, config);
+  if (restriction && restriction.decision !== 'allow') return null;
+  return { command: cmd.command, args: cmd.args, decision: 'allow', reason: 'signal 0 checks existence only', matchedRule: 'kill:check' };
+};
+
 const shellSyntaxCheckLayer: DecisionLayer = ({ cmd, config, pathTampered }) => {
   if (!cmd.shellSyntaxCheck || pathTampered || cmd.resolvedFrom) return null;
   if (!isUnwrappableShell(cmd)) return null;
@@ -260,10 +278,16 @@ const chainLocalRmLayer: DecisionLayer = ({ cmd, config, chain, cwd }) =>
 
 // Specialized evaluators: trusted remote contexts, subcommand runners (uv/xargs/find/npx),
 // and script-safety scanning (python/node/perl/ruby/php). Real evaluations, not defaults.
-const specializedLayer: DecisionLayer = ({ cmd, config, depth, cwd, pathTampered }) =>
-  tryRemoteExec(cmd, config, depth) ??
-  trySubcommandRunner(cmd, config, depth, cwd, pathTampered) ??
-  tryScriptEval(cmd, config, cwd);
+const specializedLayer: DecisionLayer = ({ cmd, config, depth, cwd, pathTampered }) => {
+  const result = tryRemoteExec(cmd, config, depth) ??
+    trySubcommandRunner(cmd, config, depth, cwd, pathTampered) ??
+    tryScriptEval(cmd, config, cwd);
+  if (cmd.command !== 'warden' || !result) return result;
+  const policy = configuredRule(cmd, config);
+  if (policy && DECISION_RANK[policy.decision] > DECISION_RANK[result.decision]) return policy;
+  if (result.decision === 'allow' && (cmd.originalPath || cmd.resolvedFrom || pathTampered || config.defaultDecision === 'deny')) return null;
+  return { ...result, args: cmd.args };
+};
 
 // User command rules merged across config layers. A project-sourced result that
 // is weaker than the configured default defers, so the default applies instead.
@@ -294,7 +318,7 @@ const PRE_LAYERS: DecisionLayer[] = [scopedAlwaysPolicy, targetPolicyLayer];
 // Safety invariant lives here: auto-allow layers only upgrade the default "ask" for
 // unknown commands — they never downgrade an explicit deny. Under defaultDecision
 // 'deny' this whole group is skipped (see evaluateCommand), so no auto-allow can fire.
-const AUTO_ALLOW_LAYERS: DecisionLayer[] = [chainResolvedBinary, localBinary, shellSyntaxCheckLayer, tempDirRmLayer, chainLocalRmLayer];
+const AUTO_ALLOW_LAYERS: DecisionLayer[] = [chainResolvedBinary, localBinary, signalZero, shellSyntaxCheckLayer, tempDirRmLayer, chainLocalRmLayer];
 
 // Real evaluations that run regardless of defaultDecision.
 const RESOLVE_LAYERS: DecisionLayer[] = [specializedLayer, commandRulesLayer];

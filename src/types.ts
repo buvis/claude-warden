@@ -215,6 +215,7 @@ export interface EvalResult {
 }
 
 export interface CommandEvalDetail {
+  displayReason?: string;
   command: string;
   args: string[];
   decision: Decision;

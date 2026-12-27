@@ -36,6 +36,10 @@ export function buildCodexRuleRecords(config: WardenConfig): CodexRuleRecord[] {
   const records: CodexRuleRecord[] = [];
   for (const command of collectCandidateCommands(config)) {
     const result = wardenEvalWithConfig(command, config);
+    if (command === 'warden' && result.decision === 'allow') {
+      records.push({ command, decision: 'ask', reason: 'warden: depends on arguments' });
+      continue;
+    }
     records.push({
       command,
       decision: result.decision,

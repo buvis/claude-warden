@@ -1,6 +1,7 @@
 import { lstatSync, readlinkSync, realpathSync, statSync } from 'fs';
 import { basename, isAbsolute, join, resolve } from 'path';
-import { skipLeadingFlags } from './args';
+import { isProbe } from './probe';
+import { makeCommand, skipLeadingFlags } from './args';
 import { parseCommand } from './parser';
 import type { ParsedCommand, ParseResult } from './types';
 import { cdChainBases, realpathLenient as realpathFollow } from './write-scope';
@@ -353,6 +354,10 @@ function singleCommandHit(
   config: PrivatePathsConfig,
   env: NodeJS.ProcessEnv,
 ): boolean {
+  if (cmd.command === 'warden' && isProbe(cmd.args)) {
+    const inner = makeCommand(cmd.args[2], cmd.args.slice(3));
+    if (inner.command === 'warden' || singleCommandHit(inner, base, config, env)) return true;
+  }
   // An unfollowable cd leaves the directory unknown, so anything resolved
   // against it fails closed. With no root configured there is no directory to
   // be wrong about, so the arm stays inert.

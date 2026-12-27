@@ -1,6 +1,8 @@
 import { parseCommand } from './parser';
 import { evaluate } from './evaluator';
 import { loadConfig } from './rules';
+import { describeSignals } from './process-signals';
+import { displayReason } from './suggest';
 import type { WardenConfig, EvalResult } from './types';
 
 /** Evaluate a shell command against Warden rules, loading config automatically. */
@@ -12,5 +14,16 @@ export function wardenEval(command: string, options?: { cwd?: string }): EvalRes
 /** Evaluate a shell command against Warden rules with a pre-loaded config. */
 export function wardenEvalWithConfig(command: string, config: WardenConfig, cwd?: string): EvalResult {
   const parsed = parseCommand(command);
-  return evaluate(parsed, config, 0, cwd);
+  const result = evaluate(parsed, config, 0, cwd);
+  if (result.decision !== 'ask') return result;
+  const summaries = describeSignals(result.details);
+  if (!summaries.size) return result;
+  const details = result.details.map(d => {
+    const summary = summaries.get(d);
+    if (!summary) return d;
+    const prior = displayReason(d);
+    return { ...d, displayReason: (prior === 'needs review' ? '' : prior + ' - ') + summary };
+  });
+  const reason = details.filter(d => d.decision === 'ask').map(d => `${d.command}: ${displayReason(d)}`).join('; ');
+  return { ...result, details, reason: result.reason.startsWith('Subshell command: ') ? 'Subshell command: ' + reason : reason };
 }

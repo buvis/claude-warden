@@ -1,4 +1,5 @@
 import type { CommandEvalDetail } from './types';
+import { isSignalCommand } from './process-signals';
 import type { AskGroup } from './audit-analyze';
 
 export function generateAllowSnippet(details: CommandEvalDetail[]): string {
@@ -86,7 +87,8 @@ export interface FormattedMessage {
   systemMessage?: string;
 }
 
-function displayReason(d: CommandEvalDetail): string {
+export function displayReason(d: CommandEvalDetail): string {
+  if (d.displayReason !== undefined) return d.displayReason;
   return d.fromProjectConfig ? `project rule for ${d.command}` : d.reason;
 }
 
@@ -107,6 +109,12 @@ export function formatSystemMessage(
     const cmds = [...new Set(relevant.map(d => d.command))];
     const allowHint = cmds.length === 1 ? `/warden:allow ${cmds[0]}` : '/warden:allow';
     const body = parts.length > 0 ? parts.join('; ') : (fallbackReason || '');
+    if (relevant.some(d => isSignalCommand(d.command))) {
+      return {
+        reason: `[warden] ${body}`,
+        systemMessage: `${body}\nWarden cannot verify these targets are disposable probes. Check the targets before approving.`,
+      };
+    }
     const reason = `[warden] ${body} (${allowHint})`;
 
     // Verbose help in systemMessage - use resolved command name for allow hints
