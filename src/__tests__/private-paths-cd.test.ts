@@ -10,6 +10,7 @@ vi.mock('os', async (importOriginal) => {
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import * as parserModule from '../parser';
 import { parseCommand } from '../parser';
 import {
   parsePrivatePaths,
@@ -685,6 +686,91 @@ describe('privatePaths: a cd inside the chain moves the base', () => {
         expect(performance.now() - start).toBeLessThan(2000);
         if (kind === 'not none') expect(['touch', 'limit']).toContain(actual);
         else expect(actual).toBe(kind);
+      }, SLOW);
+    });
+
+    describe('dangling symlink hops', () => {
+      // <dir>/l0 -> l1 -> ... -> l39 -> a path that does not exist
+      const chain = (name: string, target: string) => {
+        const dir = join(fx.base, name);
+        mkdirSync(dir);
+        for (let i = 0; i < 39; i++) symlinkSync(join(dir, `l${i + 1}`), join(dir, `l${i}`));
+        symlinkSync(target, join(dir, 'l39'));
+        return dir;
+      };
+      const through = (n: number) => `cat ${list(n, i => `l0/${i}`)}`;
+      let inside: string;
+      let outside: string;
+      beforeAll(() => {
+        inside = chain('chain-in', join(fx.bim, 'missing'));
+        outside = chain('chain-out', join(fx.home, 'bimx', 'missing'));
+      });
+
+      it('resolves a few operands to the end of the chain', () => {
+        expectKind(through(3), 'touch', inside);
+        expectKind(through(3), 'none', outside);
+        // The links are found from the passed cwd only.
+        expectKind(through(3), 'none', fx.project);
+      });
+
+      it('charges at least one unit for every followed hop', () => {
+        // 420 operands of 40 hops are 16800 hops, past the 16384 units.
+        expectKind(through(420), 'limit', outside);
+      }, SLOW);
+
+      it.each([
+        ['alone', ''],
+        ['before a private read', ' ~/bim/secret.md'],
+      ])('gives limit in time for 4000 operands through the chain %s', (_name, tail) => {
+        const parsed = parseCommand(through(4000) + tail);
+        const start = performance.now();
+        const actual = privateHitKind(parsed, outside, fx.config, fx.env);
+        expect(performance.now() - start).toBeLessThan(2000);
+        expect(actual).toBe('limit');
+      }, SLOW);
+    });
+
+    describe('a substitution is parsed once', () => {
+      const from31 = (tail: string) => `${list(31, i => `cd d${i}`, '; ')}; ${tail}`;
+
+      // The texts privateHitKind itself parses; the outer command is parsed first.
+      const parsedTexts = (cmd: string, kind: PrivateHitKind) => {
+        const parsed = parseCommand(cmd);
+        const spy = vi.spyOn(parserModule, 'parseCommand');
+        try {
+          expect(privateHitKind(parsed, fx.project, fx.config, fx.env)).toBe(kind);
+          return spy.mock.calls.map(([text]) => text);
+        } finally {
+          spy.mockRestore();
+        }
+      };
+
+      it.each([
+        ['nested, judged from 32 directories', from31('v=$(w=$(cat x))'), 2],
+        ['repeated in one command', 'echo $(cat x) && cd sub && echo $(cat x) $(cat x)', 1],
+        ['two different texts', from31('v="$(cat x) $(cat y) $(cat x)"'), 2],
+      ])('parses each distinct text one time: %s', (_name, cmd, distinct) => {
+        const texts = parsedTexts(cmd, 'none');
+        expect(texts).toHaveLength(distinct);
+        expect(new Set(texts).size).toBe(distinct);
+      });
+
+      it('judges a repeated text from the directory of each occurrence', () => {
+        parsedTexts('echo $(cat secret.md) && cd ~/bim && echo $(cat secret.md)', 'touch');
+        parsedTexts('echo $(cat secret.md) && cd ~/bimx && echo $(cat secret.md)', 'none');
+      });
+
+      // An outside read spends the budget over the 32 directories.
+      it.each<[string, PrivateHitKind]>([
+        ['cat ~/bimx/secret.md', 'limit'],
+        ['cat ~/bim/secret.md', 'touch'],
+      ])('answers in time for a 900 KB nested body ending in %s', (last, kind) => {
+        const parsed = parseCommand(from31(`v=$(w=$(${'a=1;'.repeat(225_000)}${last}))`));
+        expect(parsed.parseError).toBe(false);
+        const start = performance.now();
+        const actual = privateHitKind(parsed, fx.project, fx.config, fx.env);
+        expect(performance.now() - start).toBeLessThan(2000);
+        expect(actual).toBe(kind);
       }, SLOW);
     });
   });
