@@ -211,6 +211,12 @@ describe('privatePaths: a cd inside the chain moves the base', () => {
       expect(hit('cd - && php -n -l app.php')).toBe(true);
       expect(hit('cd - && luac -p init.lua')).toBe(true);
       expect(hit('luac -p', fx.bim)).toBe(true);
+      expect(hit('luac -p -l -l', fx.bim)).toBe(true);
+      expect(hit('cd - && dash -o noexec a.sh')).toBe(true);
+      expect(hit('shfmt --find .', fx.home)).toBe(true);
+      expect(hit('shfmt -i 2 -ln bash ~/bim/check.sh')).toBe(true);
+      expect(hit('gofmt .', fx.home)).toBe(true);
+      expect(hit('php -n --syntax-check ~/bim/check.php')).toBe(true);
       expect(hit('shfmt -d a.sh ~/bim/check.sh')).toBe(true);
       expect(hit('gofmt -l .', fx.home)).toBe(true);
       expect(hit('shfmt -d ~')).toBe(true);

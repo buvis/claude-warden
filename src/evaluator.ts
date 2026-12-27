@@ -263,6 +263,9 @@ const CHECK_REASONS = {
   syntaxCheck: 'syntax check',
   formatCheck: 'format check',
   batteryStatus: 'battery status',
+  powerStatus: 'power settings and status',
+  toolInfo: 'tool information',
+  bytecodeListing: 'bytecode listing without writing a file',
 };
 
 const readOnlyCheckLayer: DecisionLayer = ({ cmd, config, pathTampered }) => {

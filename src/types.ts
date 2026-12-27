@@ -9,7 +9,7 @@ export interface ParsedCommand {
   effectiveCwd?: string;
   /** Certified only on a direct invocation, never on a script extracted as a command. */
   readOnlyCheck?: {
-    kind: 'shellSyntaxCheck' | 'syntaxCheck' | 'formatCheck' | 'batteryStatus';
+    kind: 'shellSyntaxCheck' | 'syntaxCheck' | 'formatCheck' | 'batteryStatus' | 'powerStatus' | 'toolInfo' | 'bytecodeListing';
     files: string[];
   };
   /** Set when the command consumes a single heredoc redirect (`<<`/`<<-`) with
