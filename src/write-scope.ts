@@ -389,9 +389,12 @@ function resolveTarget(
 function resolveWord(word: string, base: string | null, env: NodeJS.ProcessEnv): string | null {
   const homed = expandHome(word, env);
   if (homed.startsWith('~')) return null; // ~user: bash expands it, warden cannot
-  if (isAbsolute(homed)) return realpathLenient(homed);
-  if (base === null) return null; // relative target after an unfollowable cd
-  return realpathLenient(join(base, homed));
+  if (base === null && !isAbsolute(homed)) return null; // relative target after an unfollowable cd
+  const links = { followed: 0 };
+  const real = realpathLenient(isAbsolute(homed) ? homed : join(base ?? '', homed), links);
+  // Above the limit `real` is only the path as written. rm and mv do not follow
+  // the last link, so such a path can still be written.
+  return links.followed > MAX_LINKS ? null : real;
 }
 
 /**
@@ -500,7 +503,7 @@ export function writeScopeBreach(
     const base = bases[i];
     const body = parseProbeShell(cmd);
     if (body) {
-      if (base === null || body.parseError || body.incomplete) return 'enforce_write_scope: cannot resolve probe shell';
+      if (base === null || body.parseError || body.tooDeep || body.incomplete) return 'enforce_write_scope: cannot resolve probe shell';
       const breach = writeScopeBreach(body.commands, roots, base, env, body.chainAssignments);
       if (breach) return breach;
     }

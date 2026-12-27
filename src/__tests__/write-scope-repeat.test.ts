@@ -186,6 +186,16 @@ function linkChain(count: number, end: string): string {
   return join(repo, 'n0');
 }
 
+describe('write fence: a probe body that was refused', () => {
+  it('refuses a probe whose nested shell body passes the copy cap', () => {
+    const target = join(outside, 'f');
+    const probe = (commands: number) =>
+      breach(`warden probe 5 sh -c 'sh -c "{ ${'a; '.repeat(commands)}} ${`> ${target} `.repeat(128)}"'`);
+    expect(probe(2)).toContain(target);
+    expect(probe(129)).toMatch(/cannot resolve/i);
+  });
+});
+
 describe('write fence: the limit of 40 links', () => {
   it('starts a new link count for each target', () => {
     symlinkSync('.', join(repo, 'a'));
@@ -214,6 +224,13 @@ describe('write fence: the limit of 40 links', () => {
     const links = { followed: 0 };
     expect(realpathLenient(linkChain(40, end), links)).toBe(end);
     expect(links.followed).toBe(40);
+  });
+
+  it('refuses to remove a link outside the roots that heads a long chain', () => {
+    // rm does not follow the last link, so the kernel accepts this path.
+    symlinkSync(outside, join(repo, 'esc'));
+    for (let i = 0; i < 40; i++) symlinkSync(`n${i + 1}`, join(outside, `n${i}`));
+    expect(breach('rm esc/n0')).toMatch(/cannot resolve/i);
   });
 
   it('gives the path itself for a dangling chain of 41 links', () => {
