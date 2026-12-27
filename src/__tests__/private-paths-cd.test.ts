@@ -14,6 +14,8 @@ import { parseCommand } from '../parser';
 import {
   parsePrivatePaths,
   commandPrivateHit,
+  privateHitKind,
+  type PrivateHitKind,
   type PrivatePathsConfig,
 } from '../private-paths';
 import { cdChainBases } from '../write-scope';
@@ -461,6 +463,170 @@ describe('privatePaths: a cd inside the chain moves the base', () => {
         // One higher and the same chain is followed to its end.
         expect(capped(chain, start, 3), `${start}`).toEqual([start, fx.home, fx.bim, fx.other]);
       }
+    });
+  });
+
+  describe('privateHitKind shares one work budget across the whole call', () => {
+    const SLOW = 120_000;
+    const list = (n: number, make: (i: number) => string, sep = ' ') =>
+      Array.from({ length: n }, (_, i) => make(i)).join(sep);
+    const names = (n: number) => list(n, i => `n${i}`);
+    const deep = (parts: number, first = 'p') => first + '/p'.repeat(parts - 1);
+    const cds = (n: number) => list(n, i => `cd d${i}`, ' && ');
+    const nested = (n: number) => `echo ${'$(echo '.repeat(n)}x${')'.repeat(n)}`;
+    const probe = (body: string) => `warden probe 5 sh -c "${body}"`;
+
+    // Every row goes through both exports: the boolean must equal kind !== 'none'.
+    const expectKind = (
+      cmd: string, kind: PrivateHitKind, cwd = fx.project, env = fx.env, config = fx.config,
+    ) => {
+      const label = `${cmd.slice(0, 80)} (${cmd.length} chars)`;
+      const parsed = parseCommand(cmd);
+      expect(commandPrivateHit(parsed, cwd, config, env), label).toBe(kind !== 'none');
+      expect(privateHitKind(parsed, cwd, config, env), label).toBe(kind);
+    };
+    const expectCommandOnly = (cmd: string, kind: PrivateHitKind) =>
+      expectKind(cmd, kind, fx.project, fx.env, fx.commandOnly);
+
+    // The budget-busting commands A to D, by the shape that made each one slow.
+    const slowCommands: [string, () => string][] = [
+      ['63 cd and 60 cat of 60 names', () => `${cds(63)} && ${list(60, () => `cat ${names(60)}`, ' && ')}`],
+      ['63 cd and 4000 input redirects', () => `${cds(63)} && cat ${list(4000, i => `< n${i}`)}`],
+      ['63 cd and a probe body of 4000 names', () => `${cds(63)} && ${probe(`cat ${names(4000)}`)}`],
+      ['one path of 50000 parts', () => `cat ${deep(50_000)}`],
+    ];
+
+    it('tells a private read from an outside one by cwd, env and config', () => {
+      expectKind('cat ~/bim/secret.md', 'touch');
+      expectKind('cat ~/bim/secret.md', 'none', fx.project, fx.env2);
+      expectKind('cat ~/bimx/secret.md', 'none');
+      expectKind('cat secret.md', 'touch', fx.bim);
+      expectKind('cat secret.md', 'none');
+      expectKind('', 'none');
+      expectCommandOnly('op read item', 'touch');
+      expectCommandOnly('opx read item', 'none');
+    });
+
+    it('reports a parse error as touch unless nothing is configured', () => {
+      expectKind('wc -l "unterminated', 'touch');
+      expectCommandOnly('wc -l "unterminated', 'touch');
+      expectKind('wc -l "unterminated', 'none', fx.project, fx.env, fx.unconfigured);
+    });
+
+    it('allows git add with 4097 names outside every root', () => {
+      expectKind(`git add ${names(4097)}`, 'none');
+      // Same shape with one private name, in last place.
+      expectKind(`git add ${names(4096)} ~/bim/secret.md`, 'touch');
+    }, SLOW);
+
+    it('allows 40000 commands that name no path', () => {
+      expectKind(list(40_000, () => 'ls', '; '), 'none');
+    }, SLOW);
+
+    it.each(slowCommands)('gives limit in time for %s', (_name, build) => {
+      const parsed = parseCommand(build());
+      const start = performance.now();
+      const isHit = commandPrivateHit(parsed, fx.project, fx.config, fx.env);
+      const elapsed = performance.now() - start;
+      expect(isHit).toBe(true);
+      expect(elapsed).toBeLessThan(2000);
+      expect(privateHitKind(parsed, fx.project, fx.config, fx.env)).toBe('limit');
+    }, SLOW);
+
+    it('charges the parts of a path, not only the number of paths', () => {
+      expectKind(`${cds(63)} && cat ${list(60, i => deep(300, `q${i}`))}`, 'limit');
+      expectKind(`cat ${list(2, i => deep(300, `q${i}`))}`, 'none');
+    }, SLOW);
+
+    it('limits the parts of one path and the summed parts of the cd targets', () => {
+      expectKind(`cat ${deep(1000)}`, 'none');
+      expectKind(`cat ${deep(1025)}`, 'limit');
+      const deepCds = (n: number) => list(n, i => `cd ${deep(50, `d${i}`)}`, ' && ');
+      expectKind(`${deepCds(10)} && echo hi`, 'none');
+      expectKind(`${deepCds(63)} && echo hi`, 'limit');
+    }, SLOW);
+
+    it('limits the length of a cd target and the number of cd directories', () => {
+      const long = (parts: number) => list(parts, () => 'x'.repeat(250), '/');
+      expectKind(`cd ${long(15)} && echo hi`, 'none');
+      expectKind(`cd ${long(17)} && echo hi`, 'limit');
+      expectKind(`${cds(63)} && cat notes.txt`, 'none');
+      expectKind(`${cds(64)} && cat notes.txt`, 'limit');
+    });
+
+    it('shares the budget with substitutions and probe bodies', () => {
+      // Each body stays inside the budget alone; ten of them do not.
+      const body = `cat ${names(2000)}`;
+      expectKind(`echo $(${body})`, 'none');
+      expectKind(`echo ${list(10, () => `$(${body})`)}`, 'limit');
+      expectKind(probe(body), 'none');
+      expectKind(list(10, () => probe(body), ' && '), 'limit');
+    }, SLOW);
+
+    it('gives touch only when the private read comes before the budget ends', () => {
+      const flood = `cat ${names(20_000)}`;
+      expectKind(`cat ~/bim/secret.md && ${flood}`, 'touch');
+      expectKind(`cat ~/bimx/secret.md && ${flood}`, 'limit');
+      expectKind(`${flood} && cat ~/bim/secret.md`, 'limit');
+    }, SLOW);
+
+    it('charges nothing when only command rules are configured', () => {
+      expectCommandOnly(`${cds(100)} && echo hi`, 'none');
+      expectCommandOnly(`cat ${names(20_000)}`, 'none');
+      expectCommandOnly(`cat ${deep(2000)}`, 'none');
+      expectCommandOnly(`${cds(100)} && op read item`, 'touch');
+    }, SLOW);
+
+    it('still limits nested substitutions and unknown probe bodies without roots', () => {
+      expectCommandOnly(nested(16), 'none');
+      expectCommandOnly(nested(17), 'limit');
+      expectCommandOnly('cd `x` && warden probe 5 sh -c "ls"', 'touch');
+      expectCommandOnly('cd sub && warden probe 5 sh -c "ls"', 'none');
+    });
+
+    describe('answers within 2000 ms', () => {
+      const manyRoots = () => {
+        const roots = Array.from({ length: 15_000 }, (_, i) => join(fx.home, `root${i}`));
+        const { config } = parsePrivatePaths({ roots }, fx.env);
+        expect(config.roots.length).toBeGreaterThanOrEqual(15_000);
+        return config;
+      };
+      const fdMany = () => `fd -C ${fx.absOutside} x ${list(15_000, i => `r${i}`)}`;
+      const longCd = (i: number) => `cd ${list(16, () => `${i % 10}`.repeat(250), '/')}`;
+      const rooted = () => fx.config;
+      const commandOnly = () => fx.commandOnly;
+
+      // A kind is given only where the limits decide it; otherwise the row
+      // pins the time alone.
+      const rows: [string, () => string, () => PrivatePathsConfig, PrivateHitKind?][] = [
+        ['a 901 KB path of many parts', () => `cat ${deep(450_500)}`, rooted, 'limit'],
+        ['a 901 KB path of one part', () => `cat ${'x'.repeat(901_000)}`, rooted],
+        ['cd $a with a value past the cd limit',
+          () => `a=${'x'.repeat(100_000)} && ${list(3000, () => 'cd $a', ' && ')}`, rooted, 'limit'],
+        ['cd $a with a long value under the cd limit',
+          () => `a=/${'x'.repeat(4000)} && ${list(3000, () => 'cd $a', ' && ')}`, rooted],
+        ['5000 relative command names', () => list(5000, i => `./x${i}`, '; '), rooted],
+        ['fd -C with 15000 private roots', () => `fd -C ${fx.absOutside} x`, manyRoots],
+        ['a probed fd -C with 15000 private roots', () => probe(`fd -C ${fx.absOutside} x`), manyRoots],
+        ['fd -C with 15000 search roots', fdMany, rooted],
+        ['a probed fd -C with 15000 search roots', () => probe(fdMany()), rooted],
+        ['63 long cds', () => `${list(63, longCd, ' && ')} && cat notes.txt`, rooted],
+        ['a 1000-part cd with 250 substitutions',
+          () => `cd ${deep(1000)} && echo ${list(250, () => '$(cat x)')}`, rooted],
+        ['110000 assignments', () => `${list(110_000, i => `v${i}=1`, ' && ')} && cat notes.txt`, rooted],
+        ['3000 cd without roots', () => list(3000, () => 'cd a', ' && '), commandOnly, 'none'],
+        ['200 nested substitutions without roots', () => nested(200), commandOnly, 'limit'],
+      ];
+
+      it.each(rows)('%s', (_name, build, configOf, kind) => {
+        const config = configOf();
+        const parsed = parseCommand(build());
+        expect(parsed.parseError).toBe(false);
+        const start = performance.now();
+        const actual = privateHitKind(parsed, fx.project, config, fx.env);
+        expect(performance.now() - start).toBeLessThan(2000);
+        if (kind) expect(actual).toBe(kind);
+      }, SLOW);
     });
   });
 });
