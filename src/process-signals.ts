@@ -1,3 +1,4 @@
+import { existsSync } from 'fs';
 import { spawnSync } from 'child_process';
 import { constants } from 'os';
 import { basename } from 'path';
@@ -47,7 +48,12 @@ for text in sys.argv[1:]:
 // execution, so this snapshot can inform the prompt but never authorize a kill.
 function readProcesses(pids: string[]): string {
   const mac = process.platform === 'darwin';
-  const file = mac ? '/usr/bin/python3' : '/bin/ps';
+  // Avoid the /usr/bin/python3 installer stub on Macs without developer tools.
+  const file = mac ? [
+    '/Library/Developer/CommandLineTools/usr/bin/python3',
+    '/Applications/Xcode.app/Contents/Developer/usr/bin/python3',
+  ].find(path => existsSync(path)) : '/bin/ps';
+  if (!file) return '';
   const args = mac ? ['-I', '-S', '-c', MAC_PROCESS_INFO, ...pids]
     : ['-p', pids.join(','), '-o', 'pid=', '-o', 'ppid=', '-o', 'etime=', '-o', 'comm='];
   const result = spawnSync(file, args, {
@@ -91,8 +97,15 @@ function describeTarget(pid: string, rows: Map<string, ProcessInfo>, parents: Ma
   return `PID ${pid} ${info.name} (age ${info.age}, parent ${parent ? parent.name + ' ' : ''}${info.parent})`;
 }
 
+export function hasSignalTarget(detail: CommandEvalDetail): boolean {
+  return detail.signalIndex !== undefined || isSignalCommand(detail.command);
+}
+
 function parseTargets(detail: CommandEvalDetail) {
-  const { command, args } = detail;
+  const index = detail.signalIndex;
+  if (index === 'input') return { prefix: 'signal targets depend on xargs input', targets: [] };
+  const command = index === undefined ? detail.command : basename(detail.args[index]);
+  const args = index === undefined ? detail.args : detail.args.slice(index + 1);
   if (command === 'kill') {
     const { signal, targets } = parseSignal(args);
     const prefix = signal === 'SIGKILL' ? 'SIGKILL (forced)' : signal;
@@ -102,13 +115,15 @@ function parseTargets(detail: CommandEvalDetail) {
   }
   if (command === 'pkill' && args.at(-2) === '-P' && (args.length === 2 || (args.length === 3 && args[0].startsWith('-')))) {
     const { signal } = parseSignal(args.slice(0, -2));
-    return { prefix: `${signal ?? 'signal'} to potentially multiple children of `, targets: args.slice(-1) };
+    if (signal && POSITIVE_PID.test(args.at(-1)!)) {
+      return { prefix: `${signal} to potentially multiple children of `, targets: args.slice(-1) };
+    }
   }
   return { prefix: 'may signal multiple processes by name or pattern', targets: [] };
 }
 
 export function describeSignals(details: CommandEvalDetail[], read = readProcesses): Map<CommandEvalDetail, string> {
-  const requests = details.filter(d => d.decision === 'ask' && isSignalCommand(d.command))
+  const requests = details.filter(d => d.decision === 'ask' && hasSignalTarget(d))
     .map(detail => ({ detail, ...parseTargets(detail) }));
   const pids = new Set<string>();
   for (const { targets } of requests) {
@@ -119,7 +134,12 @@ export function describeSignals(details: CommandEvalDetail[], read = readProcess
   const rows = lookup([...pids], read);
   const parents = lookup([...new Set([...rows.values()].map(r => r.parent).filter(p => POSITIVE_PID.test(p)))], read);
   return new Map(requests.map(({ detail, prefix, targets }) => {
-    const names = targets.slice(0, MAX_TARGETS).map(pid => describeTarget(pid, rows, parents));
+    // Never let ordinary PIDs crowd out a broadcast or group warning.
+    const groups = new Set(targets.filter(pid => /^-[1-9]\d{0,8}$/.test(pid)));
+    const broad = ['-1', '0'].filter(pid => targets.includes(pid));
+    groups.delete('-1');
+    const shown = [...broad, ...groups, ...targets.filter(pid => !groups.has(pid) && pid !== '-1' && pid !== '0')];
+    const names = shown.slice(0, MAX_TARGETS).map(pid => describeTarget(pid, rows, parents));
     if (names.length < targets.length) names.push(`+${targets.length - names.length} more`);
     return [detail, prefix + names.join(', ')];
   }));

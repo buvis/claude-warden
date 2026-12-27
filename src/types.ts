@@ -215,6 +215,8 @@ export interface EvalResult {
 }
 
 export interface CommandEvalDetail {
+  /** Local signal command in args, or a target list supplied by xargs. */
+  signalIndex?: number | 'input';
   displayReason?: string;
   command: string;
   args: string[];

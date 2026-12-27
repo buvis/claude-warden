@@ -1,3 +1,4 @@
+import { parseCommand, parseProbeShell } from './parser';
 import { isProbe } from './probe';
 import { lstatSync, readlinkSync, statSync } from 'fs';
 import { homedir } from 'os';
@@ -452,6 +453,12 @@ export function writeScopeBreach(
     // never judged (unchanged behavior - `cd /x > out.txt` stays allowed).
     if (cmd.command === 'cd' || cmd.command === 'pushd' || cmd.command === 'popd') continue;
     const base = bases[i];
+    const body = parseProbeShell(cmd);
+    if (body) {
+      if (base === null || body.parseError || body.incomplete) return 'enforce_write_scope: cannot resolve probe shell';
+      const breach = writeScopeBreach(body.commands, roots, base, env, body.chainAssignments);
+      if (breach) return breach;
+    }
     for (const target of writeTargets(cmd)) {
       if (roots.length === 0) return NO_SCOPE_REASON;
       const resolved = resolveTarget(target, base, env, assignmentsBefore(assignments, i));
@@ -477,8 +484,6 @@ export function writeScopeDeny(
   const sessionCwd = typeof cwd === 'string' && cwd ? cwd : process.cwd();
   const state = writeScopeState(sessionCwd, env);
   if (!state.armed) return null;
-  // Imported lazily to avoid a parser<->write-scope import cycle at module load.
-  const { parseCommand } = require('./parser') as typeof import('./parser');
   const parsed = parseCommand(command);
   if (parsed.parseError) return null; // an unparseable command is judged (ask) by the evaluator
   return writeScopeBreach(parsed.commands, state.roots, sessionCwd, env, parsed.chainAssignments);

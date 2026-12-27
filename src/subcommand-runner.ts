@@ -3,7 +3,8 @@ import type { ParsedCommand, ParseResult, WardenConfig, CommandEvalDetail } from
 import { parseCommand, findShellCommandStringIndex } from './parser';
 import { evaluate, evaluateCommand } from './evaluator';
 import { makeCommand, skipLeadingFlags } from './args';
-import { isProbe } from './probe';
+import { isSignalCommand } from './process-signals';
+import { isProbe, mayRunProbe } from './probe';
 import { SHELL_INTERPRETERS } from './shells';
 
 /** Wrap a single ParsedCommand as a standalone ParseResult for recursive evaluation. */
@@ -208,6 +209,7 @@ function evaluateXargsCommand(cmd: ParsedCommand, config: WardenConfig, depth: n
     command,
     args,
     decision: result.decision,
+    ...(isSignalCommand(subcommand.command) ? { signalIndex: 'input' as const } : {}),
     reason: `xargs subcommand "${subcommand.command}": ${result.reason}`,
     matchedRule: 'xargs:subcommand',
     ...(result.fromProjectConfig && { fromProjectConfig: true }),
@@ -553,6 +555,7 @@ function evaluateRunnerCommand(cmd: ParsedCommand, spec: RunnerSpec, config: War
     decision: result.decision,
     reason: `${command} "${innerName}": ${result.reason}`,
     matchedRule: `${command}:subcommand`,
+    ...(isSignalCommand(makeCommand(args[index], []).command) ? { signalIndex: index } : {}),
     ...(result.fromProjectConfig && { fromProjectConfig: true }),
   };
 }
@@ -574,7 +577,8 @@ export function trySubcommandRunner(cmd: ParsedCommand, config: WardenConfig, de
     case 'bunx':
     case 'pnpx': return evaluatePkgRunnerSubcommand(cmd, config, depth, cwd, pathTampered);
     case 'warden':
-      if (!isProbe(cmd.args)) return null;
+      if (!mayRunProbe(cmd.args)) return null;
+      if (!isProbe(cmd.args)) return unresolvedAskDetail(cmd.command, cmd.args, 'probe');
       if (!/^[a-zA-Z0-9_./][a-zA-Z0-9_./+:-]*$/.test(cmd.args[2])) return unresolvedAskDetail(cmd.command, cmd.args, 'probe');
       return evaluateRunnerCommand({ ...cmd, args: cmd.args.slice(2) }, RUNNER_SPECS.command, config, depth, cwd, pathTampered);
     case 'command':

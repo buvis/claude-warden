@@ -1,5 +1,6 @@
 import type { CommandEvalDetail } from './types';
-import { isSignalCommand } from './process-signals';
+import { mayRunProbe } from './probe';
+import { hasSignalTarget } from './process-signals';
 import type { AskGroup } from './audit-analyze';
 
 export function generateAllowSnippet(details: CommandEvalDetail[]): string {
@@ -109,11 +110,14 @@ export function formatSystemMessage(
     const cmds = [...new Set(relevant.map(d => d.command))];
     const allowHint = cmds.length === 1 ? `/warden:allow ${cmds[0]}` : '/warden:allow';
     const body = parts.length > 0 ? parts.join('; ') : (fallbackReason || '');
-    if (relevant.some(d => isSignalCommand(d.command))) {
+    if (relevant.some(d => hasSignalTarget(d))) {
       return {
         reason: `[warden] ${body}`,
         systemMessage: `${body}\nWarden cannot verify these targets are disposable probes. Check the targets before approving.`,
       };
+    }
+    if (relevant.some(d => d.command === 'warden' && mayRunProbe(d.args))) {
+      return { reason: `[warden] ${body}`, systemMessage: 'Check the probe command and its duration in seconds.' };
     }
     const reason = `[warden] ${body} (${allowHint})`;
 

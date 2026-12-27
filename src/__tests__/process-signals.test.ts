@@ -55,6 +55,29 @@ describe('process signals', () => {
     expect(judge('pkill -TERM -P 42').reason).toContain('SIGTERM to potentially multiple children of PID 42');
   });
 
+  it('never narrows an inverted or unknown selector to children', () => {
+    for (const opt of ['-v', '--inverse', '-x']) {
+      const result = judge(`pkill ${opt} -P 42`);
+      expect(result.decision).toBe('ask');
+      expect(result.reason).not.toContain('children of');
+    }
+  });
+
+  it('keeps target context for local launchers and labels input-driven targets', () => {
+    for (const prefix of ['warden probe 5', 'timeout 5', 'env']) {
+      const result = judge(`${prefix} kill -9 42`);
+      expect(result.decision).toBe('ask');
+      expect(result.reason).toMatch(/SIGKILL.*PID 42/);
+    }
+    expect(judge('xargs kill').reason).toContain('input');
+  });
+
+  it('warns about a broad target even after twelve PIDs', () => {
+    const result = judge('kill 1 2 3 4 5 6 7 8 9 10 11 12 -1 0');
+    expect(result.reason).toContain('all permitted processes');
+    expect(result.reason).toContain('current process group');
+  });
+
   it('shows a bounded local snapshot and keeps the decision independent of names', () => {
     const calls: string[][] = [];
     const result = judge('kill 42 43; kill -9 44');

@@ -8,6 +8,8 @@
 
 ### Fixed
 
+- **processes**: ask when probe arguments are unresolved, check shell access inside probes, and warn about broad and wrapped signal targets
+
 - **evaluator**: allow `sh -n` and `bash -n` syntax checks without prompting for permission to run the script
 
 ## [0.14.3] - 2026-12-27

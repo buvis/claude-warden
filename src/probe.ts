@@ -1,6 +1,12 @@
 import { spawn } from 'child_process';
 import { constants } from 'os';
 
+// A shell expansion may supply the subcommand. Only a known literal
+// non-probe command can use blanket permission for the CLI.
+export function mayRunProbe(args: string[]): boolean {
+  return args.length > 0 && (args[0] === 'probe' || !/^[a-zA-Z0-9_-]+$/.test(args[0]));
+}
+
 export function isProbe(args: string[]): boolean {
   return args[0] === 'probe' && /^[1-9]\d{0,4}$/.test(args[1]) && Number(args[1]) <= 86400 && !!args[2];
 }
