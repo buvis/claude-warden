@@ -1131,6 +1131,56 @@ describe('subshellIndexes', () => {
     expect(result.subshellIndexes).toEqual(indexes);
   });
 
+  it('tells apart two owners of the same substitution text', () => {
+    const result = parseCommand('echo $(x) && cd a && echo $(x)');
+    expect(result.subshellCommands).toEqual(['x', 'x']);
+    expect(result.subshellIndexes).toEqual([0, 2]);
+  });
+
+  it.each([
+    'cd a && echo "$(x)"',
+    'cd a && diff <(x) f',
+    'cd a && echo ${v:-$(x)}',
+  ])('records the owner of a substitution in any position: %s', (cmd) => {
+    const result = parseCommand(cmd);
+    expect(result.subshellCommands).toEqual(['x']);
+    expect(result.subshellIndexes).toEqual([1]);
+    expect(result.subshellIndexes).toHaveLength(result.subshellCommands.length);
+  });
+
+  it.each([
+    ['cd a | echo $(x)', ['cd', 'echo'], ['x'], [1]],
+    ['cd a; if true; then echo $(x); else ls $(y); fi', ['cd', 'true', 'echo', 'ls'], ['x', 'y'], [2, 3]],
+    ['cd a; for f in b c; do ls; echo $(x); done', ['cd', 'ls', 'echo'], ['x'], [2]],
+  ])('records the owner inside a pipeline or compound command: %s', (cmd, names, texts, indexes) => {
+    const result = parseCommand(cmd);
+    expect(result.commands.map(c => c.command)).toEqual(names);
+    expect(result.subshellCommands).toEqual(texts);
+    expect(result.subshellIndexes).toEqual(indexes);
+  });
+
+  it('shifts the indexes of a merged body when the shell has an env prefix', () => {
+    const result = parseCommand("ls && A=1 sh -c 'cd a && echo $(x)'");
+    expect(result.commands.map(c => c.command)).toEqual(['ls', 'cd', 'echo']);
+    expect(result.subshellCommands).toEqual(['x']);
+    expect(result.subshellIndexes).toEqual([2]);
+  });
+
+  it('keeps the incomplete signal when only the shell wrapper remains', () => {
+    const result = parseCommand("A=1 sh -c 'v=$(( $(sudo ls) ))'");
+    expect(result.commands.map(c => c.command)).toEqual(['sh']);
+    expect(result.incomplete).toBe(true);
+    expect(result.incompleteNodeTypes).toEqual(['ArithmeticExpansion']);
+  });
+
+  it('keeps the quoted backtick commands when only the shell wrapper remains', () => {
+    const result = parseCommand("A=1 sh -c 'v=\"`date`\"'");
+    expect(result.commands.map(c => c.command)).toEqual(['sh']);
+    expect(result.subshellCommands).toEqual(['date']);
+    expect(result.subshellIndexes).toEqual([0]);
+    expect(result.quotedBacktickCommands).toEqual(['date']);
+  });
+
   it.each(['', 'cd a && ls', "echo '$(x)'", "A=1 sh -c 'v=1'"])('records no owner without a substitution: "%s"', (cmd) => {
     const result = parseCommand(cmd);
     expect(result.hasSubshell).toBe(false);
@@ -1145,6 +1195,20 @@ describe('probeShellText', () => {
     ["warden probe 30 bash -c 'v=$(sudo ls)'", 'v=$(sudo ls)'],
   ])('returns the -c string of %s', (cmd, text) => {
     expect(probeShellText(parseCommand(cmd).commands[0])).toBe(text);
+  });
+
+  it.each([
+    'warden probe 5 zsh -c "ls"',
+    'warden probe 5 /bin/sh -c "ls"',
+    'warden probe 5 bash -lc "ls"',
+    'warden probe 5 bash --norc -c "ls"',
+    'warden probe 86400 sh -c "ls"',
+  ])('accepts every shell and -c form a direct call accepts: %s', (cmd) => {
+    expect(probeShellText(parseCommand(cmd).commands[0])).toBe('ls');
+  });
+
+  it.each(['0', 'abc', '86401'])('returns undefined for the invalid duration %s', (seconds) => {
+    expect(probeShellText(parseCommand(`warden probe ${seconds} sh -c "ls"`).commands[0])).toBeUndefined();
   });
 
   it.each([

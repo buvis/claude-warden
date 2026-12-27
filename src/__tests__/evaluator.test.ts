@@ -3225,8 +3225,17 @@ describe('dangerous env prefix on empty-body shell -c wrapper', () => {
     expect(r.reason).toContain('sudo');
   });
 
-  it('does not deny a safe command substituted in an assignment-only body', () => {
-    expect(eval_("A=1 sh -c 'v=$(date)'").decision).not.toBe('deny');
+  it('denies shutdown substituted in an assignment-only body', () => {
+    const r = eval_("A=1 sh -c 'v=$(shutdown now)'");
+    expect(r.decision).toBe('deny');
+    expect(r.reason).toContain('shutdown');
+  });
+
+  it.each([
+    "A=1 sh -c 'v=$(date)'",
+    "A=1 sh -c 'v=$(echo sudo)'",
+  ])('asks, not denies, for a safe command substituted in an assignment-only body: %s', (cmd) => {
+    expect(eval_(cmd).decision).toBe('ask');
   });
 
   it('asks and names BASH_ENV for non-empty-body sh -c carrying BASH_ENV', () => {
