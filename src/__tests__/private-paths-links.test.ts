@@ -181,6 +181,19 @@ describe('privatePaths: many working links with long targets', () => {
   }, SLOW);
 });
 
+describe('privatePaths: many missing names behind a chain of working links', () => {
+  let dir: string;
+  beforeAll(() => {
+    dir = makeDir('chain');
+    mkdirSync(join(dir, 'real'));
+    for (let i = 0; i < 30; i++) symlinkSync(i === 29 ? 'real' : `l${i + 1}`, join(dir, `l${i}`));
+  });
+
+  it('gives none for 16000 missing names through 30 working links', () => {
+    expect(timedKind(`cat ${list(16000, i => `l0/${i}`)}`, dir)).toBe('none');
+  }, SLOW);
+});
+
 describe('privatePaths: a search through a link to a directory above the root', () => {
   it('judges the directory that the link leads to', () => {
     const dir = makeDir('above');
