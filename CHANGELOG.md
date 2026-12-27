@@ -19,6 +19,7 @@
 
 - **processes**: ask when probe arguments are unresolved, check shell access inside probes, and warn about broad and wrapped signal targets
 - **private-paths**: share one work limit across a whole call, so a large command asks before the hook times out, and a long argument list with no `cd` no longer asks early
+- **private-paths**: judge a command substitution from the directories passed before it, so a `cd` into a private root followed by `$(...)` asks
 - **cli**: eval, validate and diagnose now reject --cwd without a value, as suggest does
 - **cli**: correct the suggest exit codes in --help
 - **suggest**: print the audit log path that was read, and correct review-decisions, which pointed at an ignored project auditPath

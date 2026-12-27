@@ -591,33 +591,35 @@ function walk(
 ): PrivateHitKind {
   if (parsed.parseError) return 'touch';
   if (!chargeDirectoryChanges(parsed, env, budget)) return 'limit';
-  const bases = cdChainBases(parsed.commands, cwd, env, parsed.chainAssignments, MAX_BASES);
+  // The empty end command gives the directory after the last command; it is never judged.
+  const bases = cdChainBases([...parsed.commands, makeCommand('', [])], cwd, env, parsed.chainAssignments, MAX_BASES);
   // Scoped to this one walk, so a symlink change between hook calls is always seen.
   const classifyCache: ClassifyCache = new Map();
   const existsCache: ExistsCache = new Map();
   // A cd may not run (`false && cd x`, `(cd x)`, an untaken branch), so each
-  // command is judged from every base the chain has passed through so far.
-  const seenBases = new Set<string | null>();
+  // command is judged from every base the chain has passed through so far:
+  // the first `counts[i]` entries of `distinct`.
+  const seen = new Set<string | null>();
+  const counts = bases.map(base => seen.add(base).size);
+  const distinct = [...seen];
   for (const [i, cmd] of parsed.commands.entries()) {
-    if (!seenBases.has(bases[i])) {
-      if (seenBases.size >= MAX_BASES) return 'limit';
-      seenBases.add(bases[i]);
-    }
-    if (!chargeCommand(cmd, seenBases.size, budget)) return 'limit';
-    for (const base of seenBases) {
+    if (counts[i] > MAX_BASES || !chargeCommand(cmd, counts[i], budget)) return 'limit';
+    const passed = distinct.slice(0, counts[i]);
+    for (const base of passed) {
       if (singleCommandHit(cmd, base, config, env, classifyCache, existsCache)) return 'touch';
     }
     const text = probeShellText(cmd);
     if (text === undefined) continue;
-    if (seenBases.has(null)) return 'touch';
-    const kind = bodyKind(text, seenBases, config, env, budget);
+    if (passed.includes(null)) return 'touch';
+    const kind = bodyKind(text, passed, config, env, budget);
     if (kind !== 'none') return kind;
   }
-  // A command substitution is classified from the session `cwd` regardless of
-  // any `cd` the enclosing command chain already executed. Known gap (PRD
-  // 00063 R19); `subshellIndexes` names the command that owns each one.
-  for (const text of parsed.subshellCommands) {
-    const kind = bodyKind(text, [cwd], config, env, budget);
+  // A substitution runs before the command that holds it, so it is judged from
+  // the bases passed up to that command (an assignment may hold it after the last one).
+  for (const [k, text] of parsed.subshellCommands.entries()) {
+    const count = counts[parsed.subshellIndexes?.[k] ?? parsed.commands.length];
+    if (count > MAX_BASES) return 'limit';
+    const kind = bodyKind(text, distinct.slice(0, count), config, env, budget);
     if (kind !== 'none') return kind;
   }
   return 'none';
