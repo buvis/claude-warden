@@ -17,6 +17,7 @@
 
 ### Fixed
 
+- **evaluator**: deny a command line that contains a denied command even when an earlier part only needs a question, as in `echo $(unknowncmd); sudo ls`; the question no longer hides the denied command
 - **processes**: ask when probe arguments are unresolved, check shell access inside probes, and warn about broad and wrapped signal targets
 - **private-paths**: use one limit per call (64 distinct directories, 16384 checks), so a large command or one with many paths through symlinks is answered before the hook times out, with the reason "too many paths to check against the private roots"; a command substitution, also one in the redirect of a compound command, is judged from the directories passed before it, and a long argument list with no `cd` no longer asks early
 - **cli**: eval, validate and diagnose now reject --cwd without a value, as suggest does

@@ -80,19 +80,11 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
     };
   }
 
-  if (parsed.incomplete) {
-    const types = parsed.incompleteNodeTypes;
-    const reason = types && types.length
-      ? `unrecognized shell construct: ${types.join(', ')}`
-      : 'unrecognized shell construct';
-    return { decision: 'ask', reason, rawReason: reason, details: [] };
-  }
-
   // Autopilot write-scope fence: armed by CLAUDE_UNATTENDED=1 only. Checked
-  // before the subshell early-returns (so a subshell's `ask` cannot preempt a
-  // deny while the outer redirect still writes) and before any allowlist (so an
-  // `echo`/`cp`/`sed` in alwaysAllow cannot write outside scope). Reads are
-  // untouched. index.ts runs the same check first, ahead of YOLO/bypass.
+  // before any ask (so a subshell's `ask` cannot preempt a deny while the outer
+  // redirect still writes) and before any allowlist (so an `echo`/`cp`/`sed` in
+  // alwaysAllow cannot write outside scope). Reads are untouched. index.ts runs
+  // the same check first, ahead of YOLO/bypass.
   const sessionCwd = cwd ?? process.cwd();
   const scope = writeScopeState(sessionCwd);
   if (scope.armed) {
@@ -100,45 +92,26 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
     if (breach) return { decision: 'deny', reason: breach, rawReason: breach, details: [] };
   }
 
-  // Computed before the substitution loop: `PATH=/x; echo $(mytool)` runs the
+  // Computed before the substitutions: `PATH=/x; echo $(mytool)` runs the
   // substitution under the chain's PATH, so it inherits the taint.
   const pathTampered = inheritedPathTampered || chainPathTampered(parsed.commands, parsed.chainAssignments);
 
-  // Recursively evaluate extracted subshell commands
-  if (parsed.hasSubshell && parsed.subshellCommands.length > 0) {
-    for (const subCmd of parsed.subshellCommands) {
-      const subParsed = parseCommand(subCmd);
-      const subResult = evaluate(subParsed, config, depth + 1, cwd, pathTampered);
-      const quotedBacktick = subResult.quotedBacktick || parsed.quotedBacktickCommands?.includes(subCmd);
-      if (subResult.decision === 'deny') {
+  // Judge every substitution and every command before returning, so an ask
+  // cannot hide a later deny.
+  const subResults = parsed.hasSubshell
+    ? parsed.subshellCommands.map((subCmd): EvalResult => {
+        const subResult = evaluate(parseCommand(subCmd), config, depth + 1, cwd, pathTampered);
+        const quotedBacktick = subResult.quotedBacktick || parsed.quotedBacktickCommands?.includes(subCmd);
         return {
-          decision: 'deny',
+          decision: subResult.decision,
           reason: `Subshell command: ${subResult.reason}`,
           rawReason: `Subshell command: ${subResult.rawReason}`,
           details: subResult.details,
           ...(quotedBacktick && { quotedBacktick }),
           ...(subResult.fromProjectConfig && { fromProjectConfig: true }),
         };
-      }
-      if (subResult.decision === 'ask') {
-        return {
-          decision: 'ask',
-          reason: `Subshell command: ${subResult.reason}`,
-          rawReason: `Subshell command: ${subResult.rawReason}`,
-          details: subResult.details,
-          ...(quotedBacktick && { quotedBacktick }),
-          ...(subResult.fromProjectConfig && { fromProjectConfig: true }),
-        };
-      }
-    }
-  } else if (parsed.hasSubshell && parsed.subshellCommands.length === 0 && config.askOnSubshell) {
-    // Unparseable subshell (heredocs, complex constructs) - fall back to ask
-    return { decision: 'ask', reason: 'contains subshell', rawReason: 'contains subshell', details: [] };
-  }
-
-  if (parsed.commands.length === 0) {
-    return { decision: 'allow', reason: 'Empty command', rawReason: 'Empty command', details: [] };
-  }
+      })
+    : [];
 
   const details: CommandEvalDetail[] = [];
   for (const [i, cmd] of parsed.commands.entries()) {
@@ -146,10 +119,11 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
   }
 
   // Combine: deny > ask > allow
-  const decisions = details.map(d => d.decision);
+  const subDeny = subResults.find(r => r.decision === 'deny');
+  if (subDeny) return subDeny;
 
-  if (decisions.includes('deny')) {
-    const denied = details.filter(d => d.decision === 'deny');
+  const denied = details.filter(d => d.decision === 'deny');
+  if (denied.length > 0) {
     return {
       decision: 'deny',
       reason: denied.map(d => `${d.command}: ${displayReason(d)}`).join('; '),
@@ -164,8 +138,24 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
     };
   }
 
-  if (decisions.includes('ask')) {
-    const asked = details.filter(d => d.decision === 'ask');
+  const subAsk = subResults.find(r => r.decision === 'ask');
+  if (subAsk) return subAsk;
+
+  if (parsed.incomplete) {
+    const types = parsed.incompleteNodeTypes;
+    const reason = types && types.length
+      ? `unrecognized shell construct: ${types.join(', ')}`
+      : 'unrecognized shell construct';
+    return { decision: 'ask', reason, rawReason: reason, details: [] };
+  }
+
+  if (parsed.hasSubshell && parsed.subshellCommands.length === 0 && config.askOnSubshell) {
+    // Unparseable subshell (heredocs, complex constructs) - fall back to ask
+    return { decision: 'ask', reason: 'contains subshell', rawReason: 'contains subshell', details: [] };
+  }
+
+  const asked = details.filter(d => d.decision === 'ask');
+  if (asked.length > 0) {
     return {
       decision: 'ask',
       reason: asked.map(d => `${d.command}: ${displayReason(d)}`).join('; '),
@@ -173,6 +163,10 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
       details,
       ...(asked.some(d => d.fromProjectConfig) && { fromProjectConfig: true }),
     };
+  }
+
+  if (parsed.commands.length === 0) {
+    return { decision: 'allow', reason: 'Empty command', rawReason: 'Empty command', details: [] };
   }
 
   return { decision: 'allow', reason: 'ok', rawReason: 'ok', details };
