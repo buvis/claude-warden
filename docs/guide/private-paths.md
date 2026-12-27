@@ -45,6 +45,10 @@ A command that fails to parse is treated as a hit (fail closed) - this gate
 has no downstream "ask on parse error" safety net the way the main rules
 pipeline does.
 
+The check stops and asks after 64 distinct directories or 16384 checks in one
+call, and an argument with 1024 or more slashes also asks. A long chain of
+absolute `cd` commands into many repositories can reach the limit.
+
 ### Literal-text matching
 
 The gate classifies the literal text of a Bash argument. It does not expand
@@ -145,12 +149,6 @@ on which host, and what was decided.
   on every call for every warden user, not something scoped to users who
   configure `privatePaths`. It is the same per-call cost the Bash path has
   already paid; this feature only widens the matcher set that pays it.
-- **A command substitution is classified from the session cwd, not the base
-  a prior `cd` in the same chain set.** `cd <vault> && echo $(rg foo)` run
-  from an outside cwd does not hit, because the substitution's base is never
-  looked up against the chain's `cd` history (PRD 00063 R19). Closing this
-  needs the substitution's position in the command list threaded through to
-  the matching `cdChainBases` entry; no tracking reference exists yet.
 - **A wildcard-free absolute `Glob` pattern is classified by its own literal
   text, not by how the host's `Glob` tool actually searches.** `globLiteralPrefix`
   treats a pattern with no `*?[{` as naming exactly one file, so a pattern

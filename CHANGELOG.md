@@ -18,9 +18,7 @@
 ### Fixed
 
 - **processes**: ask when probe arguments are unresolved, check shell access inside probes, and warn about broad and wrapped signal targets
-- **private-paths**: share one work limit across a whole call, so a large command asks before the hook times out, and a long argument list with no `cd` no longer asks early
-- **private-paths**: judge a command substitution from the directories passed before it, so a `cd` into a private root followed by `$(...)` asks
-- **private-paths**: say that there are too many paths to check, not that a private root was touched, when a command goes past the limit
+- **private-paths**: use one limit per call (64 distinct directories, 16384 checks), so a large command asks before the hook times out, with the reason "too many paths to check against the private roots"; a command substitution is judged from the directories passed before it, and a long argument list with no `cd` no longer asks early
 - **cli**: eval, validate and diagnose now reject --cwd without a value, as suggest does
 - **cli**: correct the suggest exit codes in --help
 - **suggest**: print the audit log path that was read, and correct review-decisions, which pointed at an ignored project auditPath
@@ -34,8 +32,6 @@
 - **parser**: a too-deep command is now denied, not allowed or passed through, under session yolo, `bypassPermissions`, and `WARDEN_YOLO`; the depth cap now survives a nested `<shell> -c "..."` body and a wrapped-runner (xargs, timeout, and similar) shell body, and an unquoted `#` comment's brackets no longer count toward the depth cap
 - **parser**: a command substitution inside an env-prefixed `sh -c` body with no command of its own is now evaluated
 - **private-paths**: after a directory change warden cannot follow, a bare file name given to a file-reading command (cat, head, grep and others) now asks
-- **private-paths**: bound the cost of long cd chains so the hook answers inside its timeout; chains with more than 64 distinct directories ask
-- **private-paths**: stop resolving cd targets once a chain passes the 64-base bound, and cap the bases-times-operands work a single command can cost, so a long chain or a long operand list can no longer outrun the hook timeout
 - **suggest**: the `/warden:allow` and `warden suggest` "allow one subcommand" snippets no longer write `default: ask` for a built-in-ruled command, since that now capped every built-in allow pattern of that command; delete any `default: ask` line from a rule pasted from an earlier version of these snippets
 - **copilot**: hide reason text from a project config in the Copilot hook and in warden eval, as the Claude hook already does
 - **hooks**: long or repeated commands no longer produce truncated JSON or repeated reason lines, and a deny still blocks if writing the answer fails
