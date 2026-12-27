@@ -16,6 +16,7 @@ import {
   commandPrivateHit,
   type PrivatePathsConfig,
 } from '../private-paths';
+import { cdChainBases } from '../write-scope';
 
 // A command chain that changes directory before reading must be judged from
 // the directory in force at the read, not from the session cwd (R7/N1).
@@ -344,6 +345,45 @@ describe('privatePaths: a cd inside the chain moves the base', () => {
       // well: only a wholly unconfigured session short-circuits.
       expect(hit('op read "unterminated', fx.project, fx.env, fx.commandOnly)).toBe(true);
       expect(hit('wc -l "unterminated', fx.project, fx.env, fx.commandOnly)).toBe(true);
+    });
+  });
+
+  describe('a chain whose start directory is unknown', () => {
+    const bases = (cmd: string, cwd: string | null = null, env = fx.env) => {
+      const parsed = parseCommand(cmd);
+      return cdChainBases(parsed.commands, cwd, env, parsed.chainAssignments);
+    };
+
+    it('starts from an unknown directory', () => {
+      expect(bases('cd /tmp && ls')).toEqual([null, realpathSync('/tmp')]);
+      expect(bases(`cd ${fx.absOutside} && ls`)).toEqual([null, fx.absOutside]);
+      expect(bases(`cd ${join(fx.home, 'link-to-bim')} && ls`)).toEqual([null, fx.bim]);
+      // Without a cd the base stays unknown for every command, and a cd that is
+      // only an argument of another command moves nothing.
+      expect(bases('ls && rg foo && wc -l x')).toEqual([null, null, null]);
+      expect(bases(`echo cd ${fx.absOutside} && ls`)).toEqual([null, null]);
+      expect(cdChainBases([], null, fx.env, new Map())).toEqual([]);
+      // Same chain, known start: the passed cwd is still what is reported.
+      expect(bases(`cd ${fx.absOutside} && ls`, fx.project)).toEqual([fx.project, fx.absOutside]);
+      expect(bases('ls', fx.other)).toEqual([fx.other]);
+    });
+
+    it('stays unknown after a cd that needs the start directory or cannot be followed', () => {
+      for (const cmd of ['cd sub && ls', 'cd .. && ls', 'cd - && ls', 'cd $UNSET_VAR && ls']) {
+        expect(bases(cmd), cmd).toEqual([null, null]);
+      }
+      // Once an absolute cd anchors the chain, a relative one is followed.
+      expect(bases(`cd ${fx.home} && cd bim && ls`)).toEqual([null, fx.home, fx.bim]);
+      expect(bases(`cd bim && cd ${fx.home} && ls`)).toEqual([null, null, fx.home]);
+    });
+
+    it('follows a home or variable cd from an unknown start', () => {
+      for (const cmd of ['cd && ls', 'cd ~ && ls', 'cd $HOME && ls']) {
+        expect(bases(cmd), cmd).toEqual([null, fx.home]);
+        expect(bases(cmd, null, fx.env2), cmd).toEqual([null, fx.env2.HOME]);
+      }
+      expect(bases(`D=${fx.bim} && cd $D && ls`)).toEqual([null, fx.bim]);
+      expect(bases(`D=${fx.other} && cd $D && ls`)).toEqual([null, fx.other]);
     });
   });
 });
