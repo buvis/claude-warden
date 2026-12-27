@@ -447,12 +447,15 @@ export function walkNode(node: Node, result: WalkResult): void {
   switch (node.type) {
     case 'Statement': {
       const stmt = node as Statement;
+      const before = result.commands.length;
+      walkNode(stmt.command, result);
+      // After the walk: unbash hangs a compound's trailing redirect on the
+      // Statement around a whole `&&`/`||` list, so an earlier index would
+      // judge its substitution before the `cd` in that list.
       for (const r of stmt.redirects) {
         if (r.target) collectExpansionsFromWord(r.target, result);
         if (r.body) collectExpansionsFromWord(r.body, result);
       }
-      const before = result.commands.length;
-      walkNode(stmt.command, result);
       // A statement redirect writes: `{ a; b; } > f` and `for ...; done > f`
       // stamp every inner command; a bare `> f` (no command) produced none, so
       // emit a synthetic command carrying the write so the fence still sees it.
