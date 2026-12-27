@@ -713,21 +713,43 @@ describe('privatePaths: a cd inside the chain moves the base', () => {
         expectKind(through(3), 'none', fx.project);
       });
 
-      it('charges at least one unit for every followed hop', () => {
-        // 420 operands of 40 hops are 16800 hops, past the 16384 units.
-        expectKind(through(420), 'limit', outside);
+      it('gives none for 420 operands, because the chain is followed once', () => {
+        expectKind(through(420), 'none', outside);
       }, SLOW);
 
-      it.each([
-        ['alone', ''],
-        ['before a private read', ' ~/bim/secret.md'],
-      ])('gives limit in time for 4000 operands through the chain %s', (_name, tail) => {
+      it.each<[string, string, PrivateHitKind]>([
+        ['none in time for 4000 operands through the chain alone', '', 'none'],
+        ['touch in time for 4000 operands before a private read', ' ~/bim/secret.md', 'touch'],
+      ])('gives %s', (_name, tail, kind) => {
         const parsed = parseCommand(through(4000) + tail);
         const start = performance.now();
         const actual = privateHitKind(parsed, outside, fx.config, fx.env);
         expect(performance.now() - start).toBeLessThan(2000);
-        expect(actual).toBe('limit');
+        expect(actual).toBe(kind);
       }, SLOW);
+
+      describe('one long target for each link', () => {
+        const UNITS = 16_384;
+        const PARTS = 320;
+        const target = (i: number) => deep(PARTS, `m${i}`);
+        // The operand, its link (one unit, its parts, its length), and the lookup of m<i>.
+        const units = (i: number) =>
+          1 + (1 + Math.floor(PARTS / 16) + Math.floor((PARTS * target(i).length) / UNITS)) + 1;
+        let fits = 0;
+        for (let sum = units(0); sum <= UNITS; sum += units(fits)) fits++;
+        const dir = () => join(fx.base, 'long-targets');
+        beforeAll(() => {
+          mkdirSync(dir());
+          for (let i = 0; i <= fits; i++) symlinkSync(target(i), join(dir(), `t${i}`));
+        });
+
+        it.each<[string, number, PrivateHitKind]>([
+          ['none for the most links that fit in the budget', 0, 'none'],
+          ['limit for one link more', 1, 'limit'],
+        ])('gives %s', (_name, extra, kind) => {
+          expectKind(`cat ${list(fits + extra, i => `t${i}`)}`, kind, dir());
+        }, SLOW);
+      });
     });
 
     describe('a substitution is parsed once', () => {
