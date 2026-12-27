@@ -3,6 +3,7 @@ import type { ParsedCommand, ParseResult, WardenConfig, CommandEvalDetail } from
 import { parseCommand, findShellCommandStringIndex } from './parser';
 import { evaluate, evaluateCommand } from './evaluator';
 import { makeCommand, skipLeadingFlags } from './args';
+import { isProbe } from './probe';
 import { SHELL_INTERPRETERS } from './shells';
 
 /** Wrap a single ParsedCommand as a standalone ParseResult for recursive evaluation. */
@@ -594,6 +595,10 @@ export function trySubcommandRunner(cmd: ParsedCommand, config: WardenConfig, de
     case 'npx':
     case 'bunx':
     case 'pnpx': return evaluatePkgRunnerSubcommand(cmd, config, depth, cwd, pathTampered);
+    case 'warden':
+      if (!isProbe(cmd.args)) return null;
+      if (!/^[a-zA-Z0-9_./][a-zA-Z0-9_./+:-]*$/.test(cmd.args[2])) return unresolvedAskDetail(cmd.command, cmd.args, 'probe');
+      return evaluateRunnerCommand({ ...cmd, args: cmd.args.slice(2) }, RUNNER_SPECS.command, config, depth, cwd, pathTampered);
     case 'command':
     case 'env':
     case 'time':

@@ -1,3 +1,4 @@
+import { runProbe } from './probe';
 import { wardenEval } from './core';
 import { setQuiet, loadConfig } from './rules';
 import { readAuditLog, aggregateAsks, parseDurationMs } from './audit-analyze';
@@ -14,6 +15,7 @@ function printHelp(): void {
   process.stdout.write(
     [
       'Usage: warden eval [options] <command>',
+      '       warden probe <seconds> <command> [args...]',
       '       warden suggest [options]',
       '       warden validate [options]',
       '       warden diagnose [options]',
@@ -25,6 +27,7 @@ function printHelp(): void {
       '',
       'Commands:',
       '  eval       Evaluate a shell command',
+      '  probe      Run a disposable foreground command for up to 1-86400 seconds',
       '  suggest    Suggest rules from audit log',
       '  validate   Validate warden.yaml config files',
       '  diagnose   Run diagnostics health-check',
@@ -36,6 +39,7 @@ function printHelp(): void {
       '  -h, --help    Show this help',
       '',
       'Exit codes:',
+      '  probe:        child status, 124 on timeout, 126/127 on launch failure',
       '  eval:         0 = allow, 1 = ask, 2 = deny',
       '  suggest:      0 = report printed, 1 = usage or read error',
       '  validate:     0 = no warnings, 1 = warnings found',
@@ -300,7 +304,9 @@ function main(): void {
   const subcommand = argv[0];
   const rest = argv.slice(1);
 
-  if (subcommand === 'eval') {
+  if (subcommand === 'probe') {
+    runProbe(argv);
+  } else if (subcommand === 'eval') {
     runEval(rest);
   } else if (subcommand === 'suggest') {
     runSuggest(rest);

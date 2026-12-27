@@ -20,7 +20,7 @@ function quote(value: string): string {
 // Codex prefix rules match the name alone, so a runner that delegates to an
 // inner command must never be exported as allow.
 const TRANSPARENT_RUNNERS = new Set([
-  'env', 'time', 'nice', 'nohup', 'timeout', 'watch', 'command', 'xargs', 'find', 'uv', 'npx', 'bunx', 'pnpx',
+  'env', 'time', 'nice', 'nohup', 'timeout', 'warden', 'watch', 'command', 'xargs', 'find', 'uv', 'npx', 'bunx', 'pnpx',
 ]);
 
 // Warden checks the path arguments of these commands against target policies

@@ -1,3 +1,4 @@
+import { isProbe } from './probe';
 import { lstatSync, readlinkSync, statSync } from 'fs';
 import { homedir } from 'os';
 import { basename, dirname, isAbsolute, join, resolve } from 'path';
@@ -62,6 +63,7 @@ const VALUE_FLAGS: Record<string, Set<string>> = {
  * Each value lists the wrapper flags that consume the next arg as a value.
  */
 const WRAPPERS: Record<string, Set<string>> = {
+  warden: new Set(),
   env: new Set(['-u', '--unset', '-C', '--chdir', '-S', '--split-string']),
   command: new Set([]),
   nohup: new Set([]),
@@ -266,7 +268,8 @@ function peelWrappers(command: string, args: string[]): { command: string; args:
   while (WRAPPERS[cmd] && rest.length > 0 && !guard.has(cmd)) {
     guard.add(cmd);
     const valueFlags = WRAPPERS[cmd];
-    let i = 0;
+    if (cmd === 'warden' && !isProbe(rest)) break;
+    let i = cmd === 'warden' ? 2 : 0;
     while (i < rest.length) {
       const a = rest[i];
       if (a === '--') { i++; break; }

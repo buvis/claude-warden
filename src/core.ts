@@ -1,6 +1,8 @@
 import { parseCommand } from './parser';
 import { evaluate } from './evaluator';
 import { loadConfig } from './rules';
+import { describeSignals } from './process-signals';
+import { displayReason } from './suggest';
 import type { WardenConfig, EvalResult } from './types';
 
 // The exact reason text for the userConfigFailed allow->ask upgrade below.
@@ -28,5 +30,15 @@ export function wardenEvalWithConfig(command: string, config: WardenConfig, cwd?
       rawReason: USER_CONFIG_FAILED_REASON,
     };
   }
-  return result;
+  if (result.decision !== 'ask') return result;
+  const summaries = describeSignals(result.details);
+  if (!summaries.size) return result;
+  const details = result.details.map(d => {
+    const summary = summaries.get(d);
+    if (!summary) return d;
+    const prior = displayReason(d);
+    return { ...d, displayReason: (prior === 'needs review' ? '' : prior + ' - ') + summary };
+  });
+  const reason = details.filter(d => d.decision === 'ask').map(d => `${d.command}: ${displayReason(d)}`).join('; ');
+  return { ...result, details, reason: result.reason.startsWith('Subshell command: ') ? 'Subshell command: ' + reason : reason };
 }

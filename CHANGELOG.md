@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **processes**: show target names, ages, parents and signals in kill prompts, allow literal `kill -0` checks, and stop disposable commands automatically with `warden probe`
+
 ### Changed
 
 - **rule-merge**: a user `default: allow` no longer loosens a built-in rule; use `override: true` (the /warden:allow and suggest snippets now include it)
