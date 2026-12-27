@@ -11355,6 +11355,7 @@ function readRedirectTargets(redirects) {
 }
 
 // src/parser.ts
+var MAX_COPIES = 16384;
 var NO_COMMAND_NODE_TYPES = /* @__PURE__ */ new Set([]);
 var VAR_REF_REGEX = /^\$\{?(\w+)\}?$/;
 var KNOWN_VALUELESS_LONG_FLAGS = /* @__PURE__ */ new Set(["--norc", "--noprofile", "--login"]);
@@ -11649,7 +11650,25 @@ function hasArithmeticCommandSub(expr) {
       return hasArithmeticCommandSub(expr.test) || hasArithmeticCommandSub(expr.consequent) || hasArithmeticCommandSub(expr.alternate);
   }
 }
+function countCopies(result, n) {
+  result.copies.used += n;
+  if (result.copies.used > MAX_COPIES) throw new RangeError("too many redirect or prefix copies");
+}
+function redirectCommand(writes, reads) {
+  if (writes.length === 0 && reads.length === 0) return null;
+  const cmd = {
+    command: "",
+    originalCommand: "",
+    args: [],
+    envPrefixes: [],
+    raw: [...writes, ...reads].join(" ")
+  };
+  if (writes.length > 0) cmd.writeRedirects = writes;
+  if (reads.length > 0) cmd.readRedirects = reads;
+  return cmd;
+}
 function mergeShellBody(inner, offset, result) {
+  if (inner.tooDeep) result.tooDeep = true;
   if (inner.hasSubshell) result.hasSubshell = true;
   result.subshellCommands.push(...inner.subshellCommands);
   if (inner.subshellIndexes) {
@@ -11683,18 +11702,14 @@ function walkNode(node, result) {
       const writes = writeRedirectTargets(stmt.redirects);
       if (writes.length > 0) {
         if (result.commands.length === before) {
-          result.commands.push({
-            command: "",
-            originalCommand: "",
-            args: [],
-            envPrefixes: [],
-            raw: writes.join(" "),
-            writeRedirects: writes
-          });
+          const bare = redirectCommand(writes, []);
+          if (bare) result.commands.push(bare);
         } else {
           for (let i = before; i < result.commands.length; i++) {
             const cmd = result.commands[i];
-            cmd.writeRedirects = [...cmd.writeRedirects ?? [], ...writes];
+            const own = cmd.writeRedirects ?? [];
+            countCopies(result, own.length + writes.length);
+            cmd.writeRedirects = [...own, ...writes];
           }
         }
       }
@@ -11702,7 +11717,9 @@ function walkNode(node, result) {
       if (reads.length > 0) {
         for (let i = before; i < result.commands.length; i++) {
           const cmd = result.commands[i];
-          cmd.readRedirects = [...cmd.readRedirects ?? [], ...reads];
+          const own = cmd.readRedirects ?? [];
+          countCopies(result, own.length + reads.length);
+          cmd.readRedirects = [...own, ...reads];
         }
       }
       break;
@@ -11729,20 +11746,8 @@ function walkNode(node, result) {
             earlier: result.chainAssignments.get(a.name)
           });
         }
-        const bareWrites = writeRedirectTargets(cmd.redirects);
-        const bareReads = readRedirectTargets(cmd.redirects);
-        if (bareWrites.length > 0 || bareReads.length > 0) {
-          const synthetic = {
-            command: "",
-            originalCommand: "",
-            args: [],
-            envPrefixes: [],
-            raw: [...bareWrites, ...bareReads].join(" ")
-          };
-          if (bareWrites.length > 0) synthetic.writeRedirects = bareWrites;
-          if (bareReads.length > 0) synthetic.readRedirects = bareReads;
-          result.commands.push(synthetic);
-        }
+        const synthetic = redirectCommand(writeRedirectTargets(cmd.redirects), readRedirectTargets(cmd.redirects));
+        if (synthetic) result.commands.push(synthetic);
         break;
       }
       const readOnlyCheck = parseReadOnlyCheck(parsed);
@@ -11752,8 +11757,8 @@ function walkNode(node, result) {
       }
       const cmdStringIndex = SHELL_INTERPRETERS.has(parsed.command) ? findShellCommandStringIndex(parsed.args) : -1;
       if (cmdStringIndex !== -1 && cmdStringIndex < parsed.args.length) {
-        const innerResult = parseCommand(parsed.args[cmdStringIndex]);
-        const offset = result.commands.length;
+        const innerResult = parseCommand(parsed.args[cmdStringIndex], result.copies);
+        let offset = result.commands.length;
         if (innerResult.parseError) {
           if (innerResult.tooDeep) result.tooDeep = true;
           result.commands.push(parsed);
@@ -11761,12 +11766,14 @@ function walkNode(node, result) {
           result.commands.push(parsed);
           mergeShellBody(innerResult, offset, result);
         } else {
+          const redirect = redirectCommand(parsed.writeRedirects ?? [], parsed.readRedirects ?? []);
+          if (redirect) offset = result.commands.push({ ...redirect, shellRedirect: true });
           if (parsed.envPrefixes.length > 0) {
             result.commands.push(
-              ...innerResult.commands.map((cmd2) => ({
-                ...cmd2,
-                envPrefixes: [...parsed.envPrefixes, ...cmd2.envPrefixes]
-              }))
+              ...innerResult.commands.map((cmd2) => {
+                countCopies(result, parsed.envPrefixes.length + cmd2.envPrefixes.length);
+                return { ...cmd2, envPrefixes: [...parsed.envPrefixes, ...cmd2.envPrefixes] };
+              })
             );
           } else {
             result.commands.push(...innerResult.commands);
@@ -11970,7 +11977,7 @@ function parseProbeShell(cmd) {
   const text = probeShellText(cmd);
   if (text !== void 0) return parseCommand(text);
 }
-function parseCommand(input) {
+function parseCommand(input, copies = { used: 0 }) {
   if (!input || !input.trim()) {
     return {
       commands: [],
@@ -12004,6 +12011,7 @@ function parseCommand(input) {
     };
   }
   const result = {
+    copies,
     commands: [],
     hasSubshell: false,
     subshellCommands: [],
@@ -12015,20 +12023,8 @@ function parseCommand(input) {
       walkNode(stmt, result);
       if (result.commands.length === before && typeof stmt.pos === "number" && typeof stmt.end === "number") {
         const slice = preprocessed.slice(stmt.pos, stmt.end);
-        const bareWrites = bareRedirectTargets(slice);
-        const bareReads = bareReadRedirectTargets(slice);
-        if (bareWrites.length > 0 || bareReads.length > 0) {
-          const synthetic = {
-            command: "",
-            originalCommand: "",
-            args: [],
-            envPrefixes: [],
-            raw: [...bareWrites, ...bareReads].join(" ")
-          };
-          if (bareWrites.length > 0) synthetic.writeRedirects = bareWrites;
-          if (bareReads.length > 0) synthetic.readRedirects = bareReads;
-          result.commands.push(synthetic);
-        }
+        const synthetic = redirectCommand(bareRedirectTargets(slice), bareReadRedirectTargets(slice));
+        if (synthetic) result.commands.push(synthetic);
       }
     }
   } catch (err) {
@@ -13458,12 +13454,14 @@ function expandHome(p, env) {
   if (p.startsWith("~/")) return homeOf(env) + p.slice(1);
   return p;
 }
-function realpathLenient(p, hops = 0) {
-  if (hops > 40) return (0, import_path4.resolve)(p);
+var MAX_LINKS = 40;
+function realpathLenient(p, links = { followed: 0 }) {
   const abs = (0, import_path4.resolve)(p);
+  if (links.followed > MAX_LINKS) return abs;
   const parent = (0, import_path4.dirname)(abs);
   const base = (0, import_path4.basename)(abs);
-  const realParent = parent === abs ? abs : realpathLenient(parent, hops);
+  const realParent = parent === abs ? abs : realpathLenient(parent, links);
+  if (links.followed > MAX_LINKS) return abs;
   const full = (0, import_path4.join)(realParent, base);
   let link;
   try {
@@ -13473,7 +13471,9 @@ function realpathLenient(p, hops = 0) {
     return full;
   }
   const target = (0, import_path4.isAbsolute)(link) ? link : (0, import_path4.join)(realParent, link);
-  return realpathLenient(target, hops + 1);
+  links.followed++;
+  const real = realpathLenient(target, links);
+  return links.followed > MAX_LINKS ? abs : real;
 }
 function isDir(p) {
   try {
@@ -13678,12 +13678,15 @@ function unresolvableReason(target, command, roots) {
 }
 function resolveTarget(target, base, env, assignments) {
   const expanded = expandVars(target, env, assignments);
-  if (expanded === null) return null;
-  const homed = expandHome(expanded, env);
+  return expanded === null ? null : resolveWord(expanded, base, env);
+}
+function resolveWord(word, base, env) {
+  const homed = expandHome(word, env);
   if (homed.startsWith("~")) return null;
-  if ((0, import_path4.isAbsolute)(homed)) return realpathLenient(homed);
-  if (base === null) return null;
-  return realpathLenient((0, import_path4.join)(base, homed));
+  if (base === null && !(0, import_path4.isAbsolute)(homed)) return null;
+  const links = { followed: 0 };
+  const real = realpathLenient((0, import_path4.isAbsolute)(homed) ? homed : (0, import_path4.join)(base ?? "", homed), links);
+  return links.followed > MAX_LINKS ? null : real;
 }
 function assignmentsBefore(assignments, index) {
   const inForce = /* @__PURE__ */ new Map();
@@ -13693,6 +13696,15 @@ function assignmentsBefore(assignments, index) {
     if (a) inForce.set(name, a);
   }
   return inForce;
+}
+function assignmentLookup(assignments, index) {
+  return {
+    get(name) {
+      let a = assignments.get(name);
+      while (a && (a.from ?? 0) > index) a = a.earlier;
+      return a;
+    }
+  };
 }
 function cdChainBases(commands, cwd, env, assignments, maxDistinctBases) {
   const bases = [];
@@ -13709,7 +13721,7 @@ function cdChainBases(commands, cwd, env, assignments, maxDistinctBases) {
       } else if (arg === void 0 || arg === "-") {
         base = null;
       } else {
-        base = resolveTarget(arg, base, env, arg.includes("$") ? assignmentsBefore(assignments, i) : assignments);
+        base = resolveTarget(arg, base, env, assignmentLookup(assignments, i));
       }
       if (!seen.has(base)) {
         seen.add(base);
@@ -13724,19 +13736,27 @@ function cdChainBases(commands, cwd, env, assignments, maxDistinctBases) {
 var NO_SCOPE_REASON = "enforce_write_scope: no usable write scope (every candidate root was $HOME or above); refusing all writes";
 function writeScopeBreach(commands, roots, cwd, env = process.env, assignments = /* @__PURE__ */ new Map()) {
   const bases = cdChainBases(commands, cwd, env, assignments);
+  const resolvedTargets = /* @__PURE__ */ new Map();
   for (let i = 0; i < commands.length; i++) {
     const cmd = commands[i];
     if (cmd.command === "cd" || cmd.command === "pushd" || cmd.command === "popd") continue;
     const base = bases[i];
     const body = parseProbeShell(cmd);
     if (body) {
-      if (base === null || body.parseError || body.incomplete) return "enforce_write_scope: cannot resolve probe shell";
+      if (base === null || body.parseError || body.tooDeep || body.incomplete) return "enforce_write_scope: cannot resolve probe shell";
       const breach = writeScopeBreach(body.commands, roots, base, env, body.chainAssignments);
       if (breach) return breach;
     }
     for (const target of writeTargets(cmd)) {
       if (roots.length === 0) return NO_SCOPE_REASON;
-      const resolved = resolveTarget(target, base, env, assignmentsBefore(assignments, i));
+      const word = expandVars(target, env, assignmentLookup(assignments, i));
+      if (word === null) return unresolvableReason(target, cmd.command, roots);
+      const key = (base ?? "") + "\0" + word;
+      let resolved = resolvedTargets.get(key);
+      if (resolved === void 0) {
+        resolved = resolveWord(word, base, env);
+        resolvedTargets.set(key, resolved);
+      }
       if (resolved === null) return unresolvableReason(target, cmd.command, roots);
       if (resolved.startsWith("/dev/")) continue;
       if (!roots.some((root) => isInside(resolved, root))) return breachReason(resolved, roots);
@@ -16253,6 +16273,7 @@ var persistenceWriteLayer = ({ cmd, config, cwd }) => {
   if (ruleResult?.decision === "deny") return null;
   return { command: cmd.command, args: cmd.args, decision: "ask", reason: `writes to a shell startup/auth file (${hit})`, matchedRule: "persistence-write" };
 };
+var shellRedirectLayer = ({ cmd }) => cmd.shellRedirect ? { command: cmd.command, args: cmd.args, decision: "allow", reason: "shell redirect", matchedRule: "shellRedirect" } : null;
 var chainResolvedBinary = ({ cmd, config, chain }) => {
   if (cmd.readOnlyCheck || !cmd.resolvedFrom || !chain) return null;
   const varMatch = cmd.resolvedFrom.match(/^\$\{?(\w+)\}?$/);
@@ -16347,7 +16368,7 @@ function evaluateCommand(cmd, config, depth = 0, chainAssignments, cwd, chainTam
   const autoAllow = autoAllowGated ? [] : AUTO_ALLOW_LAYERS;
   const postResolveAutoAllow = autoAllowGated ? [] : POST_RESOLVE_AUTO_ALLOW_LAYERS;
   let result = null;
-  for (const layer of [...PRE_LAYERS, ...autoAllow, ...RESOLVE_LAYERS, ...postResolveAutoAllow]) {
+  for (const layer of [...PRE_LAYERS, shellRedirectLayer, ...autoAllow, ...RESOLVE_LAYERS, ...postResolveAutoAllow]) {
     const r = layer(ctx);
     if (r) {
       result = r;

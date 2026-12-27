@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { execFileSync } from 'child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, symlinkSync } from 'fs';
 import { tmpdir } from 'os';
 import { basename, join, resolve } from 'path';
 import type { HookInput, HookOutput } from '../types';
@@ -486,6 +486,35 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
       expect(hookSpecificOutput.permissionDecisionReason).toBe(LIMIT_REASON);
       expect(stderr).toContain(LIMIT_REASON);
       expectLimitAudit('deny');
+    });
+
+    function expectAnswer(command: string, decision: string, env: NodeJS.ProcessEnv = {}) {
+      const { stdout, elapsedMs } = runTimed(command, env);
+      expect(elapsedMs).toBeLessThan(2000);
+      expect(parseOutput(stdout).hookSpecificOutput.permissionDecision).toBe(decision);
+    }
+
+    it('asks on 25000 redirects around 25000 commands', () => {
+      expectAnswer(`{ ${'a;'.repeat(25_000)} } ${'<f '.repeat(25_000)}`, 'ask');
+    });
+
+    it('asks, or denies unattended, on a private read behind 150 operands through a long link target', () => {
+      symlinkSync(`l1${'/a'.repeat(500)}`, join(projectDir, 'l0'));
+      for (let i = 1; i < 39; i++) symlinkSync(`l${i + 1}`, join(projectDir, `l${i}`));
+      symlinkSync(join(homeDir, 'missing'), join(projectDir, 'l39'));
+      const command = `cat ${list(150, i => `l0/${i}`)} ${vaultDir}/secret.txt`;
+      expectAnswer(command, 'ask');
+      expectAnswer(command, 'deny', { WARDEN_UNATTENDED: '1' });
+    });
+
+    it('allows 16000 missing names through 30 working links', () => {
+      mkdirSync(join(projectDir, 'real'));
+      for (let i = 0; i < 30; i++) symlinkSync(i === 29 ? 'real' : `l${i + 1}`, join(projectDir, `l${i}`));
+      expectAnswer(`cat ${list(16_000, i => `l0/${i}`)}`, 'allow');
+    });
+
+    it('asks on a private read redirected into sh -c', () => {
+      expectAnswer(`sh -c "wc -l" < ${vaultDir}/secret.txt`, 'ask');
     });
 
     it('does not give the too many paths reason to a short command or a private read', () => {
