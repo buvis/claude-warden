@@ -18,6 +18,7 @@ function nameless(writes: string[], reads: string[] = []) {
     originalCommand: '',
     args: [],
     envPrefixes: [],
+    shellRedirect: true,
     raw: [...writes, ...reads].join(' '),
     ...(writes.length ? { writeRedirects: writes } : {}),
     ...(reads.length ? { readRedirects: reads } : {}),
@@ -199,6 +200,8 @@ describe('evaluator on a redirected shell', () => {
   it.each([
     ['sh -c "date" > /dev/null', 'allow'],
     ['sh -c "sudo ls" > /dev/null', 'deny'],
+    ['sh -c "date" >> ~/.bashrc', 'ask'],
+    ['> /dev/null', 'ask'],
   ])('keeps the decision for %s as %s', (command, decision) => {
     expect(evaluate(parseCommand(command), DEFAULT_CONFIG).decision).toBe(decision);
   });

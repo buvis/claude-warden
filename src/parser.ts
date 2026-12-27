@@ -566,7 +566,7 @@ export function walkNode(node: Node, result: WalkResult): void {
         : -1;
       if (cmdStringIndex !== -1 && cmdStringIndex < parsed.args.length) {
         const innerResult = parseCommand(parsed.args[cmdStringIndex], result.copies);
-        const offset = result.commands.length;
+        let offset = result.commands.length;
         if (innerResult.parseError) {
           if (innerResult.tooDeep) result.tooDeep = true;
           result.commands.push(parsed);
@@ -580,6 +580,9 @@ export function walkNode(node: Node, result: WalkResult): void {
           result.commands.push(parsed);
           mergeShellBody(innerResult, offset, result);
         } else {
+          // The shell opens its redirects before the body runs.
+          const redirect = redirectCommand(parsed.writeRedirects ?? [], parsed.readRedirects ?? []);
+          if (redirect) offset = result.commands.push({ ...redirect, shellRedirect: true });
           if (parsed.envPrefixes.length > 0) {
             result.commands.push(
               ...innerResult.commands.map(cmd => {

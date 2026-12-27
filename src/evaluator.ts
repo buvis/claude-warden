@@ -289,6 +289,13 @@ const persistenceWriteLayer: DecisionLayer = ({ cmd, config, cwd }) => {
   return { command: cmd.command, args: cmd.args, decision: 'ask', reason: `writes to a shell startup/auth file (${hit})`, matchedRule: 'persistence-write' };
 };
 
+// The nameless redirect of a `<shell> -c` wrapper runs nothing itself. PRE_LAYERS
+// judge its targets first; its body commands are judged on their own.
+const shellRedirectLayer: DecisionLayer = ({ cmd }) =>
+  cmd.shellRedirect
+    ? { command: cmd.command, args: cmd.args, decision: 'allow', reason: 'shell redirect', matchedRule: 'shellRedirect' }
+    : null;
+
 // Auto-allow: command resolved from a static chain-local variable ($VAR → binary),
 // allowed only when no matching rule exists (rules may carry dangerous-arg patterns).
 const chainResolvedBinary: DecisionLayer = ({ cmd, config, chain }) => {
@@ -424,7 +431,7 @@ export function evaluateCommand(cmd: ParsedCommand, config: WardenConfig, depth:
   const autoAllow = autoAllowGated ? [] : AUTO_ALLOW_LAYERS;
   const postResolveAutoAllow = autoAllowGated ? [] : POST_RESOLVE_AUTO_ALLOW_LAYERS;
   let result: CommandEvalDetail | null = null;
-  for (const layer of [...PRE_LAYERS, ...autoAllow, ...RESOLVE_LAYERS, ...postResolveAutoAllow]) {
+  for (const layer of [...PRE_LAYERS, shellRedirectLayer, ...autoAllow, ...RESOLVE_LAYERS, ...postResolveAutoAllow]) {
     const r = layer(ctx);
     if (r) {
       result = r;

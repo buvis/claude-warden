@@ -27,6 +27,8 @@ export interface ParsedCommand {
    *  fd duplications (`<&3`) are not listed. Absent when the command has no
    *  reading redirect. */
   readRedirects?: string[];
+  /** Redirect of a `<shell> -c` wrapper, emitted as its own nameless command. */
+  shellRedirect?: boolean;
 }
 
 export interface ChainAssignment {
