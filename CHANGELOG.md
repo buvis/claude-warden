@@ -18,7 +18,7 @@
 ### Fixed
 
 - **processes**: ask when probe arguments are unresolved, check shell access inside probes, and warn about broad and wrapped signal targets
-- **private-paths**: use one limit per call (64 distinct directories, 16384 checks), so a large command asks before the hook times out, with the reason "too many paths to check against the private roots"; a command substitution is judged from the directories passed before it, and a long argument list with no `cd` no longer asks early
+- **private-paths**: use one limit per call (64 distinct directories, 16384 checks), so a large command or a long chain of broken symlinks asks before the hook times out, with the reason "too many paths to check against the private roots"; a command substitution is judged from the directories passed before it, and a long argument list with no `cd` no longer asks early
 - **cli**: eval, validate and diagnose now reject --cwd without a value, as suggest does
 - **cli**: correct the suggest exit codes in --help
 - **suggest**: print the audit log path that was read, and correct review-decisions, which pointed at an ignored project auditPath

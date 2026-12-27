@@ -42,11 +42,16 @@ interface Budget {
   used: number;
   parts: number;
   chars: number;
+  bodies: ParseCache;
 }
+
+/** A followed symlink hop went over the work budget, deep inside a path lookup. */
+class OverBudget extends Error {}
 
 type ClassifyResult = 'inside' | 'above' | 'outside';
 type ClassifyCache = Map<string, ClassifyResult>;
 type ExistsCache = Map<string, boolean>;
+type ParseCache = Map<string, ParseResult>;
 
 function expandHome(root: string, home: string | undefined): string {
   if (!home) return root;
@@ -119,6 +124,7 @@ function joinLiteral(cwd: string, p: string): string {
 function longestExistingAncestorRealpath(
   litAbsPath: string,
   existsCache?: ExistsCache,
+  budget?: Budget,
   hops = 0,
 ): string {
   const parts = litAbsPath.split('/');
@@ -145,8 +151,9 @@ function longestExistingAncestorRealpath(
       if (!isMissingComponentError(err, missingTail[0])) throw err;
     }
     if (target !== null) {
+      if (budget && !charge(budget, 1)) throw new OverBudget();
       return longestExistingAncestorRealpath(
-        [target, ...missingTail.slice(1)].join('/'), existsCache, hops + 1,
+        [target, ...missingTail.slice(1)].join('/'), existsCache, budget, hops + 1,
       );
     }
   }
@@ -171,12 +178,13 @@ export function classifyPath(
   env: NodeJS.ProcessEnv,
   classifyCache?: ClassifyCache,
   existsCache?: ExistsCache,
+  budget?: Budget,
 ): ClassifyResult {
   if (config.roots.length === 0) return 'outside';
   const key = `${cwd}\0${candidate}`;
   const cached = classifyCache?.get(key);
   if (cached !== undefined) return cached;
-  const result = classifyPathUncached(candidate, cwd, config, env, existsCache);
+  const result = classifyPathUncached(candidate, cwd, config, env, existsCache, budget);
   classifyCache?.set(key, result);
   return result;
 }
@@ -187,6 +195,7 @@ function classifyPathUncached(
   config: PrivatePathsConfig,
   env: NodeJS.ProcessEnv,
   existsCache?: ExistsCache,
+  budget?: Budget,
 ): ClassifyResult {
   const expanded = expandHome(candidate, env.HOME);
   if (expanded.startsWith('~')) return 'inside';
@@ -199,7 +208,7 @@ function classifyPathUncached(
     // `resolve()` above would have collapsed it away lexically first.
     real = realpathSync.native(litAbs);
   } catch {
-    real = longestExistingAncestorRealpath(litAbs, existsCache);
+    real = longestExistingAncestorRealpath(litAbs, existsCache, budget);
   }
   const forms = [abs, real];
   const { roots, lengths, above } = rootIndexOf(config);
@@ -389,8 +398,9 @@ function recursiveHit(
   env: NodeJS.ProcessEnv,
   classifyCache?: ClassifyCache,
   existsCache?: ExistsCache,
+  budget?: Budget,
 ): boolean {
-  const cls = (p: string) => classifyPath(p, cwd, config, env, classifyCache, existsCache);
+  const cls = (p: string) => classifyPath(p, cwd, config, env, classifyCache, existsCache, budget);
   // Inline flag values (`--search-path=DIR`) are search roots too.
   if ([...cmd.args, ...flagValues].some(a => cls(a) === 'above')) return true;
   const name = basename(cmd.command);
@@ -401,7 +411,7 @@ function recursiveHit(
     if (searchBase !== undefined && cls(searchBase) !== 'outside') return true;
     // fd resolves its other roots against `-C`, not against the cwd.
     const rootCwd = searchBase === undefined ? cwd : joinLiteral(cwd, expandHome(searchBase, env.HOME));
-    if (roots.some(r => classifyPath(r, rootCwd, config, env, classifyCache, existsCache) !== 'outside')) return true;
+    if (roots.some(r => classifyPath(r, rootCwd, config, env, classifyCache, existsCache, budget) !== 'outside')) return true;
     // On an uncertain read a "root" may be the pattern, so it proves nothing.
     hasPathArg = certain && (roots.length > 0 || searchBase !== undefined);
   } else {
@@ -429,10 +439,11 @@ function singleCommandHit(
   env: NodeJS.ProcessEnv,
   classifyCache?: ClassifyCache,
   existsCache?: ExistsCache,
+  budget?: Budget,
 ): boolean {
   if (cmd.command === 'warden' && isProbe(cmd.args)) {
     const inner = makeCommand(cmd.args[2], cmd.args.slice(3));
-    if (inner.command === 'warden' || singleCommandHit(inner, base, config, env, classifyCache, existsCache)) return true;
+    if (inner.command === 'warden' || singleCommandHit(inner, base, config, env, classifyCache, existsCache, budget)) return true;
   }
   // An unfollowable cd leaves the directory unknown, so anything resolved
   // against it fails closed. With no root configured there is no directory to
@@ -441,7 +452,7 @@ function singleCommandHit(
   // On the unknown-base arm only absolute/`~` candidates are classified, and
   // for those classifyPath never uses its cwd argument.
   const cwd = base ?? '/';
-  const cls = (p: string) => classifyPath(p, cwd, config, env, classifyCache, existsCache);
+  const cls = (p: string) => classifyPath(p, cwd, config, env, classifyCache, existsCache, budget);
   // A bare command name is a PATH lookup, not a cwd-relative file.
   if (cmd.originalPath?.includes('/') && cls(cmd.originalPath) === 'inside') return true;
   const { flagValues, redirects, operands } = operandsOf(cmd);
@@ -466,7 +477,7 @@ function singleCommandHit(
   if (cmd.readOnlyCheck?.kind === 'formatCheck' && cmd.readOnlyCheck.files.some(file => cls(file) === 'above')) return true;
   // Every recursive hit needs a root, and its existence check reads the disk.
   if (config.roots.length > 0 && isRecursive(cmd)
-    && recursiveHit(cmd, cwd, flagValues, config, env, classifyCache, existsCache)) return true;
+    && recursiveHit(cmd, cwd, flagValues, config, env, classifyCache, existsCache, budget)) return true;
   return commandRuleHit(cmd, config);
 }
 
@@ -562,6 +573,12 @@ function chargeCommand(cmd: ParsedCommand, d: number, budget: Budget): boolean {
     * (1 + depthCost(budget.parts + s.parts + maxParts, budget.chars + s.chars + maxChars))));
 }
 
+function parseOnce(text: string, cache: ParseCache): ParseResult {
+  let parsed = cache.get(text);
+  if (!parsed) cache.set(text, parsed = parseCommand(text));
+  return parsed;
+}
+
 /** Judge a nested command text (a substitution or a probe body) from each directory. */
 function bodyKind(
   text: string,
@@ -571,7 +588,7 @@ function bodyKind(
   budget: Budget,
 ): PrivateHitKind {
   if (!charge(budget, 1 + Math.floor(text.length / 1024))) return 'limit';
-  const body = parseCommand(text);
+  const body = parseOnce(text, budget.bodies);
   for (const base of bases) {
     const cost = 25 + depthCost(budget.parts, budget.chars) + Math.floor(body.commands.length / 64);
     if (!charge(budget, cost)) return 'limit';
@@ -606,7 +623,7 @@ function walk(
     if (counts[i] > MAX_BASES || !chargeCommand(cmd, counts[i], budget)) return 'limit';
     const passed = distinct.slice(0, counts[i]);
     for (const base of passed) {
-      if (singleCommandHit(cmd, base, config, env, classifyCache, existsCache)) return 'touch';
+      if (singleCommandHit(cmd, base, config, env, classifyCache, existsCache, budget)) return 'touch';
     }
     const text = probeShellText(cmd);
     if (text === undefined) continue;
@@ -642,6 +659,7 @@ function walkCommandRules(
   cwd: string,
   config: PrivatePathsConfig,
   env: NodeJS.ProcessEnv,
+  bodies: ParseCache = new Map(),
   depth = 0,
 ): PrivateHitKind {
   if (depth > MAX_BODY_DEPTH) return 'limit';
@@ -652,13 +670,13 @@ function walkCommandRules(
     const text = probeShellText(cmd);
     if (text !== undefined) {
       if (unknown) return 'touch';
-      const kind = walkCommandRules(parseCommand(text), cwd, config, env, depth + 1);
+      const kind = walkCommandRules(parseOnce(text, bodies), cwd, config, env, bodies, depth + 1);
       if (kind !== 'none') return kind;
     }
     unknown ||= leavesUnknownDirectory(cmd);
   }
   for (const text of parsed.subshellCommands) {
-    const kind = walkCommandRules(parseCommand(text), cwd, config, env, depth + 1);
+    const kind = walkCommandRules(parseOnce(text, bodies), cwd, config, env, bodies, depth + 1);
     if (kind !== 'none') return kind;
   }
   return 'none';
@@ -671,7 +689,14 @@ export function privateHitKind(
   config: PrivatePathsConfig,
   env: NodeJS.ProcessEnv,
 ): PrivateHitKind {
-  if (config.roots.length > 0) return walk(parsed, cwd, config, env, { used: 0, parts: 0, chars: 0 });
+  if (config.roots.length > 0) {
+    try {
+      return walk(parsed, cwd, config, env, { used: 0, parts: 0, chars: 0, bodies: new Map() });
+    } catch (err) {
+      if (err instanceof OverBudget) return 'limit';
+      throw err;
+    }
+  }
   return config.commands.length > 0 ? walkCommandRules(parsed, cwd, config, env) : 'none';
 }
 
