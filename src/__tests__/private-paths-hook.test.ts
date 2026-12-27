@@ -88,6 +88,12 @@ function readAuditLines(): Array<Record<string, unknown>> {
     .map(line => JSON.parse(line));
 }
 
+// Short commands that still go past the limit: 65 directories, and one path of 1025 parts.
+const SHORT_LIMIT_COMMANDS = [
+  `${Array(65).fill('cd a').join(' && ')} && echo ok`,
+  `cat p${'/p'.repeat(1024)}`,
+];
+
 describe('private-paths hook wiring (dist/index.cjs)', () => {
   it('asks on Read before yolo and allow rules', () => {
     const { stdout, exitCode } = runHook({
@@ -412,9 +418,52 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
     function expectLimitAudit(decision: string): void {
       const lines = readAuditLines();
       expect(lines).toHaveLength(1);
-      expect(lines[0]).toMatchObject({ host: 'claude', tool: 'Bash', decision, reason: 'private-path' });
+      expect(lines[0]).toMatchObject({
+        host: 'claude', tool: 'Bash', call: 'tool-use-private-1', decision, reason: 'private-path',
+      });
       expect(lines[0]).not.toHaveProperty('cmd');
     }
+
+    // A limit gets the answer and the audit line of a normal private hit in the same mode.
+    it.each([
+      { mode: 'attended', input: {}, env: {}, decision: 'ask', code: 0, host: 'claude' },
+      { mode: 'WARDEN_UNATTENDED=true', input: {}, env: { WARDEN_UNATTENDED: 'true' }, decision: 'deny', code: 2, host: 'claude' },
+      { mode: 'codex', input: { turn_id: 'turn-1' }, env: {}, decision: 'deny', code: 2, host: 'codex' },
+      { mode: 'bypassPermissions', input: { permission_mode: 'bypassPermissions' }, env: {}, decision: 'deny', code: 2, host: 'claude' },
+      { mode: 'WARDEN_YOLO=1', input: {}, env: { WARDEN_YOLO: '1' }, decision: 'ask', code: 0, host: 'claude' },
+    ])('answers a short limit command like a private hit: $mode', ({ input, env, decision, code, host }) => {
+      const run = (command: string) => {
+        const result = runHook({ tool_name: 'Bash', tool_input: { command }, ...input }, env);
+        const { hookSpecificOutput } = parseOutput(result.stdout);
+        const { ts: _ts, ...audit } = readAuditLines().at(-1)!;
+        return { ...result, hookSpecificOutput, audit };
+      };
+      const normal = run(`cat ${vaultDir}/secret.md`);
+      expect(normal.hookSpecificOutput.permissionDecisionReason).toContain('touches a private root');
+
+      for (const command of SHORT_LIMIT_COMMANDS) {
+        const label = command.slice(0, 20);
+        const limit = run(command);
+        expect(limit.exitCode, label).toBe(code);
+        expect(limit.hookSpecificOutput.permissionDecision, label).toBe(decision);
+        expect(limit.hookSpecificOutput.permissionDecisionReason, label).toBe(LIMIT_REASON);
+        if (decision === 'deny') expect(limit.stderr, label).toContain(LIMIT_REASON);
+        expect(limit.audit, label).toMatchObject({ host, decision, call: 'tool-use-private-1' });
+        expect(limit.audit, label).toEqual(normal.audit);
+      }
+      expect(readAuditLines()).toHaveLength(3);
+    });
+
+    it('does not guess the reason from the length of the command', () => {
+      const long = `echo ${'a'.repeat(60_000)}`;
+      const harmless = parseOutput(runTimed(long).stdout).hookSpecificOutput;
+      expect(harmless.permissionDecision).toBe('allow');
+      expect(harmless.permissionDecisionReason).not.toContain('private-path');
+
+      const hit = parseOutput(runTimed(`${long} && cat ${vaultDir}/secret.md`).stdout).hookSpecificOutput;
+      expect(hit.permissionDecision).toBe('ask');
+      expect(hit.permissionDecisionReason).toMatch(/^\[warden\] private-path: .*touches a private root/);
+    });
 
     it.each(slowCommands)('asks with the too many paths reason in time for %s', (_name, build) => {
       const { stdout, exitCode, elapsedMs } = runTimed(build());
@@ -570,6 +619,18 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
 
         expectFailClosed(result, 'Bash');
       });
+
+      it.each(['privateDecision', 'privateHitKind'] as const)(
+        'denies fail-closed for a too many paths command when %s throws',
+        fn => {
+          const result = runHook({
+            tool_name: 'Bash',
+            tool_input: { command: SHORT_LIMIT_COMMANDS[0] },
+          }, throwIn(fn));
+
+          expectFailClosed(result, 'Bash');
+        },
+      );
 
       it('denies fail-closed for a Read of a file in the vault', () => {
         const result = runHook({

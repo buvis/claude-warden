@@ -190,6 +190,43 @@ describe('Copilot CLI adapter: private-paths gate', () => {
       .toMatch(/^\[warden\] private-path: .*touches a private root/);
   }, 30000);
 
+  it.each([
+    ['65 cd', `${Array(65).fill('cd a').join(' && ')} && echo ok`],
+    ['one path of 1025 parts', `cat p${'/p'.repeat(1024)}`],
+  ])('answers a short limit command like a private hit: %s', (_name, command) => {
+    const lastAudit = () => {
+      const { ts: _ts, ...audit } = readAuditLines().at(-1)!;
+      return audit;
+    };
+    for (const [unattended, decision] of [['', 'ask'], ['1', 'deny'], ['true', 'deny']]) {
+      const label = `WARDEN_UNATTENDED='${unattended}'`;
+      const env = { WARDEN_UNATTENDED: unattended };
+      copilot('bash', `cat ${vaultDir}/secret.md`, projectDir, env);
+      const normalAudit = lastAudit();
+
+      const { stdout, exitCode } = copilot('bash', command, projectDir, env);
+      expect(exitCode, label).toBe(0);
+      const output = parseCopilotOutput(stdout);
+      expect(output.permissionDecision, label).toBe(decision);
+      expect(output.permissionDecisionReason, label)
+        .toBe('[warden] private-path: too many paths to check against the private roots');
+      expect(lastAudit(), label).toMatchObject({ sid: 'copilot', tool: 'bash', call: null, decision });
+      expect(lastAudit(), label).toEqual(normalAudit);
+    }
+    expect(readAuditLines()).toHaveLength(6);
+  }, 30000);
+
+  it('does not guess the private-path reason from the length of the command', () => {
+    const long = `echo ${'a'.repeat(60_000)}`;
+    const harmless = parseCopilotOutput(copilot('bash', long, projectDir).stdout);
+    expect(harmless.permissionDecision).toBe('allow');
+    expect(harmless.permissionDecisionReason).not.toContain('private-path');
+
+    const hit = parseCopilotOutput(copilot('bash', `${long} && cat ${vaultDir}/secret.md`, projectDir).stdout);
+    expect(hit.permissionDecision).toBe('ask');
+    expect(hit.permissionDecisionReason).toMatch(/^\[warden\] private-path: .*touches a private root/);
+  });
+
   it('leaves a non-hitting command to the normal rules pipeline (no private audit line)', () => {
     const { stdout, exitCode } = copilot('bash', 'ls -la', projectDir);
     expect(exitCode).toBe(0);
