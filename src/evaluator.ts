@@ -67,7 +67,12 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
   }
 
   if (parsed.parseError) {
-    return { decision: 'ask', reason: 'unparseable command', details: [] };
+    return {
+      decision: 'ask',
+      reason: 'unparseable command',
+      details: [],
+      ...(parsed.unclosedQuotedBacktick && { quotedBacktick: true }),
+    };
   }
 
   if (parsed.incomplete) {
@@ -99,11 +104,14 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
     for (const subCmd of parsed.subshellCommands) {
       const subParsed = parseCommand(subCmd);
       const subResult = evaluate(subParsed, config, depth + 1, cwd, pathTampered);
-      if (subResult.decision === 'deny') {
-        return { decision: 'deny', reason: `Subshell command: ${subResult.reason}`, details: subResult.details };
-      }
-      if (subResult.decision === 'ask') {
-        return { decision: 'ask', reason: `Subshell command: ${subResult.reason}`, details: subResult.details };
+      if (subResult.decision !== 'allow') {
+        const quotedBacktick = subResult.quotedBacktick || parsed.quotedBacktickCommands?.includes(subCmd);
+        return {
+          decision: subResult.decision,
+          reason: `Subshell command: ${subResult.reason}`,
+          details: subResult.details,
+          ...(quotedBacktick && { quotedBacktick }),
+        };
       }
     }
   } else if (parsed.hasSubshell && parsed.subshellCommands.length === 0 && config.askOnSubshell) {

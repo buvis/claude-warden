@@ -2,6 +2,7 @@ import { wardenEvalWithConfig } from './core';
 import { loadConfig } from './rules';
 import { readStdin } from './stdin';
 import { parseCommand } from './parser';
+import { denyQuotedBacktick } from './post-decision';
 import { commandPrivateHit, privateDecision } from './private-paths';
 import type { PrivatePathsConfig } from './private-paths';
 import { logPrivateDecision } from './audit';
@@ -76,7 +77,7 @@ async function main() {
     process.exit(0);
   }
 
-  const result = wardenEvalWithConfig(command, config, input.cwd);
+  const result = denyQuotedBacktick(wardenEvalWithConfig(command, config, input.cwd));
 
   output(result.decision, `[warden] ${result.reason}`);
   process.exit(0);

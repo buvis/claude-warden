@@ -9,6 +9,7 @@ import { buildDefaultSessionGuidance, DEFAULT_TEMP_SCRIPT_DIR } from './defaults
 import { readStdin } from './stdin';
 import { writeScopeState, writeScopeDeny, DISARM_LINE } from './write-scope';
 import { parseCommand } from './parser';
+import { denyQuotedBacktick } from './post-decision';
 import { toolPrivateHit, commandPrivateHit, privateDecision } from './private-paths';
 import type { PrivatePathsConfig } from './private-paths';
 import type { ConfigWarning, HookInput, HookOutput, WardenConfig } from './types';
@@ -289,6 +290,8 @@ async function main() {
       process.exit(0);
     }
   }
+
+  result = denyQuotedBacktick(result);
 
   // Unattended mode (e.g. the autopilot loop): no human can answer an
   // interactive permission prompt, so an `ask` would block the run forever — a

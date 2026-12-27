@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **evaluator**: a search like ``rg "a|`review`"`` no longer prompts; bash runs backticks inside double quotes, so the hook refuses at once and tells the agent how to quote them
+- **defaults**: allow `break`, `continue`, `exit` and `return`, so a polling loop that ends with one no longer asks
+
 ## [0.14.2] - 2026-12-10
 
 ### Added

@@ -25,6 +25,7 @@ export interface WalkResult {
   effectiveCwd?: string;
   incomplete?: boolean;
   incompleteNodeTypes?: string[];
+  quotedBacktickCommands?: string[];
 }
 
 /**
@@ -231,7 +232,13 @@ function scanWordPart(part: WordPart | DoubleQuotedChild, result: WalkResult): v
       break;
     case 'DoubleQuoted':
     case 'LocaleString':
-      for (const child of part.parts) scanWordPart(child, result);
+      for (const child of part.parts) {
+        scanWordPart(child, result);
+        if (child.type === 'CommandExpansion' && child.text.startsWith('`')) {
+          result.quotedBacktickCommands ??= [];
+          result.quotedBacktickCommands.push(extractExpansionCommand(child.text));
+        }
+      }
       break;
     case 'ParameterExpansion':
       if (part.operand) collectExpansionsFromWord(part.operand, result);
@@ -516,6 +523,10 @@ export function walkNode(node: Node, result: WalkResult): void {
           }
           if (innerResult.hasSubshell) result.hasSubshell = true;
           result.subshellCommands.push(...innerResult.subshellCommands);
+          if (innerResult.quotedBacktickCommands) {
+            result.quotedBacktickCommands ??= [];
+            result.quotedBacktickCommands.push(...innerResult.quotedBacktickCommands);
+          }
           if (innerResult.incomplete) result.incomplete = true;
           if (innerResult.incompleteNodeTypes) {
             result.incompleteNodeTypes ??= [];
@@ -748,12 +759,16 @@ export function parseCommand(input: string): ParseResult {
 
   const ast = parse(preprocessed);
   if (ast.errors?.length) {
+    const messages = ast.errors.map(e => e.message);
+    const unclosedQuotedBacktick =
+      messages.includes('unterminated backtick') && messages.includes('unterminated double quote');
     return {
       commands: [],
       hasSubshell: false,
       subshellCommands: [],
       parseError: true,
       chainAssignments: new Map(),
+      ...(unclosedQuotedBacktick ? { unclosedQuotedBacktick } : {}),
     };
   }
 
@@ -797,5 +812,6 @@ export function parseCommand(input: string): ParseResult {
     chainAssignments: result.chainAssignments,
     incomplete: result.incomplete === true,
     incompleteNodeTypes: result.incompleteNodeTypes,
+    ...(result.quotedBacktickCommands ? { quotedBacktickCommands: result.quotedBacktickCommands } : {}),
   };
 }

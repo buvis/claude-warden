@@ -86,7 +86,7 @@ These commands run without prompts. They are read-only or safe by nature.
 
 ### Shell builtins
 
-`cd` `pushd` `popd` `dirs` `hash` `alias` `set` `unset`
+`cd` `pushd` `popd` `dirs` `hash` `alias` `set` `unset` `break` `continue` `exit` `return`
 
 ### Other
 

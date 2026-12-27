@@ -41,6 +41,11 @@ export interface ParseResult {
   incomplete?: boolean;
   /** The node type(s) walkNode could not fully extract (the offending types). Populated only when `incomplete` is set. */
   incompleteNodeTypes?: string[];
+  /** Commands found in backticks inside a double-quoted word. Most are literal
+   *  text that the author quoted wrongly; bash runs them all the same. */
+  quotedBacktickCommands?: string[];
+  /** Set with `parseError` when a backtick inside double quotes is never closed. */
+  unclosedQuotedBacktick?: boolean;
 }
 
 export type Decision = 'allow' | 'deny' | 'ask';
@@ -199,6 +204,8 @@ export interface EvalResult {
   decision: Decision;
   reason: string;
   details: CommandEvalDetail[];
+  /** Set when the decision comes from backticks inside double quotes. */
+  quotedBacktick?: boolean;
   /** Set when every detail contributing to `reason` is project-config-sourced
    *  (see `CommandEvalDetail.fromProjectConfig`), so a wrapper that rebuilds
    *  its own reason string around this result can propagate the flag. */
