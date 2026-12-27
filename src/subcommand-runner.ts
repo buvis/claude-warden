@@ -430,16 +430,19 @@ const RUNNER_SPECS: Record<string, RunnerSpec> = {
 
 // Root-owned system dirs: a shell there is the real shell, so its -c body keeps
 // the inner verdict (an inner deny stays deny instead of degrading to ask).
-const SYSTEM_SHELL_DIRS = new Set(['/bin', '/usr/bin']);
+const SYSTEM_DIRS = new Set(['/bin', '/usr/bin']);
+
+export function isBareOrSystemCommand(cmd: ParsedCommand): boolean {
+  return !cmd.originalPath || SYSTEM_DIRS.has(dirname(cmd.originalPath));
+}
 
 /** True for an unqualified shell basename or a shell in a system dir - any other
  * path-qualified executable must never be unwrapped as if it were that shell,
  * since its actual behavior under -c is unknown. Shared by extractInnerCommand
  * and the xargs branch so both runner entry points preserve executable identity
  * the same way. */
-export function isUnwrappableShell(cmd: ParsedCommand): boolean {
-  if (!SHELL_INTERPRETERS.has(cmd.command)) return false;
-  return !cmd.originalPath || SYSTEM_SHELL_DIRS.has(dirname(cmd.originalPath));
+function isUnwrappableShell(cmd: ParsedCommand): boolean {
+  return SHELL_INTERPRETERS.has(cmd.command) && isBareOrSystemCommand(cmd);
 }
 
 /** Build the ParsedCommand + ParseResult for the extracted inner command, unwrapping a shell -c body exactly like evaluateXargsCommand. */

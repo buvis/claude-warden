@@ -17,8 +17,8 @@ export const SHELL_INTERPRETERS: ReadonlySet<string> = new Set([
 
 /** Match only leading no-execution forms. A later -n can be a script argument,
  * and further options such as -i or +n can enable execution. */
-export function parseShellSyntaxCheck(cmd: ParsedCommand): ParsedCommand['shellSyntaxCheck'] {
-  if (cmd.command !== 'sh' && cmd.command !== 'bash') return;
+export function parseShellSyntaxCheck(cmd: ParsedCommand): ParsedCommand['readOnlyCheck'] {
+  if (cmd.command !== 'sh' && cmd.command !== 'bash' && cmd.command !== 'dash') return;
   const [first, second] = cmd.args;
   if (first !== '-n' && first !== '-nc' && first !== '-cn') return;
   const inline = first !== '-n' || second === '-c';
@@ -28,5 +28,5 @@ export function parseShellSyntaxCheck(cmd: ParsedCommand): ParsedCommand['shellS
   if (inline && operand === undefined) return;
   // Only -- guarantees that a leading expansion cannot become an option.
   if (!terminated && operand && operand !== '-' && /^[-+$`*?[{]/.test(operand)) return;
-  return inline || !operand || operand === '-' ? {} : { file: operand };
+  return { kind: 'shellSyntaxCheck', files: inline || !operand || operand === '-' ? [] : [operand] };
 }

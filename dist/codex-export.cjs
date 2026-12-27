@@ -11035,7 +11035,7 @@ var SHELL_INTERPRETERS = /* @__PURE__ */ new Set([
   "ash"
 ]);
 function parseShellSyntaxCheck(cmd) {
-  if (cmd.command !== "sh" && cmd.command !== "bash") return;
+  if (cmd.command !== "sh" && cmd.command !== "bash" && cmd.command !== "dash") return;
   const [first, second] = cmd.args;
   if (first !== "-n" && first !== "-nc" && first !== "-cn") return;
   const inline = first !== "-n" || second === "-c";
@@ -11044,7 +11044,26 @@ function parseShellSyntaxCheck(cmd) {
   const operand = cmd.args[terminated ? index + 1 : index];
   if (inline && operand === void 0) return;
   if (!terminated && operand && operand !== "-" && /^[-+$`*?[{]/.test(operand)) return;
-  return inline || !operand || operand === "-" ? {} : { file: operand };
+  return { kind: "shellSyntaxCheck", files: inline || !operand || operand === "-" ? [] : [operand] };
+}
+
+// src/read-only-checks.ts
+function parseReadOnlyCheck(cmd) {
+  const { command, args } = cmd;
+  const [first, second] = args;
+  if (command === "pmset" && args.length === 2 && first === "-g" && second === "batt") {
+    return { kind: "batteryStatus", files: [] };
+  }
+  const php = command === "php" && first === "-n" && second === "-l";
+  const lua = command === "luac" && first === "-p";
+  const format = (command === "gofmt" || command === "shfmt") && (first === "-l" || first === "-d");
+  if (!php && !lua && !format) return parseShellSyntaxCheck(cmd);
+  const files = lua && args.length === 1 ? ["luac.out"] : args.slice(php ? 2 : 1);
+  for (const file of files) {
+    if (lua && file === "-") continue;
+    if (!file || file.startsWith("-") || /[$`*?[{]/.test(file) || file.includes("://")) return;
+  }
+  return { kind: format ? "formatCheck" : "syntaxCheck", files };
 }
 
 // src/args.ts
@@ -11574,9 +11593,9 @@ function walkNode(node, result) {
         }
         break;
       }
-      const shellSyntaxCheck = parseShellSyntaxCheck(parsed);
-      if (shellSyntaxCheck) {
-        result.commands.push({ ...parsed, shellSyntaxCheck });
+      const readOnlyCheck = parseReadOnlyCheck(parsed);
+      if (readOnlyCheck) {
+        result.commands.push({ ...parsed, readOnlyCheck });
         break;
       }
       const cmdStringIndex = SHELL_INTERPRETERS.has(parsed.command) ? findShellCommandStringIndex(parsed.args) : -1;
@@ -11770,7 +11789,7 @@ function dropHeredocsIfMultiple(input, commands) {
   if ((skeleton.match(/<<(?!<)/g) ?? []).length > 1) {
     for (const cmd of commands) {
       delete cmd.heredoc;
-      delete cmd.shellSyntaxCheck;
+      delete cmd.readOnlyCheck;
     }
   }
 }
@@ -15295,10 +15314,12 @@ var RUNNER_SPECS = {
     singleStringArg: true
   }
 };
-var SYSTEM_SHELL_DIRS = /* @__PURE__ */ new Set(["/bin", "/usr/bin"]);
+var SYSTEM_DIRS = /* @__PURE__ */ new Set(["/bin", "/usr/bin"]);
+function isBareOrSystemCommand(cmd) {
+  return !cmd.originalPath || SYSTEM_DIRS.has((0, import_path9.dirname)(cmd.originalPath));
+}
 function isUnwrappableShell(cmd) {
-  if (!SHELL_INTERPRETERS.has(cmd.command)) return false;
-  return !cmd.originalPath || SYSTEM_SHELL_DIRS.has((0, import_path9.dirname)(cmd.originalPath));
+  return SHELL_INTERPRETERS.has(cmd.command) && isBareOrSystemCommand(cmd);
 }
 function extractInnerCommand(innerCommand, innerArgs) {
   const subcommand = makeCommand(innerCommand, innerArgs);
@@ -16068,7 +16089,7 @@ var persistenceWriteLayer = ({ cmd, config, cwd }) => {
   return { command: cmd.command, args: cmd.args, decision: "ask", reason: `writes to a shell startup/auth file (${hit})`, matchedRule: "persistence-write" };
 };
 var chainResolvedBinary = ({ cmd, config, chain }) => {
-  if (!cmd.resolvedFrom || !chain) return null;
+  if (cmd.readOnlyCheck || !cmd.resolvedFrom || !chain) return null;
   const varMatch = cmd.resolvedFrom.match(/^\$\{?(\w+)\}?$/);
   if (!varMatch) return null;
   const assignment = chain.get(varMatch[1]);
@@ -16077,7 +16098,7 @@ var chainResolvedBinary = ({ cmd, config, chain }) => {
   return { command: cmd.command, args: cmd.args, decision: "allow", reason: `chain-local binary (${assignment.value})`, matchedRule: "chainResolved" };
 };
 var localBinary = ({ cmd, config }) => {
-  if (!cmd.originalPath || cmd.originalPath.startsWith("/") || cmd.originalPath.startsWith("~/")) return null;
+  if (cmd.readOnlyCheck || !cmd.originalPath || cmd.originalPath.startsWith("/") || cmd.originalPath.startsWith("~/")) return null;
   if (collectMergedRule(cmd, config)) return null;
   return { command: cmd.command, args: cmd.args, decision: "allow", reason: `local binary (${cmd.originalPath})`, matchedRule: "localBinary" };
 };
@@ -16092,17 +16113,25 @@ var signalZero = ({ cmd, config, pathTampered }) => {
   if (restriction && restriction.decision !== "allow") return null;
   return { command: cmd.command, args: cmd.args, decision: "allow", reason: "signal 0 checks existence only", matchedRule: "kill:check" };
 };
-var shellSyntaxCheckLayer = ({ cmd, config, pathTampered }) => {
-  if (!cmd.shellSyntaxCheck || pathTampered || cmd.resolvedFrom) return null;
-  if (!isUnwrappableShell(cmd)) return null;
+var CHECK_REASONS = {
+  shellSyntaxCheck: "shell syntax check",
+  syntaxCheck: "syntax check",
+  formatCheck: "format check",
+  batteryStatus: "battery status"
+};
+var readOnlyCheckLayer = ({ cmd, config, pathTampered }) => {
+  if (!cmd.readOnlyCheck || pathTampered || cmd.resolvedFrom) return null;
+  if (!isBareOrSystemCommand(cmd)) return null;
   if (cmd.writeRedirects?.some((path) => path !== "/dev/null")) return null;
   if (cmd.heredoc && !cmd.heredoc.quotedDelimiter && /[$`]/.test(cmd.heredoc.content)) return null;
   if (collectMergedRule(cmd, { ...config, layers: config.layers.slice(0, -1) })) return null;
-  return { command: cmd.command, args: cmd.args, decision: "allow", reason: "shell syntax check", matchedRule: "shellSyntaxCheck" };
+  const matchedRule = cmd.readOnlyCheck.kind;
+  return { command: cmd.command, args: cmd.args, decision: "allow", reason: CHECK_REASONS[matchedRule], matchedRule };
 };
 var tempDirRmLayer = ({ cmd, config }) => cmd.command === "rm" && cmd.effectiveCwd ? evaluateRmTempDir(cmd, config) : null;
 var chainLocalRmLayer = ({ cmd, config, chain, cwd }) => cmd.command === "rm" && chain?.size ? evaluateRmChainLocal(cmd, chain, config, cwd) : null;
 var specializedLayer = ({ cmd, config, depth, cwd, pathTampered }) => {
+  if (cmd.readOnlyCheck) return null;
   const result = tryRemoteExec(cmd, config, depth) ?? trySubcommandRunner(cmd, config, depth, cwd, pathTampered) ?? tryScriptEval(cmd, config, cwd);
   if (cmd.command !== "warden" || !result) return result;
   const policy = configuredRule(cmd, config);
@@ -16117,7 +16146,7 @@ var commandRulesLayer = ({ cmd, config }) => {
   return result;
 };
 var projectCliLayer = ({ cmd, config, cwd, pathTampered }) => {
-  if (!cwd || pathTampered) return null;
+  if (!cwd || pathTampered || cmd.readOnlyCheck) return null;
   const match = resolveProjectCli(cmd, cwd, process.env);
   if (!match) return null;
   if (config.projectCliDefault === "allow") {
@@ -16127,7 +16156,7 @@ var projectCliLayer = ({ cmd, config, cwd, pathTampered }) => {
   return { command: cmd.command, args: cmd.args, decision: "ask", reason: `project CLI: ${match.realPath} (repo-built tool)`, matchedRule: "project-cli", realPath: match.realPath };
 };
 var PRE_LAYERS = [persistenceWriteLayer, scopedAlwaysPolicy, targetPolicyLayer];
-var AUTO_ALLOW_LAYERS = [chainResolvedBinary, localBinary, signalZero, shellSyntaxCheckLayer, tempDirRmLayer, chainLocalRmLayer];
+var AUTO_ALLOW_LAYERS = [chainResolvedBinary, localBinary, signalZero, readOnlyCheckLayer, tempDirRmLayer, chainLocalRmLayer];
 var RESOLVE_LAYERS = [specializedLayer, commandRulesLayer];
 var POST_RESOLVE_AUTO_ALLOW_LAYERS = [projectCliLayer];
 function evaluateCommand(cmd, config, depth = 0, chainAssignments, cwd, chainTampered = false) {

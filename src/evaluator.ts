@@ -11,7 +11,7 @@ import { evaluateTargetPolicies } from './targets';
 import { warn } from './rules';
 import { tryRemoteExec } from './remote-exec';
 import { matchesDangerousEnv } from './env-danger';
-import { isUnwrappableShell, trySubcommandRunner } from './subcommand-runner';
+import { isBareOrSystemCommand, trySubcommandRunner } from './subcommand-runner';
 import { tryScriptEval } from './script-eval';
 import { writeScopeState, writeScopeBreach, assignmentsBefore } from './write-scope';
 import { resolveProjectCli } from './project-cli';
@@ -291,7 +291,7 @@ const persistenceWriteLayer: DecisionLayer = ({ cmd, config, cwd }) => {
 // Auto-allow: command resolved from a static chain-local variable ($VAR → binary),
 // allowed only when no matching rule exists (rules may carry dangerous-arg patterns).
 const chainResolvedBinary: DecisionLayer = ({ cmd, config, chain }) => {
-  if (!cmd.resolvedFrom || !chain) return null;
+  if (cmd.readOnlyCheck || !cmd.resolvedFrom || !chain) return null;
   const varMatch = cmd.resolvedFrom.match(/^\$\{?(\w+)\}?$/);
   if (!varMatch) return null;
   const assignment = chain.get(varMatch[1]);
@@ -303,7 +303,7 @@ const chainResolvedBinary: DecisionLayer = ({ cmd, config, chain }) => {
 // Auto-allow: relative-path commands (target/debug/foo, ./build/bar) are project-local
 // builds, not system commands — allowed when no user rule exists for the basename.
 const localBinary: DecisionLayer = ({ cmd, config }) => {
-  if (!cmd.originalPath || cmd.originalPath.startsWith('/') || cmd.originalPath.startsWith('~/')) return null;
+  if (cmd.readOnlyCheck || !cmd.originalPath || cmd.originalPath.startsWith('/') || cmd.originalPath.startsWith('~/')) return null;
   if (collectMergedRule(cmd, config)) return null;
   return { command: cmd.command, args: cmd.args, decision: 'allow', reason: `local binary (${cmd.originalPath})`, matchedRule: 'localBinary' };
 };
@@ -322,14 +322,22 @@ const signalZero: DecisionLayer = ({ cmd, config, pathTampered }) => {
   return { command: cmd.command, args: cmd.args, decision: 'allow', reason: 'signal 0 checks existence only', matchedRule: 'kill:check' };
 };
 
-const shellSyntaxCheckLayer: DecisionLayer = ({ cmd, config, pathTampered }) => {
-  if (!cmd.shellSyntaxCheck || pathTampered || cmd.resolvedFrom) return null;
-  if (!isUnwrappableShell(cmd)) return null;
+const CHECK_REASONS = {
+  shellSyntaxCheck: 'shell syntax check',
+  syntaxCheck: 'syntax check',
+  formatCheck: 'format check',
+  batteryStatus: 'battery status',
+};
+
+const readOnlyCheckLayer: DecisionLayer = ({ cmd, config, pathTampered }) => {
+  if (!cmd.readOnlyCheck || pathTampered || cmd.resolvedFrom) return null;
+  if (!isBareOrSystemCommand(cmd)) return null;
   if (cmd.writeRedirects?.some(path => path !== '/dev/null')) return null;
   if (cmd.heredoc && !cmd.heredoc.quotedDelimiter && /[$`]/.test(cmd.heredoc.content)) return null;
-  // The last layer supplies the built-in shell prompt. Keep all configured rules.
+  // The last layer supplies the built-in defaults. Keep all configured rules.
   if (collectMergedRule(cmd, { ...config, layers: config.layers.slice(0, -1) })) return null;
-  return { command: cmd.command, args: cmd.args, decision: 'allow', reason: 'shell syntax check', matchedRule: 'shellSyntaxCheck' };
+  const matchedRule = cmd.readOnlyCheck.kind;
+  return { command: cmd.command, args: cmd.args, decision: 'allow', reason: CHECK_REASONS[matchedRule], matchedRule };
 };
 
 // Auto-allow: rm -rf inside a temp dir reached via chain `cd`.
@@ -343,6 +351,8 @@ const chainLocalRmLayer: DecisionLayer = ({ cmd, config, chain, cwd }) =>
 // Specialized evaluators: trusted remote contexts, subcommand runners (uv/xargs/find/npx),
 // and script-safety scanning (python/node/perl/ruby/php). Real evaluations, not defaults.
 const specializedLayer: DecisionLayer = ({ cmd, config, depth, cwd, pathTampered }) => {
+  // A lint input is data. Leave its decision to policy instead of scanning it as executed PHP.
+  if (cmd.readOnlyCheck) return null;
   const result = tryRemoteExec(cmd, config, depth) ??
     trySubcommandRunner(cmd, config, depth, cwd, pathTampered) ??
     tryScriptEval(cmd, config, cwd);
@@ -367,7 +377,7 @@ const commandRulesLayer: DecisionLayer = ({ cmd, config }) => {
 // PATH-resolved executable lies inside the cwd's project root. Never allows under
 // defaultDecision 'deny'; with no cwd, or when the chain/env tampered PATH, it defers.
 const projectCliLayer: DecisionLayer = ({ cmd, config, cwd, pathTampered }) => {
-  if (!cwd || pathTampered) return null;
+  if (!cwd || pathTampered || cmd.readOnlyCheck) return null;
   const match = resolveProjectCli(cmd, cwd, process.env);
   if (!match) return null;
   if (config.projectCliDefault === 'allow') {
@@ -383,7 +393,7 @@ const PRE_LAYERS: DecisionLayer[] = [persistenceWriteLayer, scopedAlwaysPolicy, 
 // Safety invariant lives here: auto-allow layers only upgrade the default "ask" for
 // unknown commands — they never downgrade an explicit deny. Under defaultDecision
 // 'deny' this whole group is skipped (see evaluateCommand), so no auto-allow can fire.
-const AUTO_ALLOW_LAYERS: DecisionLayer[] = [chainResolvedBinary, localBinary, signalZero, shellSyntaxCheckLayer, tempDirRmLayer, chainLocalRmLayer];
+const AUTO_ALLOW_LAYERS: DecisionLayer[] = [chainResolvedBinary, localBinary, signalZero, readOnlyCheckLayer, tempDirRmLayer, chainLocalRmLayer];
 
 // Real evaluations that run regardless of defaultDecision.
 const RESOLVE_LAYERS: DecisionLayer[] = [specializedLayer, commandRulesLayer];
