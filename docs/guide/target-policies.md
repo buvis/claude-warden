@@ -58,6 +58,8 @@ targetPolicies:
 
 **Default commands:** `rm`, `chmod`, `chown`, `cp`, `mv`, `tee`, `mkdir`, `rmdir`, `touch`, `ln`.
 
+Path policies that ask or deny also cover [recognized local rsync commands](defaults.md#network) by default.
+
 Set `allowAll: true` to match any command targeting the path, not just the defaults.
 
 Override the command list with `commands`:

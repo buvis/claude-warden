@@ -39,6 +39,7 @@ Coverage is a named list. Anything not on it is a known gap, not a covered case.
 - Redirects on any command: `>`, `>>`, `>|`, `&>`, `&>>`, `<>`, `>&file`, including fd-numbered forms (`2> file`). Fd duplications (`2>&1`, `>&-`) and `/dev/*` targets are not writes. A redirect on a compound statement (`{ ...; } > f`, `for ...; done > f`) counts for every command inside it, and `bash -c "..."` bodies are inspected.
 - Every positional argument of `tee`, `mkdir`, `touch`, `rm`, `rmdir`.
 - The destination of `cp`, `mv`, `ln`, `install` (the last positional, or `-t DIR`; every positional for `install -d`).
+- The destination of [recognized local rsync copies](defaults.md#network). Listings and dry runs have no write target.
 - The files of `sed -i` / `sed --in-place`, in both the BSD (`-i ''`) and GNU (`-i.bak`, `-e`) spellings. The script argument is never treated as a file.
 - `dd of=FILE`.
 
@@ -50,7 +51,7 @@ These write paths are gated by neither half of the fence:
 
 - Interpreter programs: `python3 script.py`, `python3 -c ...`, `node -e ...`, and anything else that opens a file from inside a program (warden's script scanner judges danger, not location).
 - `git` writing to another repo (`git -C /other commit`), `gh`, and other tools that write through their own path arguments.
-- Archive and sync tools: `tar -C`, `unzip -d`, `rsync`, `zip`, `patch`.
+- Archive and sync tools: `tar -C`, `unzip -d`, other `rsync` forms, `zip`, `patch`.
 - In-place editors other than `sed`: `perl -i`, `ruby -i`, `awk -i inplace`.
 - `curl -o` / `wget -O` output files.
 - Anything reached through an MCP tool rather than Bash or the four edit tools.

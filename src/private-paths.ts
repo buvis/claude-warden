@@ -357,6 +357,8 @@ function singleCommandHit(
   // luac -p (also with -l) reads luac.out when no file is named.
   const inputs = cmd.command === 'luac' && cmd.readOnlyCheck ? cmd.readOnlyCheck.files : cmd.args;
   const operands = [...inputs, ...flagValues, ...redirects];
+  // Archive copies can read or populate a directory above a private root.
+  if (cmd.localRsync?.paths.some(p => unknownBase || cls(p) === 'above')) return true;
   if (unknownBase) {
     // A recursive search from an unknown directory may descend into a root.
     if (isRecursive(cmd)) return true;

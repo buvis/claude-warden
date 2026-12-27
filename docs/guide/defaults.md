@@ -246,7 +246,17 @@ These commands have argument-aware rules. The **default** column shows what happ
 | `wget` | allow | -- |
 | `ssh` | ask | -- |
 | `scp` | ask | -- |
-| `rsync` | ask | -- |
+| `rsync` | ask | **allow** local listings, dry runs and copies to a new path or empty directory under the conditions below |
+
+For example, `rsync -aR src/a src/b /tmp/stage/` can run without a prompt if `stage` is missing or empty.
+The destination must be below the working directory, `/tmp` or the system temp directory.
+Its parent must exist. Hidden destinations, symlinks below these roots, existing files and populated directories need approval.
+Warden checks the destination when it evaluates the command. It cannot prevent a later change to that path.
+
+Use a standalone command with literal local paths and options before the paths.
+Common options include `-avzh`, `-R`, `--progress`, `--exclude=.git` and `-n`.
+Local previews may name existing files. Options such as `--delete`, `--remove-source-files`, `--inplace` and `-e` still need approval, even with `-n`.
+Remote copies still follow [trusted host rules](trusted-remotes.md).
 
 ### Build tools and languages
 
