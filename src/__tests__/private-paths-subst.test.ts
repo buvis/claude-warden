@@ -179,6 +179,39 @@ describe('privatePaths: a substitution is judged from every directory passed bef
     expectKind('none', ['echo $(cat a.txt) $(cat secret.txt) && cd ~/vault && echo $(cat notes.txt)']);
   });
 
+  // A redirect after a compound command, with the substitution reading `file`.
+  const compounds = (join: string, file: string) => [
+    `{ ls; } > "$(cat ${file})"`,
+    `{ ls; } < "$(cat ${file})"`,
+    `{ ls; } >> "$(cat ${file})"`,
+    `{ ls; } <<< "$(cat ${file})"`,
+    `(ls) > "$(cat ${file})"`,
+    `for f in a b; do ls; done > "$(cat ${file})"`,
+    `while read l; do ls; done <<< "$(cat ${file})"`,
+  ].map(compound => `cd ~/vault ${join} ${compound}`);
+
+  it.each(['&&', '||', ';'])('judges a compound redirect substitution after a cd joined by %s', (join) => {
+    expectKind('touch', compounds(join, 'secret.txt'));
+    expectKind('none', compounds(join, 'notes.txt'));
+    expectKind('none', compounds(join, 'secret.txt.bak'));
+    // The home directory comes from the passed env.
+    expectKind('none', compounds(join, 'secret.txt'), fx.project, fx.env2);
+  });
+
+  it('judges a compound redirect substitution at the end of a longer chain', () => {
+    expectKind('touch', [
+      'cd ~/vault && ls || { ls; pwd; } > "$(cat secret.txt)"',
+      `cd ~/vault && cd ${fx.absOutside} && { ls; } > "$(cat secret.txt)"`,
+      'cd ~/vault && { ls; } < "$(cat notes.txt)" > "$(cat secret.txt)"',
+      'cd - && { ls; } > "$(cat secret.txt)"',
+    ]);
+    expectKind('none', [
+      '{ ls; } > "$(cat secret.txt)"; cd ~/vault',
+      `cd ${fx.absOutside} && { ls; } > "$(cat secret.txt)"`,
+      'cd ~/vault && { ls; } > "$()"',
+    ]);
+  });
+
   it('uses the position in the merged command list inside sh -c', () => {
     expectKind('touch', [
       "cd ~/vault && ls && sh -c 'echo $(cat secret.txt)'",

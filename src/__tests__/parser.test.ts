@@ -1159,6 +1159,33 @@ describe('subshellIndexes', () => {
     expect(result.subshellIndexes).toEqual(indexes);
   });
 
+  it.each([
+    ['cd a && { ls; } > "$(x)"', ['cd', 'ls']],
+    ['cd a && { ls; pwd; } < "$(x)"', ['cd', 'ls', 'pwd']],
+    ['cd a && (ls; pwd) > "$(x)"', ['cd', 'ls', 'pwd']],
+    ['cd a && for f in b c; do ls; pwd; done >> "$(x)"', ['cd', 'ls', 'pwd']],
+    ['cd a && while read l; do ls; done <<< "$(x)"', ['cd', 'read', 'ls']],
+    ['cd a || { ls; pwd; } > "$(x)"', ['cd', 'ls', 'pwd']],
+    ['cd a && ls || (pwd; date) >> "$(x)"', ['cd', 'ls', 'pwd', 'date']],
+  ])('never gives a compound redirect substitution an index before its owner: %s', (cmd, names) => {
+    const result = parseCommand(cmd);
+    expect(result.commands.map(c => c.command)).toEqual(names);
+    expect(result.subshellCommands).toEqual(['x']);
+    expect(result.subshellIndexes).toHaveLength(1);
+    expect(result.subshellIndexes![0]).toBeGreaterThanOrEqual(names.length - 1);
+    expect(result.subshellIndexes![0]).toBeLessThanOrEqual(names.length);
+  });
+
+  it('indexes every redirect substitution of a compound without moving an earlier owner', () => {
+    const result = parseCommand('echo $(w) && cd a && { ls; pwd; } < "$(x)" > "$(y)"');
+    expect([...result.subshellCommands].sort()).toEqual(['w', 'x', 'y']);
+    expect(result.subshellIndexes).toHaveLength(3);
+    const indexOf = (text: string) => result.subshellIndexes![result.subshellCommands.indexOf(text)];
+    expect(indexOf('w')).toBe(0);
+    expect(indexOf('x')).toBeGreaterThanOrEqual(3);
+    expect(indexOf('y')).toBeGreaterThanOrEqual(3);
+  });
+
   it('shifts the indexes of a merged body when the shell has an env prefix', () => {
     const result = parseCommand("ls && A=1 sh -c 'cd a && echo $(x)'");
     expect(result.commands.map(c => c.command)).toEqual(['ls', 'cd', 'echo']);
