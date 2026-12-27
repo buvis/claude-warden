@@ -8,7 +8,7 @@ jobs:
   release:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
       id-token: write
     if: "startsWith(github.event.head_commit.message, 'chore: release v')"
     steps:
@@ -24,39 +24,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
       - run: pnpm run test
-      - name: Extract version from commit message
-        id: version
-        env:
-          COMMIT_MSG: ${{ github.event.head_commit.message }}
-        run: |
-          VERSION=$(echo "$COMMIT_MSG" | grep -oP 'v\d+\.\d+\.\d+')
-          if [ -z "$VERSION" ]; then
-            echo "No version found in commit message"
-            exit 1
-          fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-      - name: Extract changelog for this version
-        id: changelog
-        env:
-          VERSION_TAG: ${{ steps.version.outputs.version }}
-        run: |
-          VERSION_NUM="${VERSION_TAG#v}"
-          CHANGELOG=$(awk "/^## \[${VERSION_NUM}\]/{found=1; next} /^## \[/{if(found) exit} found{print}" CHANGELOG.md)
-          echo "notes<<CHANGELOG_EOF" >> "$GITHUB_OUTPUT"
-          echo "$CHANGELOG" >> "$GITHUB_OUTPUT"
-          echo "CHANGELOG_EOF" >> "$GITHUB_OUTPUT"
+      # dev/bin/release creates the tag and the GitHub Release. This job only publishes.
       - name: Publish to npm
         run: npm publish --provenance --access public --tag latest
-      - name: Create tag and release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
-          RELEASE_NOTES: ${{ steps.changelog.outputs.notes }}
-        run: |
-          if ! git rev-parse "$VERSION" >/dev/null 2>&1; then
-            git tag "$VERSION"
-            git push origin "$VERSION"
-          fi
-          if ! gh release view "$VERSION" >/dev/null 2>&1; then
-            gh release create "$VERSION" --title "$VERSION" --notes "$RELEASE_NOTES"
-          fi
