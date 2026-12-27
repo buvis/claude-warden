@@ -316,7 +316,7 @@ export function writeTargets(cmd: ParsedCommand): string[] {
  * any variable is unset or dynamic, or the word still holds a shell expression
  * (`${VAR:-x}`, `$(...)`, backticks): fail closed rather than guess.
  */
-function expandVars(
+export function expandVars(
   word: string,
   env: NodeJS.ProcessEnv,
   assignments: Map<string, ChainAssignment>,
@@ -405,17 +405,18 @@ export function assignmentsBefore(
  * `null` means unknown: the chain contains a cd this walker cannot follow
  * (`cd -`, `pushd` with no dir, `popd`, an unresolved `$VAR`), so every later
  * relative path must fail closed. Index i is the base BEFORE commands[i] runs,
- * so a `cd` command's own entry is its pre-cd base.
+ * so a `cd` command's own entry is its pre-cd base. A `null` cwd is an unknown
+ * start: the base stays unknown until a cd that does not depend on it.
  */
 export function cdChainBases(
   commands: ParsedCommand[],
-  cwd: string,
+  cwd: string | null,
   env: NodeJS.ProcessEnv,
   assignments: Map<string, ChainAssignment>,
   maxDistinctBases?: number,
 ): (string | null)[] {
   const bases: (string | null)[] = [];
-  let base: string | null = realpathLenient(cwd);
+  let base: string | null = cwd === null ? null : realpathLenient(cwd);
   const seen = new Set<string | null>([base]);
   // Once the caller's distinct-base bound is passed, stop resolving further
   // cd targets (realpath/resolveTarget is the cost a long chain pays per
@@ -434,7 +435,8 @@ export function cdChainBases(
       } else if (arg === undefined || arg === '-') {
         base = null; // `cd -`/`pushd` with no dir: cannot follow the destination
       } else {
-        base = resolveTarget(arg, base, env, assignmentsBefore(assignments, i));
+        // resolveTarget reads the map only for a `$` target: skip the per-cd rebuild otherwise.
+        base = resolveTarget(arg, base, env, arg.includes('$') ? assignmentsBefore(assignments, i) : assignments);
       }
       if (!seen.has(base)) {
         seen.add(base);
