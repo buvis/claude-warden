@@ -3285,3 +3285,97 @@ describe('dangerous env prefix on empty-body shell -c wrapper', () => {
     });
   });
 });
+
+describe('every substitution and command is judged before an ask', () => {
+  function decisions(cmds: string[]) {
+    return Object.fromEntries(cmds.map(cmd => [cmd, eval_(cmd).decision]));
+  }
+
+  function all(cmds: string[], decision: string) {
+    return Object.fromEntries(cmds.map(cmd => [cmd, decision]));
+  }
+
+  function evalParsed(cmd: string, parsed: Partial<ParseResult>, config: Partial<WardenConfig> = {}) {
+    return evaluate({ ...parseCommand(cmd), ...parsed }, { ...structuredClone(DEFAULT_CONFIG), ...config });
+  }
+
+  it('a deny beats an earlier ask', () => {
+    const cmds = [
+      'sudo ls; echo $(unknowncmd)',
+      'echo $(unknowncmd); sudo ls',
+      'echo $(unknowncmd) $(sudo ls)',
+      'echo $(( $(id) )); sudo ls',
+    ];
+    expect(decisions(cmds)).toEqual(all(cmds, 'deny'));
+    for (const cmd of cmds) expect(eval_(cmd).reason, cmd).toContain('sudo');
+  });
+
+  it('finds a deny at any position, inside a substitution, and without any command', () => {
+    const cmds = [
+      'echo $(unknowncmd) $(shutdown now) $(date)',
+      'echo $(unknowncmd); shutdown now; ls',
+      'echo $(( $(id) )) $(shutdown now)',
+      'echo $(echo $(unknowncmd); shutdown now)',
+      'v=$(unknowncmd) w=$(shutdown now)',
+    ];
+    expect(decisions(cmds)).toEqual(all(cmds, 'deny'));
+    for (const cmd of cmds) expect(eval_(cmd).reason, cmd).toContain('shutdown');
+  });
+
+  it('still asks when nothing in the same shape is denied', () => {
+    const cmds = [
+      'sudoku ls; echo $(unknowncmd)',
+      'echo $(unknowncmd); echo sudo',
+      'echo $(unknowncmd) $(echo sudo)',
+      'echo $(( $(id) )); ls',
+    ];
+    expect(decisions(cmds)).toEqual(all(cmds, 'ask'));
+  });
+
+  it('judges a substitution after an ask with the given cwd', () => {
+    const config: WardenConfig = {
+      ...structuredClone(DEFAULT_CONFIG),
+      targetPolicies: [{ type: 'path', path: '/proj/secret.txt', decision: 'deny', commands: ['rm'] }],
+    };
+    // Control: the policy denies this substitution when no ask comes before it.
+    expect(evaluate(parseCommand('echo $(rm secret.txt)'), config, 0, '/proj').decision).toBe('deny');
+    const parsed = parseCommand('echo $(unknowncmd) $(rm secret.txt)');
+    expect(evaluate(parsed, config, 0, '/proj').decision).toBe('deny');
+    expect(evaluate(parsed, config, 0, '/other').decision).toBe('ask');
+  });
+
+  it('reports a substitution deny before a command deny', () => {
+    const r = eval_('sudo ls; echo $(shutdown now)');
+    expect(r.decision).toBe('deny');
+    expect(r.reason).toContain('shutdown');
+    expect(r.reason).not.toContain('sudo');
+  });
+
+  it('reports a substitution ask before an unrecognized construct', () => {
+    const r = evalParsed('echo $(unknowncmd)', { incomplete: true });
+    expect(r.decision).toBe('ask');
+    expect(r.reason).toContain('unknowncmd');
+    expect(r.reason).not.toContain('unrecognized shell construct');
+  });
+
+  it('reports an unrecognized construct, then a subshell, then a command ask', () => {
+    const subshell = { hasSubshell: true, subshellCommands: [] };
+    const askOnSubshell = { askOnSubshell: true };
+    const incomplete = evalParsed('othercmd x', { ...subshell, incomplete: true }, askOnSubshell);
+    const opaque = evalParsed('othercmd x', subshell, askOnSubshell);
+    const command = evalParsed('othercmd x', {}, askOnSubshell);
+
+    expect([incomplete, opaque, command].map(r => r.decision)).toEqual(['ask', 'ask', 'ask']);
+    expect(incomplete.reason).toBe('unrecognized shell construct');
+    expect(opaque.reason).toContain('contains subshell');
+    expect(command.reason).toContain('othercmd');
+  });
+
+  it('a command deny beats the subshell ask', () => {
+    const subshell = { hasSubshell: true, subshellCommands: [] };
+    const denied = evalParsed('ls; sudo ls', subshell, { askOnSubshell: true });
+    expect(denied.decision).toBe('deny');
+    expect(denied.reason).toContain('sudo');
+    expect(evalParsed('ls; echo sudo', subshell, { askOnSubshell: true }).decision).toBe('ask');
+  });
+});
