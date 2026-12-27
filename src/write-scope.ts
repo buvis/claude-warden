@@ -1,9 +1,9 @@
+import { parseCommand, parseProbeShell } from './parser';
 import { isProbe } from './probe';
 import { lstatSync, readlinkSync, statSync } from 'fs';
 import { homedir } from 'os';
 import { basename, dirname, isAbsolute, join, resolve } from 'path';
 import type { ChainAssignment, ParsedCommand } from './types';
-import { parseCommand } from './parser';
 
 /**
  * Autopilot write-scope fence, Bash half.
@@ -471,6 +471,12 @@ export function writeScopeBreach(
     // never judged (unchanged behavior - `cd /x > out.txt` stays allowed).
     if (cmd.command === 'cd' || cmd.command === 'pushd' || cmd.command === 'popd') continue;
     const base = bases[i];
+    const body = parseProbeShell(cmd);
+    if (body) {
+      if (base === null || body.parseError || body.incomplete) return 'enforce_write_scope: cannot resolve probe shell';
+      const breach = writeScopeBreach(body.commands, roots, base, env, body.chainAssignments);
+      if (breach) return breach;
+    }
     for (const target of writeTargets(cmd)) {
       if (roots.length === 0) return NO_SCOPE_REASON;
       const resolved = resolveTarget(target, base, env, assignmentsBefore(assignments, i));

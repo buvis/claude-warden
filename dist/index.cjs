@@ -7316,7 +7316,7 @@ var require_dist = __commonJS({
 });
 
 // src/index.ts
-var import_fs9 = require("fs");
+var import_fs10 = require("fs");
 
 // node_modules/.pnpm/unbash@2.2.0/node_modules/unbash/dist/chars.js
 var CH_TAB = 9;
@@ -11015,6 +11015,14 @@ var Parser = class {
 var import_path = require("path");
 var import_os = require("os");
 
+// src/probe.ts
+function mayRunProbe(args) {
+  return args.length > 0 && (args[0] === "probe" || !/^[a-zA-Z0-9_-]+$/.test(args[0]));
+}
+function isProbe(args) {
+  return args[0] === "probe" && /^[1-9]\d{0,4}$/.test(args[1]) && Number(args[1]) <= 86400 && !!args[2];
+}
+
 // src/shells.ts
 var SHELL_INTERPRETERS = /* @__PURE__ */ new Set([
   "sh",
@@ -11792,6 +11800,12 @@ function maxNestingDepth(input) {
   }
   return max;
 }
+function parseProbeShell(cmd) {
+  if (cmd.command !== "warden" || !isProbe(cmd.args) || !SHELL_INTERPRETERS.has((0, import_path.basename)(cmd.args[2]))) return;
+  const args = cmd.args.slice(3);
+  const index = findShellCommandStringIndex(args);
+  if (index >= 0 && index < args.length) return parseCommand(args[index]);
+}
 function parseCommand(input) {
   if (!input || !input.trim()) {
     return {
@@ -12143,7 +12157,7 @@ function buildDefaultSessionGuidance(tempScriptDir) {
     "",
     "- For JSON in shell pipelines, prefer `jq` (auto-allowed) over `python3 -c` / `node -e`.",
     `- For multi-line logic, save a temp script under \`${tempScriptDir}/\` (e.g. \`${tempScriptDir}/warden-task.sh\`) or add a \`package.json\` script rather than inline \`bash -c\` / \`node -e\`. Avoid polluting the repo with throwaway scripts.`,
-    "- For a disposable foreground probe, use `warden probe 10 <command> [args...]` when installed. It stops its own child at the deadline. Otherwise use `timeout --foreground -k 2 10 <command>` where available. Do not use these for persistent services or daemons.",
+    "- Use `warden probe 10 <command> [args...]` for a single foreground process that can be discarded. It stops only its direct child. Avoid wrappers, package scripts, daemons and persistent services. If the CLI is unavailable, use the timeout of the calling tool.",
     "- When Warden denies or asks, read the reason - it often names the preferred alternative.",
     "- To permanently allow a specific command, run `/warden:allow <cmd>`. To temporarily bypass filtering, `/warden:yolo`."
   ].join("\n");
@@ -13118,11 +13132,6 @@ var KNOWN_TRUSTED_PROJECT_ENTRY_KEYS = new Set(Object.keys(TRUSTED_PROJECT_ENTRY
 var import_fs2 = require("fs");
 var import_path4 = require("path");
 
-// src/probe.ts
-function isProbe(args) {
-  return args[0] === "probe" && /^[1-9]\d{0,4}$/.test(args[1]) && Number(args[1]) <= 86400 && !!args[2];
-}
-
 // src/search-operands.ts
 function flags(shorts, longs) {
   return [
@@ -13606,6 +13615,12 @@ function writeScopeBreach(commands, roots, cwd, env = process.env, assignments =
     const cmd = commands[i];
     if (cmd.command === "cd" || cmd.command === "pushd" || cmd.command === "popd") continue;
     const base = bases[i];
+    const body = parseProbeShell(cmd);
+    if (body) {
+      if (base === null || body.parseError || body.incomplete) return "enforce_write_scope: cannot resolve probe shell";
+      const breach = writeScopeBreach(body.commands, roots, base, env, body.chainAssignments);
+      if (breach) return breach;
+    }
     for (const target of writeTargets(cmd)) {
       if (roots.length === 0) return NO_SCOPE_REASON;
       const resolved = resolveTarget(target, base, env, assignmentsBefore(assignments, i));
@@ -13871,6 +13886,8 @@ function exists(p, cache) {
 }
 function singleCommandHit(cmd, base, config, env, classifyCache, existsCache) {
   if (cmd.command === "warden" && isProbe(cmd.args)) {
+    const body = parseProbeShell(cmd);
+    if (body && (base === null || commandPrivateHit(body, base, config, env))) return true;
     const inner = makeCommand(cmd.args[2], cmd.args.slice(3));
     if (inner.command === "warden" || singleCommandHit(inner, base, config, env, classifyCache, existsCache)) return true;
   }
@@ -15164,7 +15181,131 @@ function tryRemoteExec(cmd, config, depth) {
 }
 
 // src/subcommand-runner.ts
+var import_path9 = require("path");
+
+// src/process-signals.ts
+var import_fs5 = require("fs");
+var import_child_process = require("child_process");
+var import_os6 = require("os");
 var import_path8 = require("path");
+var MAX_TARGETS = 12;
+var POSITIVE_PID = /^[1-9]\d{0,8}$/;
+function isExistenceCheck(args) {
+  return args[0] === "-0" && args.length > 1 && args.slice(1).every((pid) => POSITIVE_PID.test(pid));
+}
+function isSignalCommand(command) {
+  return command === "kill" || command === "pkill" || command === "killall";
+}
+var MAC_PROCESS_INFO = `
+import ctypes, struct, sys, time
+proc_pidinfo = ctypes.CDLL(None).proc_pidinfo
+PROC_PIDTBSDINFO = 3
+info = ctypes.create_string_buffer(136)
+for text in sys.argv[1:]:
+    pid = int(text)
+    if proc_pidinfo(pid, PROC_PIDTBSDINFO, ctypes.c_uint64(0), info, len(info)) != len(info):
+        continue
+    actual, parent = struct.unpack_from("II", info, 12)
+    if actual != pid:
+        continue
+    comm, name = struct.unpack_from("16s32s", info, 48)
+    name = name.split(b"\\0")[0] or comm.split(b"\\0")[0]
+    seconds = max(0, int(time.time()) - struct.unpack_from("Q", info, 120)[0])
+    minutes, s = divmod(seconds, 60)
+    hours, m = divmod(minutes, 60)
+    print(pid, parent, f"{hours:02}:{m:02}:{s:02}", "".join(chr(c) if 32 <= c < 127 else "?" for c in name))
+`;
+function readProcesses(pids) {
+  const mac = process.platform === "darwin";
+  const file = mac ? [
+    "/Library/Developer/CommandLineTools/usr/bin/python3",
+    "/Applications/Xcode.app/Contents/Developer/usr/bin/python3"
+  ].find((path) => (0, import_fs5.existsSync)(path)) : "/bin/ps";
+  if (!file) return "";
+  const args = mac ? ["-I", "-S", "-c", MAC_PROCESS_INFO, ...pids] : ["-p", pids.join(","), "-o", "pid=", "-o", "ppid=", "-o", "etime=", "-o", "comm="];
+  const result = (0, import_child_process.spawnSync)(file, args, {
+    encoding: "utf8",
+    timeout: 500,
+    killSignal: "SIGKILL",
+    maxBuffer: 16384,
+    env: { LC_ALL: "C" }
+  });
+  return result.status === 0 ? result.stdout : "";
+}
+function lookup(pids, read) {
+  const rows = /* @__PURE__ */ new Map();
+  if (!pids.length) return rows;
+  for (const line of read(pids).split("\n")) {
+    const match = /^\s*(\d+)\s+(\d+)\s+([\d:-]+)\s+(.+)$/.exec(line);
+    if (!match || !pids.includes(match[1])) continue;
+    const [, pid, parent, age, comm] = match;
+    const name = (0, import_path8.basename)(comm.trim()).replace(/[^a-zA-Z0-9._+ -]/g, "?").slice(0, 40);
+    rows.set(pid, { name: name || "?", parent, age });
+  }
+  return rows;
+}
+function parseSignal(args) {
+  const first = args[0] ?? "";
+  const count = first === "-s" ? 2 : first.startsWith("-") && first !== "--" ? 1 : 0;
+  const raw = count === 0 ? "TERM" : count === 2 ? args[1] : first.slice(1);
+  const name = "SIG" + raw?.toUpperCase().replace(/^SIG/, "");
+  const signal = raw === "0" ? "signal 0 (check only)" : Object.entries(import_os6.constants.signals).find(([key, n]) => key === name || String(n) === raw)?.[0];
+  const targets = args.slice(args[count] === "--" ? count + 1 : count);
+  return { signal, targets };
+}
+function describeTarget(pid, rows, parents) {
+  if (pid === "-1") return "all permitted processes";
+  if (pid === "0") return "current process group";
+  if (/^-[1-9]\d{0,8}$/.test(pid)) return "process group " + pid.slice(1);
+  if (!POSITIVE_PID.test(pid)) return "unknown target";
+  const info = rows.get(pid);
+  if (!info) return `PID ${pid} (details unavailable)`;
+  const parent = parents.get(info.parent);
+  return `PID ${pid} ${info.name} (age ${info.age}, parent ${parent ? parent.name + " " : ""}${info.parent})`;
+}
+function hasSignalTarget(detail) {
+  return detail.signalIndex !== void 0 || isSignalCommand(detail.command);
+}
+function parseTargets(detail) {
+  const index = detail.signalIndex;
+  if (index === "input") return { prefix: "signal targets depend on xargs input", targets: [] };
+  const command = index === void 0 ? detail.command : (0, import_path8.basename)(detail.args[index]);
+  const args = index === void 0 ? detail.args : detail.args.slice(index + 1);
+  if (command === "kill") {
+    const { signal, targets } = parseSignal(args);
+    const prefix = signal === "SIGKILL" ? "SIGKILL (forced)" : signal;
+    return signal && targets.length ? { prefix: prefix + " to ", targets } : { prefix: "unknown signal or targets", targets: [] };
+  }
+  if (command === "pkill" && args.at(-2) === "-P" && (args.length === 2 || args.length === 3 && args[0].startsWith("-"))) {
+    const { signal } = parseSignal(args.slice(0, -2));
+    if (signal && POSITIVE_PID.test(args.at(-1))) {
+      return { prefix: `${signal} to potentially multiple children of `, targets: args.slice(-1) };
+    }
+  }
+  return { prefix: "may signal multiple processes by name or pattern", targets: [] };
+}
+function describeSignals(details, read = readProcesses) {
+  const requests = details.filter((d) => d.decision === "ask" && hasSignalTarget(d)).map((detail) => ({ detail, ...parseTargets(detail) }));
+  const pids = /* @__PURE__ */ new Set();
+  for (const { targets } of requests) {
+    for (const pid of targets.slice(0, MAX_TARGETS)) {
+      if (pids.size < MAX_TARGETS && POSITIVE_PID.test(pid)) pids.add(pid);
+    }
+  }
+  const rows = lookup([...pids], read);
+  const parents = lookup([...new Set([...rows.values()].map((r) => r.parent).filter((p) => POSITIVE_PID.test(p)))], read);
+  return new Map(requests.map(({ detail, prefix, targets }) => {
+    const groups = new Set(targets.filter((pid) => /^-[1-9]\d{0,8}$/.test(pid)));
+    const broad = ["-1", "0"].filter((pid) => targets.includes(pid));
+    groups.delete("-1");
+    const shown = [...broad, ...groups, ...targets.filter((pid) => !groups.has(pid) && pid !== "-1" && pid !== "0")];
+    const names = shown.slice(0, MAX_TARGETS).map((pid) => describeTarget(pid, rows, parents));
+    if (names.length < targets.length) names.push(`+${targets.length - names.length} more`);
+    return [detail, prefix + names.join(", ")];
+  }));
+}
+
+// src/subcommand-runner.ts
 function asParseResult(cmd) {
   return {
     commands: [cmd],
@@ -15353,6 +15494,7 @@ function evaluateXargsCommand(cmd, config, depth = 0, cwd, pathTampered = false)
     command,
     args,
     decision: result.decision,
+    ...isSignalCommand(subcommand.command) ? { signalIndex: "input" } : {},
     reason: `xargs subcommand "${subcommand.command}": ${result.rawReason}`,
     displayReason: `xargs subcommand "${subcommand.command}": ${result.reason}`,
     matchedRule: "xargs:subcommand",
@@ -15512,7 +15654,7 @@ var RUNNER_SPECS = {
 var SYSTEM_SHELL_DIRS = /* @__PURE__ */ new Set(["/bin", "/usr/bin"]);
 function isUnwrappableShell(cmd) {
   if (!SHELL_INTERPRETERS.has(cmd.command)) return false;
-  return !cmd.originalPath || SYSTEM_SHELL_DIRS.has((0, import_path8.dirname)(cmd.originalPath));
+  return !cmd.originalPath || SYSTEM_SHELL_DIRS.has((0, import_path9.dirname)(cmd.originalPath));
 }
 function extractInnerCommand(innerCommand, innerArgs) {
   const subcommand = makeCommand(innerCommand, innerArgs);
@@ -15610,6 +15752,7 @@ function evaluateRunnerCommand(cmd, spec, config, depth = 0, cwd, pathTampered =
     reason: `${command} "${innerName}": ${result.rawReason}`,
     displayReason: `${command} "${innerName}": ${result.reason}`,
     matchedRule: `${command}:subcommand`,
+    ...isSignalCommand(makeCommand(args[index], []).command) ? { signalIndex: index } : {},
     ...result.fromProjectConfig && { fromProjectConfig: true }
   };
 }
@@ -15628,7 +15771,8 @@ function trySubcommandRunner(cmd, config, depth, cwd, pathTampered = false) {
     case "pnpx":
       return evaluatePkgRunnerSubcommand(cmd, config, depth, cwd, pathTampered);
     case "warden":
-      if (!isProbe(cmd.args)) return null;
+      if (!mayRunProbe(cmd.args)) return null;
+      if (!isProbe(cmd.args)) return unresolvedAskDetail(cmd.command, cmd.args, "probe");
       if (!/^[a-zA-Z0-9_./][a-zA-Z0-9_./+:-]*$/.test(cmd.args[2])) return unresolvedAskDetail(cmd.command, cmd.args, "probe");
       return evaluateRunnerCommand({ ...cmd, args: cmd.args.slice(2) }, RUNNER_SPECS.command, config, depth, cwd, pathTampered);
     case "command":
@@ -15644,8 +15788,8 @@ function trySubcommandRunner(cmd, config, depth, cwd, pathTampered = false) {
 }
 
 // src/script-scanner.ts
-var import_fs5 = require("fs");
-var import_path9 = require("path");
+var import_fs6 = require("fs");
+var import_path10 = require("path");
 var PYTHON_PATTERNS = [
   // Dangerous
   { regex: /\bos\.system\s*\(/, level: "dangerous", reason: "os.system() executes shell commands" },
@@ -15836,13 +15980,13 @@ function scanScriptCode(code, language) {
   return { verdict: "unknown", reason: "no recognized danger or safe-shape pattern" };
 }
 function readScriptFile(filePath, cwd) {
-  const fullPath = (0, import_path9.isAbsolute)(filePath) ? filePath : (0, import_path9.resolve)(cwd, filePath);
+  const fullPath = (0, import_path10.isAbsolute)(filePath) ? filePath : (0, import_path10.resolve)(cwd, filePath);
   try {
-    const stat = (0, import_fs5.statSync)(fullPath);
+    const stat = (0, import_fs6.statSync)(fullPath);
     if (stat.size > MAX_SCRIPT_SIZE) {
       return { error: "script too large to scan" };
     }
-    const content = (0, import_fs5.readFileSync)(fullPath, "utf-8");
+    const content = (0, import_fs6.readFileSync)(fullPath, "utf-8");
     return { content };
   } catch (err) {
     const code = err.code;
@@ -16091,111 +16235,6 @@ function tryScriptEval(cmd, config, cwd) {
   return null;
 }
 
-// src/process-signals.ts
-var import_child_process = require("child_process");
-var import_os6 = require("os");
-var import_path10 = require("path");
-var MAX_TARGETS = 12;
-var POSITIVE_PID = /^[1-9]\d{0,8}$/;
-function isExistenceCheck(args) {
-  return args[0] === "-0" && args.length > 1 && args.slice(1).every((pid) => POSITIVE_PID.test(pid));
-}
-function isSignalCommand(command) {
-  return command === "kill" || command === "pkill" || command === "killall";
-}
-var MAC_PROCESS_INFO = `
-import ctypes, struct, sys, time
-proc_pidinfo = ctypes.CDLL(None).proc_pidinfo
-PROC_PIDTBSDINFO = 3
-info = ctypes.create_string_buffer(136)
-for text in sys.argv[1:]:
-    pid = int(text)
-    if proc_pidinfo(pid, PROC_PIDTBSDINFO, ctypes.c_uint64(0), info, len(info)) != len(info):
-        continue
-    actual, parent = struct.unpack_from("II", info, 12)
-    if actual != pid:
-        continue
-    comm, name = struct.unpack_from("16s32s", info, 48)
-    name = name.split(b"\\0")[0] or comm.split(b"\\0")[0]
-    seconds = max(0, int(time.time()) - struct.unpack_from("Q", info, 120)[0])
-    minutes, s = divmod(seconds, 60)
-    hours, m = divmod(minutes, 60)
-    print(pid, parent, f"{hours:02}:{m:02}:{s:02}", "".join(chr(c) if 32 <= c < 127 else "?" for c in name))
-`;
-function readProcesses(pids) {
-  const mac = process.platform === "darwin";
-  const file = mac ? "/usr/bin/python3" : "/bin/ps";
-  const args = mac ? ["-I", "-S", "-c", MAC_PROCESS_INFO, ...pids] : ["-p", pids.join(","), "-o", "pid=", "-o", "ppid=", "-o", "etime=", "-o", "comm="];
-  const result = (0, import_child_process.spawnSync)(file, args, {
-    encoding: "utf8",
-    timeout: 500,
-    killSignal: "SIGKILL",
-    maxBuffer: 16384,
-    env: { LC_ALL: "C" }
-  });
-  return result.status === 0 ? result.stdout : "";
-}
-function lookup(pids, read) {
-  const rows = /* @__PURE__ */ new Map();
-  if (!pids.length) return rows;
-  for (const line of read(pids).split("\n")) {
-    const match = /^\s*(\d+)\s+(\d+)\s+([\d:-]+)\s+(.+)$/.exec(line);
-    if (!match || !pids.includes(match[1])) continue;
-    const [, pid, parent, age, comm] = match;
-    const name = (0, import_path10.basename)(comm.trim()).replace(/[^a-zA-Z0-9._+ -]/g, "?").slice(0, 40);
-    rows.set(pid, { name: name || "?", parent, age });
-  }
-  return rows;
-}
-function parseSignal(args) {
-  const first = args[0] ?? "";
-  const count = first === "-s" ? 2 : first.startsWith("-") && first !== "--" ? 1 : 0;
-  const raw = count === 0 ? "TERM" : count === 2 ? args[1] : first.slice(1);
-  const name = "SIG" + raw?.toUpperCase().replace(/^SIG/, "");
-  const signal = raw === "0" ? "signal 0 (check only)" : Object.entries(import_os6.constants.signals).find(([key, n]) => key === name || String(n) === raw)?.[0];
-  const targets = args.slice(args[count] === "--" ? count + 1 : count);
-  return { signal, targets };
-}
-function describeTarget(pid, rows, parents) {
-  if (pid === "-1") return "all permitted processes";
-  if (pid === "0") return "current process group";
-  if (/^-[1-9]\d{0,8}$/.test(pid)) return "process group " + pid.slice(1);
-  if (!POSITIVE_PID.test(pid)) return "unknown target";
-  const info = rows.get(pid);
-  if (!info) return `PID ${pid} (details unavailable)`;
-  const parent = parents.get(info.parent);
-  return `PID ${pid} ${info.name} (age ${info.age}, parent ${parent ? parent.name + " " : ""}${info.parent})`;
-}
-function parseTargets(detail) {
-  const { command, args } = detail;
-  if (command === "kill") {
-    const { signal, targets } = parseSignal(args);
-    const prefix = signal === "SIGKILL" ? "SIGKILL (forced)" : signal;
-    return signal && targets.length ? { prefix: prefix + " to ", targets } : { prefix: "unknown signal or targets", targets: [] };
-  }
-  if (command === "pkill" && args.at(-2) === "-P" && (args.length === 2 || args.length === 3 && args[0].startsWith("-"))) {
-    const { signal } = parseSignal(args.slice(0, -2));
-    return { prefix: `${signal ?? "signal"} to potentially multiple children of `, targets: args.slice(-1) };
-  }
-  return { prefix: "may signal multiple processes by name or pattern", targets: [] };
-}
-function describeSignals(details, read = readProcesses) {
-  const requests = details.filter((d) => d.decision === "ask" && isSignalCommand(d.command)).map((detail) => ({ detail, ...parseTargets(detail) }));
-  const pids = /* @__PURE__ */ new Set();
-  for (const { targets } of requests) {
-    for (const pid of targets.slice(0, MAX_TARGETS)) {
-      if (pids.size < MAX_TARGETS && POSITIVE_PID.test(pid)) pids.add(pid);
-    }
-  }
-  const rows = lookup([...pids], read);
-  const parents = lookup([...new Set([...rows.values()].map((r) => r.parent).filter((p) => POSITIVE_PID.test(p)))], read);
-  return new Map(requests.map(({ detail, prefix, targets }) => {
-    const names = targets.slice(0, MAX_TARGETS).map((pid) => describeTarget(pid, rows, parents));
-    if (names.length < targets.length) names.push(`+${targets.length - names.length} more`);
-    return [detail, prefix + names.join(", ")];
-  }));
-}
-
 // src/suggest.ts
 var BUILT_IN_RULE_COMMANDS = new Set(DEFAULT_CONFIG.layers.flatMap((l) => l.rules.map((r) => r.command)));
 function allowRuleLines(command) {
@@ -16271,12 +16310,15 @@ function formatSystemMessage(decision, rawCommand, details, fallbackReason) {
     const cmds = [...new Set(relevant.map((d) => d.command))];
     const allowHint = cmds.length === 1 ? `/warden:allow ${cmds[0]}` : "/warden:allow";
     const body2 = parts2.length > 0 ? parts2.join("; ") : fallbackReason || "";
-    if (relevant.some((d) => isSignalCommand(d.command))) {
+    if (relevant.some((d) => hasSignalTarget(d))) {
       return {
         reason: `[warden] ${body2}`,
         systemMessage: `${body2}
 Warden cannot verify these targets are disposable probes. Check the targets before approving.`
       };
+    }
+    if (relevant.some((d) => d.command === "warden" && mayRunProbe(d.args))) {
+      return { reason: `[warden] ${body2}`, systemMessage: "Check the probe command and its duration in seconds." };
     }
     const reason2 = `[warden] ${body2} (${allowHint})`;
     const helpLines2 = ["To auto-allow, add to ~/.claude/warden.yaml:"];
@@ -16463,7 +16505,7 @@ var scopedAlwaysPolicy = ({ cmd, config }) => {
       return { command: cmd.command, args: cmd.args, decision: "deny", reason: "blocked by policy", matchedRule: "alwaysDeny", matchedLayer };
     }
     if (layer.alwaysAllow.some((pattern) => commandMatchesName(cmd, pattern))) {
-      if (cmd.command === "warden" && isProbe(cmd.args)) return null;
+      if (cmd.command === "warden" && mayRunProbe(cmd.args)) return null;
       if (matchedLayer === "default") {
         const rule = collectMergedRule(cmd, { ...config, layers: config.layers.slice(0, i) });
         const result = rule && evaluateRule(cmd, rule);
@@ -16534,7 +16576,7 @@ var specializedLayer = ({ cmd, config, depth, cwd, pathTampered }) => {
   const policy = configuredRule(cmd, config);
   if (policy && DECISION_RANK[policy.decision] > DECISION_RANK[result.decision]) return policy;
   if (result.decision === "allow" && (cmd.originalPath || cmd.resolvedFrom || pathTampered || config.defaultDecision === "deny")) return null;
-  return { ...result, args: cmd.args };
+  return { ...result, args: cmd.args, ...typeof result.signalIndex === "number" ? { signalIndex: result.signalIndex + 2 } : {} };
 };
 var commandRulesLayer = ({ cmd, config }) => {
   const merged = collectMergedRule(cmd, config);
@@ -16880,7 +16922,7 @@ function sendNotification(title, message, config) {
 }
 
 // src/audit.ts
-var import_fs6 = require("fs");
+var import_fs7 = require("fs");
 var MAX_LOG_SIZE = 5 * 1024 * 1024;
 var MAX_CMD_LENGTH = 500;
 var MAX_DETAILS = 50;
@@ -16911,7 +16953,7 @@ function logDecision(config, input, result, elapsedMs, yoloActive) {
   };
   try {
     rotateIfNeeded(config.auditPath);
-    (0, import_fs6.appendFileSync)(config.auditPath, JSON.stringify(entry) + "\n");
+    (0, import_fs7.appendFileSync)(config.auditPath, JSON.stringify(entry) + "\n");
   } catch {
   }
 }
@@ -16928,7 +16970,7 @@ function logPrivateDecision(config, entry) {
   };
   try {
     rotateIfNeeded(config.auditPath);
-    (0, import_fs6.appendFileSync)(config.auditPath, JSON.stringify(line) + "\n");
+    (0, import_fs7.appendFileSync)(config.auditPath, JSON.stringify(line) + "\n");
   } catch {
   }
 }
@@ -16953,39 +16995,39 @@ function rotateIfNeeded(logPath) {
   let takeoverFd = null;
   try {
     try {
-      lockFd = (0, import_fs6.openSync)(lockPath, "wx");
+      lockFd = (0, import_fs7.openSync)(lockPath, "wx");
     } catch (err) {
       if (err.code !== EEXIST) throw err;
       try {
-        takeoverFd = (0, import_fs6.openSync)(takeoverPath, "wx");
+        takeoverFd = (0, import_fs7.openSync)(takeoverPath, "wx");
       } catch (takeoverErr) {
         if (takeoverErr.code === EEXIST) return;
         throw takeoverErr;
       }
-      if (Date.now() - (0, import_fs6.statSync)(lockPath).mtimeMs > STALE_LOCK_MS) {
-        (0, import_fs6.unlinkSync)(lockPath);
-        lockFd = (0, import_fs6.openSync)(lockPath, "wx");
+      if (Date.now() - (0, import_fs7.statSync)(lockPath).mtimeMs > STALE_LOCK_MS) {
+        (0, import_fs7.unlinkSync)(lockPath);
+        lockFd = (0, import_fs7.openSync)(lockPath, "wx");
       } else {
         return;
       }
     }
-    const stat = (0, import_fs6.statSync)(logPath);
+    const stat = (0, import_fs7.statSync)(logPath);
     if (stat.size >= MAX_LOG_SIZE) {
-      (0, import_fs6.renameSync)(logPath, logPath + ".1");
+      (0, import_fs7.renameSync)(logPath, logPath + ".1");
     }
   } catch {
   } finally {
     if (takeoverFd !== null) {
       try {
-        (0, import_fs6.closeSync)(takeoverFd);
-        (0, import_fs6.unlinkSync)(takeoverPath);
+        (0, import_fs7.closeSync)(takeoverFd);
+        (0, import_fs7.unlinkSync)(takeoverPath);
       } catch {
       }
     }
     if (lockFd !== null) {
       try {
-        (0, import_fs6.closeSync)(lockFd);
-        (0, import_fs6.unlinkSync)(lockPath);
+        (0, import_fs7.closeSync)(lockFd);
+        (0, import_fs7.unlinkSync)(lockPath);
       } catch {
       }
     }
@@ -16993,7 +17035,7 @@ function rotateIfNeeded(logPath) {
 }
 
 // src/yolo.ts
-var import_fs7 = require("fs");
+var import_fs8 = require("fs");
 var import_os8 = require("os");
 var import_path11 = require("path");
 function yoloFilePath(sessionId) {
@@ -17001,13 +17043,13 @@ function yoloFilePath(sessionId) {
 }
 function getYoloState(sessionId) {
   const filePath = yoloFilePath(sessionId);
-  if (!(0, import_fs7.existsSync)(filePath)) return null;
+  if (!(0, import_fs8.existsSync)(filePath)) return null;
   try {
-    const raw = (0, import_fs7.readFileSync)(filePath, "utf-8");
+    const raw = (0, import_fs8.readFileSync)(filePath, "utf-8");
     const state = JSON.parse(raw);
     if (state.expiresAt && new Date(state.expiresAt) <= /* @__PURE__ */ new Date()) {
       try {
-        (0, import_fs7.unlinkSync)(filePath);
+        (0, import_fs8.unlinkSync)(filePath);
       } catch {
       }
       return null;
@@ -17024,7 +17066,7 @@ function activateYolo(sessionId, durationMinutes, bypassDeny = false) {
     expiresAt: durationMinutes ? new Date(now.getTime() + durationMinutes * 6e4).toISOString() : null,
     bypassDeny
   };
-  (0, import_fs7.writeFileSync)(yoloFilePath(sessionId), JSON.stringify(state), "utf-8");
+  (0, import_fs8.writeFileSync)(yoloFilePath(sessionId), JSON.stringify(state), "utf-8");
   return state;
 }
 var MAX_YOLO_MINUTES = 1440;
@@ -17061,9 +17103,9 @@ function parseYoloCommand(command) {
 }
 function deactivateYolo(sessionId) {
   const filePath = yoloFilePath(sessionId);
-  if (!(0, import_fs7.existsSync)(filePath)) return false;
+  if (!(0, import_fs8.existsSync)(filePath)) return false;
   try {
-    (0, import_fs7.unlinkSync)(filePath);
+    (0, import_fs8.unlinkSync)(filePath);
     return true;
   } catch {
     return false;
@@ -17081,7 +17123,7 @@ async function readStdin(maxSize) {
 }
 
 // src/stdout.ts
-var import_fs8 = require("fs");
+var import_fs9 = require("fs");
 var import_net = require("net");
 var MAX_WAIT_MS = 5e3;
 var nonBlockingAttempted = false;
@@ -17101,7 +17143,7 @@ function writeStdout(text) {
   let offset = 0;
   while (offset < buffer.length) {
     try {
-      offset += (0, import_fs8.writeSync)(1, buffer, offset, buffer.length - offset);
+      offset += (0, import_fs9.writeSync)(1, buffer, offset, buffer.length - offset);
     } catch (err) {
       if (err.code !== "EAGAIN") throw err;
       if (Date.now() >= deadline) return;
@@ -17147,7 +17189,7 @@ function emitDeny(reason, output) {
     writeStdout(JSON.stringify(output));
   } finally {
     try {
-      (0, import_fs9.writeSync)(2, `${reason}
+      (0, import_fs10.writeSync)(2, `${reason}
 `);
     } finally {
       process.exit(2);
@@ -17258,7 +17300,7 @@ async function main() {
   let privateHit = false;
   if (input.tool_name === "Bash" && typeof command === "string" && command) {
     const scope = writeScopeState(input.cwd);
-    if (!scope.armed && scope.disarmed) (0, import_fs9.writeSync)(2, `${DISARM_LINE}
+    if (!scope.armed && scope.disarmed) (0, import_fs10.writeSync)(2, `${DISARM_LINE}
 `);
     const breach = writeScopeDeny(command, input.cwd);
     if (breach) {
@@ -17403,7 +17445,7 @@ async function main() {
   }
   logDecision(config, input, result, elapsed, false);
   if (config.notifyOnAsk) {
-    const target = result.details.find((d) => d.decision === "ask" && isSignalCommand(d.command));
+    const target = result.details.find((d) => d.decision === "ask" && hasSignalTarget(d));
     const message = target?.displayReason ?? command;
     const truncated = message.length > 80 ? message.slice(0, 77) + "..." : message;
     sendNotification("Claude Warden", `Permission needed: ${truncated}`, config);

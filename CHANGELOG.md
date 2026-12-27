@@ -14,6 +14,7 @@
 
 ### Fixed
 
+- **processes**: ask when probe arguments are unresolved, check shell access inside probes, and warn about broad and wrapped signal targets
 - **cli**: eval, validate and diagnose now reject --cwd without a value, as suggest does
 - **cli**: correct the suggest exit codes in --help
 - **suggest**: print the audit log path that was read, and correct review-decisions, which pointed at an ignored project auditPath

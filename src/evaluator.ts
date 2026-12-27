@@ -15,7 +15,7 @@ import { isUnwrappableShell, trySubcommandRunner } from './subcommand-runner';
 import { tryScriptEval } from './script-eval';
 import { writeScopeState, writeScopeBreach, assignmentsBefore } from './write-scope';
 import { resolveProjectCli } from './project-cli';
-import { isProbe } from './probe';
+import { mayRunProbe } from './probe';
 import { isExistenceCheck } from './process-signals';
 import { displayReason } from './suggest';
 
@@ -236,7 +236,7 @@ const scopedAlwaysPolicy: DecisionLayer = ({ cmd, config }) => {
     }
     if (layer.alwaysAllow.some(pattern => commandMatchesName(cmd, pattern))) {
       // Permission to invoke Warden never extends to the program being probed.
-      if (cmd.command === 'warden' && isProbe(cmd.args)) return null;
+      if (cmd.command === 'warden' && mayRunProbe(cmd.args)) return null;
       if (matchedLayer === 'default') {
         // A user/project rule that asks or denies beats the built-in alwaysAllow:
         // defer so target policies and commandRulesLayer decide.
@@ -350,7 +350,8 @@ const specializedLayer: DecisionLayer = ({ cmd, config, depth, cwd, pathTampered
   const policy = configuredRule(cmd, config);
   if (policy && DECISION_RANK[policy.decision] > DECISION_RANK[result.decision]) return policy;
   if (result.decision === 'allow' && (cmd.originalPath || cmd.resolvedFrom || pathTampered || config.defaultDecision === 'deny')) return null;
-  return { ...result, args: cmd.args };
+  // The runner evaluated argv after 'probe' and the duration.
+  return { ...result, args: cmd.args, ...(typeof result.signalIndex === 'number' ? { signalIndex: result.signalIndex + 2 } : {}) };
 };
 
 // User command rules merged across config layers. A project-sourced result that

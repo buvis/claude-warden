@@ -7318,6 +7318,9 @@ var require_dist = __commonJS({
 // src/probe.ts
 var import_child_process = require("child_process");
 var import_os = require("os");
+function mayRunProbe(args) {
+  return args.length > 0 && (args[0] === "probe" || !/^[a-zA-Z0-9_-]+$/.test(args[0]));
+}
 function isProbe(args) {
   return args[0] === "probe" && /^[1-9]\d{0,4}$/.test(args[1]) && Number(args[1]) <= 86400 && !!args[2];
 }
@@ -11833,6 +11836,12 @@ function maxNestingDepth(input) {
   }
   return max;
 }
+function parseProbeShell(cmd) {
+  if (cmd.command !== "warden" || !isProbe(cmd.args) || !SHELL_INTERPRETERS.has((0, import_path.basename)(cmd.args[2]))) return;
+  const args = cmd.args.slice(3);
+  const index = findShellCommandStringIndex(args);
+  if (index >= 0 && index < args.length) return parseCommand(args[index]);
+}
 function parseCommand(input) {
   if (!input || !input.trim()) {
     return {
@@ -12184,7 +12193,7 @@ function buildDefaultSessionGuidance(tempScriptDir) {
     "",
     "- For JSON in shell pipelines, prefer `jq` (auto-allowed) over `python3 -c` / `node -e`.",
     `- For multi-line logic, save a temp script under \`${tempScriptDir}/\` (e.g. \`${tempScriptDir}/warden-task.sh\`) or add a \`package.json\` script rather than inline \`bash -c\` / \`node -e\`. Avoid polluting the repo with throwaway scripts.`,
-    "- For a disposable foreground probe, use `warden probe 10 <command> [args...]` when installed. It stops its own child at the deadline. Otherwise use `timeout --foreground -k 2 10 <command>` where available. Do not use these for persistent services or daemons.",
+    "- Use `warden probe 10 <command> [args...]` for a single foreground process that can be discarded. It stops only its direct child. Avoid wrappers, package scripts, daemons and persistent services. If the CLI is unavailable, use the timeout of the calling tool.",
     "- When Warden denies or asks, read the reason - it often names the preferred alternative.",
     "- To permanently allow a specific command, run `/warden:allow <cmd>`. To temporarily bypass filtering, `/warden:yolo`."
   ].join("\n");
@@ -13571,6 +13580,12 @@ function writeScopeBreach(commands, roots, cwd, env = process.env, assignments =
     const cmd = commands[i];
     if (cmd.command === "cd" || cmd.command === "pushd" || cmd.command === "popd") continue;
     const base = bases[i];
+    const body = parseProbeShell(cmd);
+    if (body) {
+      if (base === null || body.parseError || body.incomplete) return "enforce_write_scope: cannot resolve probe shell";
+      const breach = writeScopeBreach(body.commands, roots, base, env, body.chainAssignments);
+      if (breach) return breach;
+    }
     for (const target of writeTargets(cmd)) {
       if (roots.length === 0) return NO_SCOPE_REASON;
       const resolved = resolveTarget(target, base, env, assignmentsBefore(assignments, i));
@@ -14845,7 +14860,131 @@ function tryRemoteExec(cmd, config, depth) {
 }
 
 // src/subcommand-runner.ts
+var import_path9 = require("path");
+
+// src/process-signals.ts
+var import_fs4 = require("fs");
+var import_child_process2 = require("child_process");
+var import_os7 = require("os");
 var import_path8 = require("path");
+var MAX_TARGETS = 12;
+var POSITIVE_PID = /^[1-9]\d{0,8}$/;
+function isExistenceCheck(args) {
+  return args[0] === "-0" && args.length > 1 && args.slice(1).every((pid) => POSITIVE_PID.test(pid));
+}
+function isSignalCommand(command) {
+  return command === "kill" || command === "pkill" || command === "killall";
+}
+var MAC_PROCESS_INFO = `
+import ctypes, struct, sys, time
+proc_pidinfo = ctypes.CDLL(None).proc_pidinfo
+PROC_PIDTBSDINFO = 3
+info = ctypes.create_string_buffer(136)
+for text in sys.argv[1:]:
+    pid = int(text)
+    if proc_pidinfo(pid, PROC_PIDTBSDINFO, ctypes.c_uint64(0), info, len(info)) != len(info):
+        continue
+    actual, parent = struct.unpack_from("II", info, 12)
+    if actual != pid:
+        continue
+    comm, name = struct.unpack_from("16s32s", info, 48)
+    name = name.split(b"\\0")[0] or comm.split(b"\\0")[0]
+    seconds = max(0, int(time.time()) - struct.unpack_from("Q", info, 120)[0])
+    minutes, s = divmod(seconds, 60)
+    hours, m = divmod(minutes, 60)
+    print(pid, parent, f"{hours:02}:{m:02}:{s:02}", "".join(chr(c) if 32 <= c < 127 else "?" for c in name))
+`;
+function readProcesses(pids) {
+  const mac = process.platform === "darwin";
+  const file = mac ? [
+    "/Library/Developer/CommandLineTools/usr/bin/python3",
+    "/Applications/Xcode.app/Contents/Developer/usr/bin/python3"
+  ].find((path) => (0, import_fs4.existsSync)(path)) : "/bin/ps";
+  if (!file) return "";
+  const args = mac ? ["-I", "-S", "-c", MAC_PROCESS_INFO, ...pids] : ["-p", pids.join(","), "-o", "pid=", "-o", "ppid=", "-o", "etime=", "-o", "comm="];
+  const result = (0, import_child_process2.spawnSync)(file, args, {
+    encoding: "utf8",
+    timeout: 500,
+    killSignal: "SIGKILL",
+    maxBuffer: 16384,
+    env: { LC_ALL: "C" }
+  });
+  return result.status === 0 ? result.stdout : "";
+}
+function lookup(pids, read) {
+  const rows = /* @__PURE__ */ new Map();
+  if (!pids.length) return rows;
+  for (const line of read(pids).split("\n")) {
+    const match = /^\s*(\d+)\s+(\d+)\s+([\d:-]+)\s+(.+)$/.exec(line);
+    if (!match || !pids.includes(match[1])) continue;
+    const [, pid, parent, age, comm] = match;
+    const name = (0, import_path8.basename)(comm.trim()).replace(/[^a-zA-Z0-9._+ -]/g, "?").slice(0, 40);
+    rows.set(pid, { name: name || "?", parent, age });
+  }
+  return rows;
+}
+function parseSignal(args) {
+  const first = args[0] ?? "";
+  const count = first === "-s" ? 2 : first.startsWith("-") && first !== "--" ? 1 : 0;
+  const raw = count === 0 ? "TERM" : count === 2 ? args[1] : first.slice(1);
+  const name = "SIG" + raw?.toUpperCase().replace(/^SIG/, "");
+  const signal = raw === "0" ? "signal 0 (check only)" : Object.entries(import_os7.constants.signals).find(([key, n]) => key === name || String(n) === raw)?.[0];
+  const targets = args.slice(args[count] === "--" ? count + 1 : count);
+  return { signal, targets };
+}
+function describeTarget(pid, rows, parents) {
+  if (pid === "-1") return "all permitted processes";
+  if (pid === "0") return "current process group";
+  if (/^-[1-9]\d{0,8}$/.test(pid)) return "process group " + pid.slice(1);
+  if (!POSITIVE_PID.test(pid)) return "unknown target";
+  const info = rows.get(pid);
+  if (!info) return `PID ${pid} (details unavailable)`;
+  const parent = parents.get(info.parent);
+  return `PID ${pid} ${info.name} (age ${info.age}, parent ${parent ? parent.name + " " : ""}${info.parent})`;
+}
+function hasSignalTarget(detail) {
+  return detail.signalIndex !== void 0 || isSignalCommand(detail.command);
+}
+function parseTargets(detail) {
+  const index = detail.signalIndex;
+  if (index === "input") return { prefix: "signal targets depend on xargs input", targets: [] };
+  const command = index === void 0 ? detail.command : (0, import_path8.basename)(detail.args[index]);
+  const args = index === void 0 ? detail.args : detail.args.slice(index + 1);
+  if (command === "kill") {
+    const { signal, targets } = parseSignal(args);
+    const prefix = signal === "SIGKILL" ? "SIGKILL (forced)" : signal;
+    return signal && targets.length ? { prefix: prefix + " to ", targets } : { prefix: "unknown signal or targets", targets: [] };
+  }
+  if (command === "pkill" && args.at(-2) === "-P" && (args.length === 2 || args.length === 3 && args[0].startsWith("-"))) {
+    const { signal } = parseSignal(args.slice(0, -2));
+    if (signal && POSITIVE_PID.test(args.at(-1))) {
+      return { prefix: `${signal} to potentially multiple children of `, targets: args.slice(-1) };
+    }
+  }
+  return { prefix: "may signal multiple processes by name or pattern", targets: [] };
+}
+function describeSignals(details, read = readProcesses) {
+  const requests = details.filter((d) => d.decision === "ask" && hasSignalTarget(d)).map((detail) => ({ detail, ...parseTargets(detail) }));
+  const pids = /* @__PURE__ */ new Set();
+  for (const { targets } of requests) {
+    for (const pid of targets.slice(0, MAX_TARGETS)) {
+      if (pids.size < MAX_TARGETS && POSITIVE_PID.test(pid)) pids.add(pid);
+    }
+  }
+  const rows = lookup([...pids], read);
+  const parents = lookup([...new Set([...rows.values()].map((r) => r.parent).filter((p) => POSITIVE_PID.test(p)))], read);
+  return new Map(requests.map(({ detail, prefix, targets }) => {
+    const groups = new Set(targets.filter((pid) => /^-[1-9]\d{0,8}$/.test(pid)));
+    const broad = ["-1", "0"].filter((pid) => targets.includes(pid));
+    groups.delete("-1");
+    const shown = [...broad, ...groups, ...targets.filter((pid) => !groups.has(pid) && pid !== "-1" && pid !== "0")];
+    const names = shown.slice(0, MAX_TARGETS).map((pid) => describeTarget(pid, rows, parents));
+    if (names.length < targets.length) names.push(`+${targets.length - names.length} more`);
+    return [detail, prefix + names.join(", ")];
+  }));
+}
+
+// src/subcommand-runner.ts
 function asParseResult(cmd) {
   return {
     commands: [cmd],
@@ -15034,6 +15173,7 @@ function evaluateXargsCommand(cmd, config, depth = 0, cwd, pathTampered = false)
     command,
     args,
     decision: result.decision,
+    ...isSignalCommand(subcommand.command) ? { signalIndex: "input" } : {},
     reason: `xargs subcommand "${subcommand.command}": ${result.rawReason}`,
     displayReason: `xargs subcommand "${subcommand.command}": ${result.reason}`,
     matchedRule: "xargs:subcommand",
@@ -15193,7 +15333,7 @@ var RUNNER_SPECS = {
 var SYSTEM_SHELL_DIRS = /* @__PURE__ */ new Set(["/bin", "/usr/bin"]);
 function isUnwrappableShell(cmd) {
   if (!SHELL_INTERPRETERS.has(cmd.command)) return false;
-  return !cmd.originalPath || SYSTEM_SHELL_DIRS.has((0, import_path8.dirname)(cmd.originalPath));
+  return !cmd.originalPath || SYSTEM_SHELL_DIRS.has((0, import_path9.dirname)(cmd.originalPath));
 }
 function extractInnerCommand(innerCommand, innerArgs) {
   const subcommand = makeCommand(innerCommand, innerArgs);
@@ -15291,6 +15431,7 @@ function evaluateRunnerCommand(cmd, spec, config, depth = 0, cwd, pathTampered =
     reason: `${command} "${innerName}": ${result.rawReason}`,
     displayReason: `${command} "${innerName}": ${result.reason}`,
     matchedRule: `${command}:subcommand`,
+    ...isSignalCommand(makeCommand(args[index], []).command) ? { signalIndex: index } : {},
     ...result.fromProjectConfig && { fromProjectConfig: true }
   };
 }
@@ -15309,7 +15450,8 @@ function trySubcommandRunner(cmd, config, depth, cwd, pathTampered = false) {
     case "pnpx":
       return evaluatePkgRunnerSubcommand(cmd, config, depth, cwd, pathTampered);
     case "warden":
-      if (!isProbe(cmd.args)) return null;
+      if (!mayRunProbe(cmd.args)) return null;
+      if (!isProbe(cmd.args)) return unresolvedAskDetail(cmd.command, cmd.args, "probe");
       if (!/^[a-zA-Z0-9_./][a-zA-Z0-9_./+:-]*$/.test(cmd.args[2])) return unresolvedAskDetail(cmd.command, cmd.args, "probe");
       return evaluateRunnerCommand({ ...cmd, args: cmd.args.slice(2) }, RUNNER_SPECS.command, config, depth, cwd, pathTampered);
     case "command":
@@ -15325,8 +15467,8 @@ function trySubcommandRunner(cmd, config, depth, cwd, pathTampered = false) {
 }
 
 // src/script-scanner.ts
-var import_fs4 = require("fs");
-var import_path9 = require("path");
+var import_fs5 = require("fs");
+var import_path10 = require("path");
 var PYTHON_PATTERNS = [
   // Dangerous
   { regex: /\bos\.system\s*\(/, level: "dangerous", reason: "os.system() executes shell commands" },
@@ -15517,13 +15659,13 @@ function scanScriptCode(code, language) {
   return { verdict: "unknown", reason: "no recognized danger or safe-shape pattern" };
 }
 function readScriptFile(filePath, cwd) {
-  const fullPath = (0, import_path9.isAbsolute)(filePath) ? filePath : (0, import_path9.resolve)(cwd, filePath);
+  const fullPath = (0, import_path10.isAbsolute)(filePath) ? filePath : (0, import_path10.resolve)(cwd, filePath);
   try {
-    const stat = (0, import_fs4.statSync)(fullPath);
+    const stat = (0, import_fs5.statSync)(fullPath);
     if (stat.size > MAX_SCRIPT_SIZE) {
       return { error: "script too large to scan" };
     }
-    const content = (0, import_fs4.readFileSync)(fullPath, "utf-8");
+    const content = (0, import_fs5.readFileSync)(fullPath, "utf-8");
     return { content };
   } catch (err) {
     const code = err.code;
@@ -15770,111 +15912,6 @@ function tryScriptEval(cmd, config, cwd) {
       return evaluatePhpCommand(cmd, config, cwd);
   }
   return null;
-}
-
-// src/process-signals.ts
-var import_child_process2 = require("child_process");
-var import_os7 = require("os");
-var import_path10 = require("path");
-var MAX_TARGETS = 12;
-var POSITIVE_PID = /^[1-9]\d{0,8}$/;
-function isExistenceCheck(args) {
-  return args[0] === "-0" && args.length > 1 && args.slice(1).every((pid) => POSITIVE_PID.test(pid));
-}
-function isSignalCommand(command) {
-  return command === "kill" || command === "pkill" || command === "killall";
-}
-var MAC_PROCESS_INFO = `
-import ctypes, struct, sys, time
-proc_pidinfo = ctypes.CDLL(None).proc_pidinfo
-PROC_PIDTBSDINFO = 3
-info = ctypes.create_string_buffer(136)
-for text in sys.argv[1:]:
-    pid = int(text)
-    if proc_pidinfo(pid, PROC_PIDTBSDINFO, ctypes.c_uint64(0), info, len(info)) != len(info):
-        continue
-    actual, parent = struct.unpack_from("II", info, 12)
-    if actual != pid:
-        continue
-    comm, name = struct.unpack_from("16s32s", info, 48)
-    name = name.split(b"\\0")[0] or comm.split(b"\\0")[0]
-    seconds = max(0, int(time.time()) - struct.unpack_from("Q", info, 120)[0])
-    minutes, s = divmod(seconds, 60)
-    hours, m = divmod(minutes, 60)
-    print(pid, parent, f"{hours:02}:{m:02}:{s:02}", "".join(chr(c) if 32 <= c < 127 else "?" for c in name))
-`;
-function readProcesses(pids) {
-  const mac = process.platform === "darwin";
-  const file = mac ? "/usr/bin/python3" : "/bin/ps";
-  const args = mac ? ["-I", "-S", "-c", MAC_PROCESS_INFO, ...pids] : ["-p", pids.join(","), "-o", "pid=", "-o", "ppid=", "-o", "etime=", "-o", "comm="];
-  const result = (0, import_child_process2.spawnSync)(file, args, {
-    encoding: "utf8",
-    timeout: 500,
-    killSignal: "SIGKILL",
-    maxBuffer: 16384,
-    env: { LC_ALL: "C" }
-  });
-  return result.status === 0 ? result.stdout : "";
-}
-function lookup(pids, read) {
-  const rows = /* @__PURE__ */ new Map();
-  if (!pids.length) return rows;
-  for (const line of read(pids).split("\n")) {
-    const match = /^\s*(\d+)\s+(\d+)\s+([\d:-]+)\s+(.+)$/.exec(line);
-    if (!match || !pids.includes(match[1])) continue;
-    const [, pid, parent, age, comm] = match;
-    const name = (0, import_path10.basename)(comm.trim()).replace(/[^a-zA-Z0-9._+ -]/g, "?").slice(0, 40);
-    rows.set(pid, { name: name || "?", parent, age });
-  }
-  return rows;
-}
-function parseSignal(args) {
-  const first = args[0] ?? "";
-  const count = first === "-s" ? 2 : first.startsWith("-") && first !== "--" ? 1 : 0;
-  const raw = count === 0 ? "TERM" : count === 2 ? args[1] : first.slice(1);
-  const name = "SIG" + raw?.toUpperCase().replace(/^SIG/, "");
-  const signal = raw === "0" ? "signal 0 (check only)" : Object.entries(import_os7.constants.signals).find(([key, n]) => key === name || String(n) === raw)?.[0];
-  const targets = args.slice(args[count] === "--" ? count + 1 : count);
-  return { signal, targets };
-}
-function describeTarget(pid, rows, parents) {
-  if (pid === "-1") return "all permitted processes";
-  if (pid === "0") return "current process group";
-  if (/^-[1-9]\d{0,8}$/.test(pid)) return "process group " + pid.slice(1);
-  if (!POSITIVE_PID.test(pid)) return "unknown target";
-  const info = rows.get(pid);
-  if (!info) return `PID ${pid} (details unavailable)`;
-  const parent = parents.get(info.parent);
-  return `PID ${pid} ${info.name} (age ${info.age}, parent ${parent ? parent.name + " " : ""}${info.parent})`;
-}
-function parseTargets(detail) {
-  const { command, args } = detail;
-  if (command === "kill") {
-    const { signal, targets } = parseSignal(args);
-    const prefix = signal === "SIGKILL" ? "SIGKILL (forced)" : signal;
-    return signal && targets.length ? { prefix: prefix + " to ", targets } : { prefix: "unknown signal or targets", targets: [] };
-  }
-  if (command === "pkill" && args.at(-2) === "-P" && (args.length === 2 || args.length === 3 && args[0].startsWith("-"))) {
-    const { signal } = parseSignal(args.slice(0, -2));
-    return { prefix: `${signal ?? "signal"} to potentially multiple children of `, targets: args.slice(-1) };
-  }
-  return { prefix: "may signal multiple processes by name or pattern", targets: [] };
-}
-function describeSignals(details, read = readProcesses) {
-  const requests = details.filter((d) => d.decision === "ask" && isSignalCommand(d.command)).map((detail) => ({ detail, ...parseTargets(detail) }));
-  const pids = /* @__PURE__ */ new Set();
-  for (const { targets } of requests) {
-    for (const pid of targets.slice(0, MAX_TARGETS)) {
-      if (pids.size < MAX_TARGETS && POSITIVE_PID.test(pid)) pids.add(pid);
-    }
-  }
-  const rows = lookup([...pids], read);
-  const parents = lookup([...new Set([...rows.values()].map((r) => r.parent).filter((p) => POSITIVE_PID.test(p)))], read);
-  return new Map(requests.map(({ detail, prefix, targets }) => {
-    const names = targets.slice(0, MAX_TARGETS).map((pid) => describeTarget(pid, rows, parents));
-    if (names.length < targets.length) names.push(`+${targets.length - names.length} more`);
-    return [detail, prefix + names.join(", ")];
-  }));
 }
 
 // src/suggest.ts
@@ -16194,7 +16231,7 @@ var scopedAlwaysPolicy = ({ cmd, config }) => {
       return { command: cmd.command, args: cmd.args, decision: "deny", reason: "blocked by policy", matchedRule: "alwaysDeny", matchedLayer };
     }
     if (layer.alwaysAllow.some((pattern) => commandMatchesName(cmd, pattern))) {
-      if (cmd.command === "warden" && isProbe(cmd.args)) return null;
+      if (cmd.command === "warden" && mayRunProbe(cmd.args)) return null;
       if (matchedLayer === "default") {
         const rule = collectMergedRule(cmd, { ...config, layers: config.layers.slice(0, i) });
         const result = rule && evaluateRule(cmd, rule);
@@ -16265,7 +16302,7 @@ var specializedLayer = ({ cmd, config, depth, cwd, pathTampered }) => {
   const policy = configuredRule(cmd, config);
   if (policy && DECISION_RANK[policy.decision] > DECISION_RANK[result.decision]) return policy;
   if (result.decision === "allow" && (cmd.originalPath || cmd.resolvedFrom || pathTampered || config.defaultDecision === "deny")) return null;
-  return { ...result, args: cmd.args };
+  return { ...result, args: cmd.args, ...typeof result.signalIndex === "number" ? { signalIndex: result.signalIndex + 2 } : {} };
 };
 var commandRulesLayer = ({ cmd, config }) => {
   const merged = collectMergedRule(cmd, config);
@@ -16559,14 +16596,14 @@ function wardenEvalWithConfig(command, config, cwd) {
 }
 
 // src/audit-analyze.ts
-var import_fs5 = require("fs");
+var import_fs6 = require("fs");
 var VALID_DECISIONS2 = /* @__PURE__ */ new Set(["allow", "deny", "ask"]);
 function readAuditLog(auditPath, opts) {
   const entries = [];
   const files = [auditPath + ".1", auditPath];
   for (const filePath of files) {
-    if (!(0, import_fs5.existsSync)(filePath)) continue;
-    const raw = (0, import_fs5.readFileSync)(filePath, "utf-8");
+    if (!(0, import_fs6.existsSync)(filePath)) continue;
+    const raw = (0, import_fs6.readFileSync)(filePath, "utf-8");
     for (const line of raw.split("\n")) {
       if (line.trim() === "") continue;
       let obj;
@@ -16726,7 +16763,7 @@ function parseDurationMs(spec) {
 }
 
 // src/diagnose.ts
-var import_fs6 = require("fs");
+var import_fs7 = require("fs");
 var import_path11 = require("path");
 var import_os9 = __toESM(require("os"), 1);
 function extractVersionField(obj) {
@@ -16752,9 +16789,9 @@ function extractMarketplaceWardenVersion(obj) {
 }
 function readStamp(root, relPath, extract, stamps, unparseable, invalid) {
   const fullPath = (0, import_path11.join)(root, relPath);
-  if (!(0, import_fs6.existsSync)(fullPath)) return;
+  if (!(0, import_fs7.existsSync)(fullPath)) return;
   try {
-    const raw = (0, import_fs6.readFileSync)(fullPath, "utf-8");
+    const raw = (0, import_fs7.readFileSync)(fullPath, "utf-8");
     const parsed = JSON.parse(raw);
     const value = extract(parsed);
     if (value !== void 0) {
@@ -16777,7 +16814,7 @@ function collectBashEntries(entries, path) {
 }
 function scanSettingsFile(path, denyBash, askBash, allowBash) {
   try {
-    const raw = (0, import_fs6.readFileSync)(path, "utf-8");
+    const raw = (0, import_fs7.readFileSync)(path, "utf-8");
     const parsed = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null) return "ok";
     const obj = parsed;
@@ -16794,7 +16831,7 @@ function scanSettingsFile(path, denyBash, askBash, allowBash) {
 function readHooksJson(root) {
   const hooksJsonPath = (0, import_path11.join)(root, "hooks", "hooks.json");
   try {
-    const raw = (0, import_fs6.readFileSync)(hooksJsonPath, "utf-8");
+    const raw = (0, import_fs7.readFileSync)(hooksJsonPath, "utf-8");
     return [JSON.parse(raw), null];
   } catch {
     return [null, hooksJsonPath];
@@ -16830,7 +16867,7 @@ function findLiveInstallPath(entries) {
   for (const entry of entries) {
     if (!entry || typeof entry !== "object") continue;
     const installPath = entry.installPath;
-    if (typeof installPath === "string" && (0, import_fs6.existsSync)(installPath)) {
+    if (typeof installPath === "string" && (0, import_fs7.existsSync)(installPath)) {
       return installPath;
     }
   }
@@ -16852,9 +16889,9 @@ function resolveWardenEntry(plugins, pluginsJsonPath, repoRoot2) {
   return null;
 }
 function lookupInstalledPlugin(pluginsJsonPath, repoRoot2) {
-  if (!(0, import_fs6.existsSync)(pluginsJsonPath)) return null;
+  if (!(0, import_fs7.existsSync)(pluginsJsonPath)) return null;
   try {
-    const raw = (0, import_fs6.readFileSync)(pluginsJsonPath, "utf-8");
+    const raw = (0, import_fs7.readFileSync)(pluginsJsonPath, "utf-8");
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return null;
     const plugins = parsed.plugins;
@@ -16868,8 +16905,8 @@ function lookupInstalledPlugin(pluginsJsonPath, repoRoot2) {
 function isWardenSourceTree(repoRoot2) {
   const pkgPath = (0, import_path11.join)(repoRoot2, "package.json");
   try {
-    if ((0, import_fs6.existsSync)(pkgPath)) {
-      const raw = (0, import_fs6.readFileSync)(pkgPath, "utf-8");
+    if ((0, import_fs7.existsSync)(pkgPath)) {
+      const raw = (0, import_fs7.readFileSync)(pkgPath, "utf-8");
       const parsed = JSON.parse(raw);
       if (parsed.name === "@buvis/claude-warden") {
         return true;
@@ -16903,7 +16940,7 @@ function checkNativePermissions(env) {
   const allowBash = [];
   const unparseablePaths = [];
   for (const path of paths) {
-    if (!(0, import_fs6.existsSync)(path)) continue;
+    if (!(0, import_fs7.existsSync)(path)) continue;
     if (scanSettingsFile(path, denyBash, askBash, allowBash) === "unparseable") {
       unparseablePaths.push(path);
     }
@@ -16978,7 +17015,7 @@ function checkHookRegistration(env) {
   };
 }
 function classifyBinaryStat(binaryPath, rebuildFix) {
-  const st = (0, import_fs6.statSync)(binaryPath);
+  const st = (0, import_fs7.statSync)(binaryPath);
   if (!st.isFile()) {
     return { id: "binary", status: "fail", detail: `${binaryPath} exists but is not a regular file.`, fix: rebuildFix };
   }
@@ -17061,7 +17098,7 @@ function checkConfigHealth(env) {
 }
 function checkPathWritable(path, mode, notWritableDetail, notWritableFix, unknownFix) {
   try {
-    (0, import_fs6.accessSync)(path, mode);
+    (0, import_fs7.accessSync)(path, mode);
     return null;
   } catch (err) {
     const code = err?.code;
@@ -17081,7 +17118,7 @@ function checkAuditWritable(env) {
   const rawAuditPath = loadConfig(env.cwd).auditPath;
   const auditPath = (0, import_path11.isAbsolute)(rawAuditPath) ? rawAuditPath : (0, import_path11.resolve)(env.cwd, rawAuditPath);
   const auditDir = (0, import_path11.dirname)(auditPath);
-  if (!(0, import_fs6.existsSync)(auditDir)) {
+  if (!(0, import_fs7.existsSync)(auditDir)) {
     return {
       id: "audit-writable",
       status: "fail",
@@ -17089,7 +17126,7 @@ function checkAuditWritable(env) {
       fix: `Create the directory (mkdir -p ${auditDir}) or fix auditPath in your config.`
     };
   }
-  if (!(0, import_fs6.statSync)(auditDir).isDirectory()) {
+  if (!(0, import_fs7.statSync)(auditDir).isDirectory()) {
     return {
       id: "audit-writable",
       status: "fail",
@@ -17099,14 +17136,14 @@ function checkAuditWritable(env) {
   }
   const dirResult = checkPathWritable(
     auditDir,
-    import_fs6.constants.W_OK | import_fs6.constants.X_OK,
+    import_fs7.constants.W_OK | import_fs7.constants.X_OK,
     `Audit directory ${auditDir} is not writable or not searchable - Warden silently drops audit entries it cannot write.`,
     `Make ${auditDir} writable and searchable (e.g. chmod u+wx ${auditDir}).`,
     "Check permissions or filesystem state for the audit directory."
   );
   if (dirResult) return dirResult;
-  if ((0, import_fs6.existsSync)(auditPath)) {
-    if (!(0, import_fs6.statSync)(auditPath).isFile()) {
+  if ((0, import_fs7.existsSync)(auditPath)) {
+    if (!(0, import_fs7.statSync)(auditPath).isFile()) {
       return {
         id: "audit-writable",
         status: "fail",
@@ -17116,7 +17153,7 @@ function checkAuditWritable(env) {
     }
     const fileResult = checkPathWritable(
       auditPath,
-      import_fs6.constants.W_OK,
+      import_fs7.constants.W_OK,
       `Audit file ${auditPath} is not writable - Warden silently drops audit entries it cannot write.`,
       `Make ${auditPath} writable (e.g. chmod u+w ${auditPath}).`,
       "Check permissions or filesystem state for the audit file."
@@ -17209,7 +17246,7 @@ function checkVersionSync(env) {
   }
   const root = pr.root;
   const isKnownWardenRoot = pr.mode === "installed" || pr.mode === "dev";
-  if (!isKnownWardenRoot && !(0, import_fs6.existsSync)((0, import_path11.join)(root, "package.json"))) {
+  if (!isKnownWardenRoot && !(0, import_fs7.existsSync)((0, import_path11.join)(root, "package.json"))) {
     return {
       id: "version-sync",
       status: "skip",

@@ -2,7 +2,7 @@ import { lstatSync, readlinkSync, realpathSync, statSync } from 'fs';
 import { basename, isAbsolute, join, resolve } from 'path';
 import { isProbe } from './probe';
 import { makeCommand, skipLeadingFlags } from './args';
-import { parseCommand } from './parser';
+import { parseCommand, parseProbeShell } from './parser';
 import { parseSearchOperands } from './search-operands';
 import type { ParsedCommand, ParseResult } from './types';
 import { cdChainBases, realpathLenient as realpathFollow } from './write-scope';
@@ -335,6 +335,8 @@ function singleCommandHit(
   existsCache?: ExistsCache,
 ): boolean {
   if (cmd.command === 'warden' && isProbe(cmd.args)) {
+    const body = parseProbeShell(cmd);
+    if (body && (base === null || commandPrivateHit(body, base, config, env))) return true;
     const inner = makeCommand(cmd.args[2], cmd.args.slice(3));
     if (inner.command === 'warden' || singleCommandHit(inner, base, config, env, classifyCache, existsCache)) return true;
   }

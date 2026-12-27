@@ -10,6 +10,7 @@ import type {
 } from 'unbash';
 import { basename, resolve } from 'path';
 import { homedir } from 'os';
+import { isProbe } from './probe';
 import { parseShellSyntaxCheck, SHELL_INTERPRETERS } from './shells';
 import { unescapeCommandName } from './args';
 import {
@@ -792,6 +793,14 @@ function maxNestingDepth(input: string): number {
     }
   }
   return max;
+}
+
+// The private-path and write-scope checks run before recursive evaluation.
+export function parseProbeShell(cmd: ParsedCommand): ParseResult | undefined {
+  if (cmd.command !== 'warden' || !isProbe(cmd.args) || !SHELL_INTERPRETERS.has(basename(cmd.args[2]))) return;
+  const args = cmd.args.slice(3);
+  const index = findShellCommandStringIndex(args);
+  if (index >= 0 && index < args.length) return parseCommand(args[index]);
 }
 
 export function parseCommand(input: string): ParseResult {

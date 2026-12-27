@@ -5,8 +5,9 @@ import { resolve } from 'path';
 import { wardenEvalWithConfig } from '../core';
 import { DEFAULT_CONFIG, DEFAULT_SESSION_GUIDANCE } from '../defaults';
 import { commandPrivateHit } from '../private-paths';
+import { formatSystemMessage } from '../suggest';
 import { parseCommand } from '../parser';
-import { writeTargets } from '../write-scope';
+import { writeScopeDeny, writeTargets } from '../write-scope';
 
 function launch(...args: string[]) {
   return spawnSync(process.execPath, [resolve('dist/cli.cjs'), 'probe', ...args], { encoding: 'utf8', timeout: 5000 });
@@ -43,6 +44,47 @@ describe('disposable probes', () => {
       roots: [], rootsReal: [], commands: [{ command: 'tool' }],
     }, process.env)).toBe(true);
     expect(writeTargets(parseCommand('warden probe 5 touch /outside').commands[0])).toContain('/outside');
+  });
+
+  it('requires a literal probe and duration even with blanket permission for the CLI', () => {
+    for (const layer of [
+      { alwaysAllow: ['warden'], alwaysDeny: [], rules: [] },
+      { alwaysAllow: [], alwaysDeny: [], rules: [{ command: 'warden', default: 'allow' as const, override: true }] },
+    ]) {
+      const config = { ...DEFAULT_CONFIG, layers: [layer, ...DEFAULT_CONFIG.layers] };
+      for (const cmd of ['warden probe $T sleep 3', 'warden "$SUB" 5 sleep 3', 'warden probe "$T" sleep 3']) {
+        expect(wardenEvalWithConfig(cmd, config).decision, cmd).toBe('ask');
+      }
+      expect(wardenEvalWithConfig('warden eval ls', config).decision).toBe('allow');
+    }
+  });
+
+  it('does not recommend granting permission to all probes', () => {
+    const cmd = 'warden probe 5 unknown';
+    const result = wardenEvalWithConfig(cmd, DEFAULT_CONFIG);
+    expect(JSON.stringify(formatSystemMessage('ask', cmd, result.details))).not.toContain('/warden:allow');
+    expect(DEFAULT_SESSION_GUIDANCE).toContain('single foreground process');
+  });
+
+  it('preserves private command checks for a shell body', () => {
+    const policy = { roots: [], rootsReal: [], commands: [{ command: 'tool' }] };
+    for (const prefix of ['', 'warden probe 5 ']) {
+      const parsed = parseCommand(prefix + 'sh -c "tool read"');
+      expect(commandPrivateHit(parsed, process.cwd(), policy, process.env)).toBe(true);
+    }
+  });
+
+  it('checks shell writes in the hook before any permission override', () => {
+    for (const prefix of ['', 'warden probe 5 ']) {
+      const cmd = prefix + 'sh -c "touch /outside"';
+      expect(writeScopeDeny(cmd, process.cwd(), { CLAUDE_UNATTENDED: '1' })).not.toBeNull();
+    }
+  });
+
+  it('passes --help through to the child', () => {
+    const result = launch('2', process.execPath, '-e', 'console.log(process.argv[1])', '--', '--help');
+    expect(result.stdout.trim()).toBe('--help');
+    expect(result.status).toBe(0);
   });
 
   it('passes literal argv and returns the child exit status', () => {
