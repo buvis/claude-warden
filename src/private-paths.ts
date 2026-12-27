@@ -2,10 +2,10 @@ import { lstatSync, readlinkSync, realpathSync, statSync } from 'fs';
 import { basename, isAbsolute, join, resolve } from 'path';
 import { isProbe } from './probe';
 import { makeCommand, skipLeadingFlags } from './args';
-import { parseCommand, parseProbeShell } from './parser';
+import { parseCommand, probeShellText } from './parser';
 import { parseSearchOperands } from './search-operands';
-import type { ParsedCommand, ParseResult } from './types';
-import { cdChainBases, realpathLenient as realpathFollow } from './write-scope';
+import type { ChainAssignment, ParsedCommand, ParseResult } from './types';
+import { assignmentsBefore, cdChainBases, expandVars, realpathLenient as realpathFollow } from './write-scope';
 
 export interface PrivateCommandRule {
   command: string;
@@ -22,10 +22,27 @@ export interface PrivatePathsConfig {
 const MAX_DANGLING_HOPS = 40;
 const HOME_PREFIX = /^(~|\$HOME|\$\{HOME\})\//;
 
-// Bound on the number of distinct cd-chain bases judged within one
-// commandPrivateHit call. Past this, the chain fails closed rather than pay
-// cubic statSync cost (see PRD 00110).
+// Bound on the number of distinct cd-chain bases judged within one parse
+// result. Past this, the chain fails closed rather than pay cubic statSync
+// cost (see PRD 00110).
 const MAX_BASES = 64;
+// Bounds on one privateHitKind call: the work units, the parts of one path or
+// of all `cd` targets together, and the characters of one expanded `cd` target.
+const MAX_WORK = 16384;
+const MAX_PARTS = 1024;
+const MAX_TARGET = 4096;
+// Without roots nothing is charged, so only the nesting of bodies is bounded.
+const MAX_BODY_DEPTH = 16;
+
+/** 'touch': reaches a private root or rule. 'limit': too much work to tell, so it fails closed. */
+export type PrivateHitKind = 'none' | 'touch' | 'limit';
+
+/** Work done so far, plus the summed parts and characters of all `cd` targets. */
+interface Budget {
+  used: number;
+  parts: number;
+  chars: number;
+}
 
 type ClassifyResult = 'inside' | 'above' | 'outside';
 type ClassifyCache = Map<string, ClassifyResult>;
@@ -185,10 +202,36 @@ function classifyPathUncached(
     real = longestExistingAncestorRealpath(litAbs, existsCache);
   }
   const forms = [abs, real];
-  const roots = [...config.roots, ...config.rootsReal];
-  if (forms.some(p => roots.some(r => isInside(p, r)))) return 'inside';
-  if (forms.some(p => roots.some(r => isInside(r, p)))) return 'above';
-  return 'outside';
+  const { roots, lengths, above } = rootIndexOf(config);
+  const inside = (p: string) =>
+    lengths.some(n => (p.length === n || p[n] === '/') && roots.has(p.slice(0, n)));
+  if (forms.some(inside)) return 'inside';
+  return forms.some(p => above.has(p)) ? 'above' : 'outside';
+}
+
+interface RootIndex {
+  roots: Set<string>;   // every root form without its trailing '/', so '/' is ''
+  lengths: number[];    // the distinct lengths in `roots`
+  above: Set<string>;   // every strict ancestor of a root
+}
+
+const rootIndexes = new WeakMap<PrivatePathsConfig, RootIndex>();
+
+// Lookups instead of a scan of every root, so the cost of one path does not
+// grow with the number of roots, which the work budget does not count.
+function rootIndexOf(config: PrivatePathsConfig): RootIndex {
+  const cached = rootIndexes.get(config);
+  if (cached) return cached;
+  const roots = new Set([...config.roots, ...config.rootsReal].map(r => r.replace(/\/$/, '')));
+  const above = new Set(['/']);
+  for (const root of roots) {
+    for (let at = root.lastIndexOf('/'); at > 0; at = root.lastIndexOf('/', at - 1)) {
+      above.add(root.slice(0, at));
+    }
+  }
+  const index = { roots, lengths: [...new Set([...roots].map(r => r.length))], above };
+  rootIndexes.set(config, index);
+  return index;
 }
 
 const PATH_LIKE = /^(\/|~|\$HOME|\$\{HOME\}|file:\/\/)/;
@@ -326,6 +369,59 @@ function exists(p: string, cache?: ExistsCache): boolean {
   return result;
 }
 
+// Every word of a command that may name a path.
+function operandsOf(cmd: ParsedCommand): { flagValues: string[]; redirects: string[]; operands: string[] } {
+  const flagValues = cmd.args
+    .filter(a => a.startsWith('-') && a.includes('='))
+    .map(a => a.slice(a.indexOf('=') + 1));
+  const redirects = [...(cmd.writeRedirects ?? []), ...(cmd.readRedirects ?? [])];
+  // luac -p (also with -l) reads luac.out when no file is named.
+  const inputs = cmd.command === 'luac' && cmd.readOnlyCheck ? cmd.readOnlyCheck.files : cmd.args;
+  return { flagValues, redirects, operands: [...inputs, ...flagValues, ...redirects] };
+}
+
+// Does a recursive search or listing (see isRecursive) start above or in a root?
+function recursiveHit(
+  cmd: ParsedCommand,
+  cwd: string,
+  flagValues: string[],
+  config: PrivatePathsConfig,
+  env: NodeJS.ProcessEnv,
+  classifyCache?: ClassifyCache,
+  existsCache?: ExistsCache,
+): boolean {
+  const cls = (p: string) => classifyPath(p, cwd, config, env, classifyCache, existsCache);
+  // Inline flag values (`--search-path=DIR`) are search roots too.
+  if ([...cmd.args, ...flagValues].some(a => cls(a) === 'above')) return true;
+  const name = basename(cmd.command);
+  let hasPathArg: boolean;
+  if (name === 'rg' || name === 'fd' || name === 'grep') {
+    const { roots, base: searchBase, certain } = parseSearchOperands(name, cmd.args);
+    // A directory attached to a short flag (`fd -CDIR`) is in no operand above.
+    if (searchBase !== undefined && cls(searchBase) !== 'outside') return true;
+    // fd resolves its other roots against `-C`, not against the cwd.
+    const rootCwd = searchBase === undefined ? cwd : joinLiteral(cwd, expandHome(searchBase, env.HOME));
+    if (roots.some(r => classifyPath(r, rootCwd, config, env, classifyCache, existsCache) !== 'outside')) return true;
+    // On an uncertain read a "root" may be the pattern, so it proves nothing.
+    hasPathArg = certain && (roots.length > 0 || searchBase !== undefined);
+  } else {
+    // find/tree/ls filter only on a leading '-', so a bare option value
+    // (tree's `-L 2`) survives too - keep the existence check there until
+    // their own walker catches up.
+    hasPathArg = listingOperands(name, cmd.args)
+      .some(a => exists(resolve(cwd, expandHome(a, env.HOME)), existsCache));
+  }
+  return !hasPathArg && cls(cwd) !== 'outside';
+}
+
+function commandRuleHit(cmd: ParsedCommand, config: PrivatePathsConfig): boolean {
+  const rule = config.commands.find(r => r.command === basename(cmd.command));
+  if (!rule) return false;
+  const { index } = skipLeadingFlags(cmd.args, { withValue: new Set(rule.valueFlags ?? []) });
+  const sub = cmd.args[index];
+  return sub === undefined || !(rule.allowSubcommands ?? []).includes(sub);
+}
+
 function singleCommandHit(
   cmd: ParsedCommand,
   base: string | null,
@@ -335,8 +431,6 @@ function singleCommandHit(
   existsCache?: ExistsCache,
 ): boolean {
   if (cmd.command === 'warden' && isProbe(cmd.args)) {
-    const body = parseProbeShell(cmd);
-    if (body && (base === null || commandPrivateHit(body, base, config, env))) return true;
     const inner = makeCommand(cmd.args[2], cmd.args.slice(3));
     if (inner.command === 'warden' || singleCommandHit(inner, base, config, env, classifyCache, existsCache)) return true;
   }
@@ -350,13 +444,7 @@ function singleCommandHit(
   const cls = (p: string) => classifyPath(p, cwd, config, env, classifyCache, existsCache);
   // A bare command name is a PATH lookup, not a cwd-relative file.
   if (cmd.originalPath?.includes('/') && cls(cmd.originalPath) === 'inside') return true;
-  const flagValues = cmd.args
-    .filter(a => a.startsWith('-') && a.includes('='))
-    .map(a => a.slice(a.indexOf('=') + 1));
-  const redirects = [...(cmd.writeRedirects ?? []), ...(cmd.readRedirects ?? [])];
-  // luac -p (also with -l) reads luac.out when no file is named.
-  const inputs = cmd.command === 'luac' && cmd.readOnlyCheck ? cmd.readOnlyCheck.files : cmd.args;
-  const operands = [...inputs, ...flagValues, ...redirects];
+  const { flagValues, redirects, operands } = operandsOf(cmd);
   // Archive copies can read or populate a directory above a private root.
   if (cmd.localRsync?.paths.some(p => unknownBase || cls(p) === 'above')) return true;
   if (unknownBase) {
@@ -376,102 +464,223 @@ function singleCommandHit(
   if (operands.some(p => cls(p) === 'inside')) return true;
   // Both formatters walk directory arguments recursively.
   if (cmd.readOnlyCheck?.kind === 'formatCheck' && cmd.readOnlyCheck.files.some(file => cls(file) === 'above')) return true;
-
-  if (isRecursive(cmd)) {
-    // Inline flag values (`--search-path=DIR`) are search roots too.
-    if ([...cmd.args, ...flagValues].some(a => cls(a) === 'above')) return true;
-    const name = basename(cmd.command);
-    let hasPathArg: boolean;
-    if (name === 'rg' || name === 'fd' || name === 'grep') {
-      const { roots, base: searchBase, certain } = parseSearchOperands(name, cmd.args);
-      // A directory attached to a short flag (`fd -CDIR`) is in no operand above.
-      if (searchBase !== undefined && cls(searchBase) !== 'outside') return true;
-      // fd resolves its other roots against `-C`, not against the cwd.
-      const rootCwd = searchBase === undefined ? cwd : joinLiteral(cwd, expandHome(searchBase, env.HOME));
-      if (roots.some(r => classifyPath(r, rootCwd, config, env, classifyCache, existsCache) !== 'outside')) return true;
-      // On an uncertain read a "root" may be the pattern, so it proves nothing.
-      hasPathArg = certain && (roots.length > 0 || searchBase !== undefined);
-    } else {
-      // find/tree/ls filter only on a leading '-', so a bare option value
-      // (tree's `-L 2`) survives too - keep the existence check there until
-      // their own walker catches up.
-      hasPathArg = listingOperands(name, cmd.args)
-        .some(a => exists(resolve(cwd, expandHome(a, env.HOME)), existsCache));
-    }
-    if (!hasPathArg && cls(cwd) !== 'outside') return true;
-  }
-
-  const rule = config.commands.find(r => r.command === basename(cmd.command));
-  if (rule) {
-    const { index } = skipLeadingFlags(cmd.args, { withValue: new Set(rule.valueFlags ?? []) });
-    const sub = cmd.args[index];
-    if (sub === undefined || !(rule.allowSubcommands ?? []).includes(sub)) return true;
-  }
-  return false;
+  // Every recursive hit needs a root, and its existence check reads the disk.
+  if (config.roots.length > 0 && isRecursive(cmd)
+    && recursiveHit(cmd, cwd, flagValues, config, env, classifyCache, existsCache)) return true;
+  return commandRuleHit(cmd, config);
 }
 
-/** Bash ParsedCommand[] hit test, including subshellCommands re-parse. A parse error is a hit (fail closed). */
+/** Add `n` work units. False: over the budget. */
+function charge(budget: Budget, n: number): boolean {
+  budget.used += n;
+  return budget.used <= MAX_WORK;
+}
+
+/** The `/`-separated parts of a path; stops counting just above MAX_PARTS. */
+function pathParts(s: string): number {
+  let parts = 1;
+  for (let at = s.indexOf('/'); at !== -1 && parts <= MAX_PARTS; at = s.indexOf('/', at + 1)) parts++;
+  return parts;
+}
+
+/** The extra cost of resolving a path of this depth and length. */
+function depthCost(parts: number, chars: number): number {
+  return Math.floor(parts / 16) + Math.floor((parts * chars) / 16384);
+}
+
+// The directory operand of a cd/pushd, picked the way cdChainBases picks it.
+function cdOperand(cmd: ParsedCommand): string | undefined {
+  return cmd.args.find(a => a === '-' || (a !== '' && !a.startsWith('-')));
+}
+
+function countAssignments(assignments: Map<string, ChainAssignment>): number {
+  let n = 0;
+  for (const last of assignments.values()) {
+    for (let a: ChainAssignment | undefined = last; a; a = a.earlier) n++;
+  }
+  return n;
+}
+
+// The expanded `cd` target, or null when it would pass MAX_TARGET. The length
+// is summed first, so a long value named many times is never built.
+function expandTarget(
+  arg: string,
+  env: NodeJS.ProcessEnv,
+  assignments: Map<string, ChainAssignment>,
+): string | null {
+  let length = arg.length;
+  for (const [, bare, braced] of arg.matchAll(/\$(\w+)|\$\{(\w+)\}/g)) {
+    const name = bare ?? braced;
+    const assigned = assignments.get(name);
+    length += (assigned ? assigned.value : env[name])?.length ?? 0;
+  }
+  return length > MAX_TARGET ? null : expandVars(arg, env, assignments) ?? arg;
+}
+
+/** Charge every directory change, before cdChainBases resolves any. False: over a limit. */
+function chargeDirectoryChanges(parsed: ParseResult, env: NodeJS.ProcessEnv, budget: Budget): boolean {
+  let expandCost: number | undefined;
+  for (const [i, cmd] of parsed.commands.entries()) {
+    if (cmd.command !== 'cd' && cmd.command !== 'pushd' && cmd.command !== 'popd') continue;
+    if (!charge(budget, 1)) return false;
+    const arg = cdOperand(cmd) ?? (cmd.command === 'cd' ? env.HOME : undefined);
+    if (cmd.command === 'popd' || arg === undefined) continue;
+    let target: string | null = arg;
+    if (arg.includes('$')) {
+      expandCost ??= Math.floor(countAssignments(parsed.chainAssignments) / 256);
+      if (!charge(budget, expandCost)) return false;
+      target = expandTarget(arg, env, assignmentsBefore(parsed.chainAssignments, i));
+    }
+    if (target === null || target.length > MAX_TARGET) return false;
+    budget.parts += pathParts(target);
+    budget.chars += target.length;
+    if (budget.parts > MAX_PARTS || !charge(budget, depthCost(budget.parts, budget.chars))) return false;
+  }
+  return true;
+}
+
+/** Charge one command judged from `d` directories. False: over a limit. */
+function chargeCommand(cmd: ParsedCommand, d: number, budget: Budget): boolean {
+  if (!charge(budget, d - 1)) return false;
+  const paths = operandsOf(cmd).operands;
+  if (cmd.originalPath?.includes('/')) paths.push(cmd.originalPath);
+  const sizes = paths.map(p => ({ parts: pathParts(p), chars: p.length }));
+  if (sizes.some(s => s.parts > MAX_PARTS)) return false;
+  // A recursive command classifies each operand twice, and may resolve it
+  // against another operand (`fd -C DIR`).
+  const recursive = isRecursive(cmd)
+    || (isProbe(cmd.args) && isRecursive(makeCommand(cmd.args[2], cmd.args.slice(3))));
+  let maxParts = 0;
+  let maxChars = 0;
+  if (recursive) {
+    for (const s of sizes) {
+      maxParts = Math.max(maxParts, s.parts);
+      maxChars = Math.max(maxChars, s.chars);
+    }
+  }
+  return sizes.every(s => charge(budget, (recursive ? 2 : 1) * d
+    * (1 + depthCost(budget.parts + s.parts + maxParts, budget.chars + s.chars + maxChars))));
+}
+
+/** Judge a nested command text (a substitution or a probe body) from each directory. */
+function bodyKind(
+  text: string,
+  bases: Iterable<string | null>,
+  config: PrivatePathsConfig,
+  env: NodeJS.ProcessEnv,
+  budget: Budget,
+): PrivateHitKind {
+  if (!charge(budget, 1 + Math.floor(text.length / 1024))) return 'limit';
+  const body = parseCommand(text);
+  for (const base of bases) {
+    const cost = 25 + depthCost(budget.parts, budget.chars) + Math.floor(body.commands.length / 64);
+    if (!charge(budget, cost)) return 'limit';
+    const kind = walk(body, base, config, env, budget);
+    if (kind !== 'none') return kind;
+  }
+  return 'none';
+}
+
+/** Judge one parse result against the roots. Every step is charged before its work. */
+function walk(
+  parsed: ParseResult,
+  cwd: string | null,
+  config: PrivatePathsConfig,
+  env: NodeJS.ProcessEnv,
+  budget: Budget,
+): PrivateHitKind {
+  if (parsed.parseError) return 'touch';
+  if (!chargeDirectoryChanges(parsed, env, budget)) return 'limit';
+  const bases = cdChainBases(parsed.commands, cwd, env, parsed.chainAssignments, MAX_BASES);
+  // Scoped to this one walk, so a symlink change between hook calls is always seen.
+  const classifyCache: ClassifyCache = new Map();
+  const existsCache: ExistsCache = new Map();
+  // A cd may not run (`false && cd x`, `(cd x)`, an untaken branch), so each
+  // command is judged from every base the chain has passed through so far.
+  const seenBases = new Set<string | null>();
+  for (const [i, cmd] of parsed.commands.entries()) {
+    if (!seenBases.has(bases[i])) {
+      if (seenBases.size >= MAX_BASES) return 'limit';
+      seenBases.add(bases[i]);
+    }
+    if (!chargeCommand(cmd, seenBases.size, budget)) return 'limit';
+    for (const base of seenBases) {
+      if (singleCommandHit(cmd, base, config, env, classifyCache, existsCache)) return 'touch';
+    }
+    const text = probeShellText(cmd);
+    if (text === undefined) continue;
+    if (seenBases.has(null)) return 'touch';
+    const kind = bodyKind(text, seenBases, config, env, budget);
+    if (kind !== 'none') return kind;
+  }
+  // A command substitution is classified from the session `cwd` regardless of
+  // any `cd` the enclosing command chain already executed. Known gap (PRD
+  // 00063 R19); `subshellIndexes` names the command that owns each one.
+  for (const text of parsed.subshellCommands) {
+    const kind = bodyKind(text, [cwd], config, env, budget);
+    if (kind !== 'none') return kind;
+  }
+  return 'none';
+}
+
+// Without roots no path is resolved, so this reads only the text of the
+// target: could cdChainBases fail to follow this command?
+function leavesUnknownDirectory(cmd: ParsedCommand): boolean {
+  if (cmd.command === 'popd') return true;
+  if (cmd.command !== 'cd' && cmd.command !== 'pushd') return false;
+  const arg = cdOperand(cmd);
+  if (arg === undefined) return cmd.command === 'pushd';
+  if (arg === '-' || /^~[^/]/.test(arg)) return true;
+  return /[$`]/.test(arg.replace(/^(\$HOME|\$\{HOME\})(?=\/|$)/, ''));
+}
+
+/** `walk` for a config with command rules only: the answer never depends on a directory. */
+function walkCommandRules(
+  parsed: ParseResult,
+  cwd: string,
+  config: PrivatePathsConfig,
+  env: NodeJS.ProcessEnv,
+  depth = 0,
+): PrivateHitKind {
+  if (depth > MAX_BODY_DEPTH) return 'limit';
+  if (parsed.parseError) return 'touch';
+  let unknown = false;
+  for (const cmd of parsed.commands) {
+    if (singleCommandHit(cmd, cwd, config, env)) return 'touch';
+    const text = probeShellText(cmd);
+    if (text !== undefined) {
+      if (unknown) return 'touch';
+      const kind = walkCommandRules(parseCommand(text), cwd, config, env, depth + 1);
+      if (kind !== 'none') return kind;
+    }
+    unknown ||= leavesUnknownDirectory(cmd);
+  }
+  for (const text of parsed.subshellCommands) {
+    const kind = walkCommandRules(parseCommand(text), cwd, config, env, depth + 1);
+    if (kind !== 'none') return kind;
+  }
+  return 'none';
+}
+
+/** Bash hit test, including substitutions and probe bodies. A parse error is a 'touch' (fail closed). */
+export function privateHitKind(
+  parsed: ParseResult,
+  cwd: string,
+  config: PrivatePathsConfig,
+  env: NodeJS.ProcessEnv,
+): PrivateHitKind {
+  if (config.roots.length > 0) return walk(parsed, cwd, config, env, { used: 0, parts: 0, chars: 0 });
+  return config.commands.length > 0 ? walkCommandRules(parsed, cwd, config, env) : 'none';
+}
+
+/** True when `privateHitKind` finds a hit or gives up at a limit. */
 export function commandPrivateHit(
   parsed: ParseResult,
   cwd: string,
   config: PrivatePathsConfig,
   env: NodeJS.ProcessEnv,
 ): boolean {
-  if (config.roots.length === 0 && config.commands.length === 0) return false;
-  if (parsed.parseError) return true;
-  // cdChainBases pays its realpath/resolveTarget cost per cd it resolves, so
-  // pass the same distinct-base bound this function enforces below - past it,
-  // every later cd is judged as a fail-closed hit anyway (seenBases.size
-  // check further down), so resolving it would only burn time for no answer.
-  const bases = cdChainBases(
-    parsed.commands,
-    cwd,
-    env,
-    parsed.chainAssignments,
-    config.roots.length > 0 ? MAX_BASES : undefined,
-  );
-  // A cd may not run (`false && cd x`, `(cd x)`, an untaken branch), so each
-  // command is judged from every base the chain has passed through so far.
-  // The running set is built once while walking the chain (linear in the
-  // number of commands) instead of re-slicing and re-deduping `bases` for
-  // every command, which cost n(n+1)/2 work on an n-command chain.
-  // classifyCache/existsCache are scoped to this one call and discarded on
-  // return, so a symlink change between hook calls is always seen.
-  const classifyCache: ClassifyCache = new Map();
-  const existsCache: ExistsCache = new Map();
-  const seenBases = new Set<string | null>();
-  // Bound the total (base, operand) pairs one command can make us judge, not
-  // just the distinct bases: a long operand list (e.g. `cat` with thousands
-  // of args) judged against many bases multiplies the same way a long cd
-  // chain does. Past this, fail closed rather than pay the growing cost.
-  const MAX_WORK = MAX_BASES * MAX_BASES;
-  const hitFromAnyBase = (cmd: ParsedCommand, i: number) => {
-    const base = bases[i];
-    if (!seenBases.has(base)) {
-      // Bound the distinct bases a chain can make us judge from: past this,
-      // fail closed rather than pay the growing classifyPath/statSync cost of
-      // an ever-longer cd chain.
-      if (config.roots.length > 0 && seenBases.size >= MAX_BASES) return true;
-      seenBases.add(base);
-    }
-    // cmd.args.length is a cheap proxy for singleCommandHit's real operand
-    // count (args + flagValues + redirects): undercounting by that small
-    // constant factor only makes the bound a little looser, never wrong.
-    if (config.roots.length > 0 && seenBases.size * cmd.args.length > MAX_WORK) return true;
-    for (const b of seenBases) {
-      if (singleCommandHit(cmd, b, config, env, classifyCache, existsCache)) return true;
-    }
-    return false;
-  };
-  // A command substitution is classified from the session `cwd` regardless of
-  // any `cd` the enclosing command chain already executed. Known gap (PRD
-  // 00063 R19); closing it needs `subshellCommands` to carry the index of the
-  // command it was extracted from so the matching `cdChainBases` entry can be
-  // looked up. No tracking reference exists yet — left for a future PRD.
-  return (
-    parsed.commands.some(hitFromAnyBase) ||
-    parsed.subshellCommands.some(s => commandPrivateHit(parseCommand(s), cwd, config, env))
-  );
+  return privateHitKind(parsed, cwd, config, env) !== 'none';
 }
 
 /** 'deny' for codex host, bypassPermissions (an ask is never shown), or WARDEN_UNATTENDED=1/true; else 'ask'. */
