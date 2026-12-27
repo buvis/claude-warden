@@ -42,6 +42,10 @@ export interface ParseResult {
   commands: ParsedCommand[];
   hasSubshell: boolean;
   subshellCommands: string[];
+  /** Parallel to `subshellCommands`: the index in `commands` of the command that owns each substitution.
+   *  A bare assignment has no command, so it gets the index of the next one (`commands.length` when it is
+   *  last). Absent without a substitution. */
+  subshellIndexes?: number[];
   parseError: boolean;
   chainAssignments: Map<string, ChainAssignment>;
   /** True when walkNode met a node type it could not fully extract. */

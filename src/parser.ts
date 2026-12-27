@@ -24,6 +24,7 @@ export interface WalkResult {
   commands: ParsedCommand[];
   hasSubshell: boolean;
   subshellCommands: string[];
+  subshellIndexes?: number[];
   chainAssignments: Map<string, ChainAssignment>;
   effectiveCwd?: string;
   incomplete?: boolean;
@@ -220,18 +221,25 @@ function extractExpansionCommand(text: string): string {
   return text;
 }
 
+/** Store a substitution with its owner index: words are scanned before their command is pushed. */
+function pushSubshellCommand(text: string, result: WalkResult): void {
+  result.hasSubshell = true;
+  result.subshellCommands.push(text);
+  result.subshellIndexes ??= [];
+  result.subshellIndexes.push(result.commands.length);
+}
+
 /** Scan a single word part for command expansions and process substitutions. */
 function scanWordPart(part: WordPart | DoubleQuotedChild, result: WalkResult): void {
   switch (part.type) {
     case 'CommandExpansion':
       if (isCatHeredocInterpolation(part)) break;
-      result.hasSubshell = true;
-      result.subshellCommands.push(extractExpansionCommand(part.text));
+      pushSubshellCommand(extractExpansionCommand(part.text), result);
       break;
     case 'ProcessSubstitution':
-      result.hasSubshell = true;
-      result.subshellCommands.push(
+      pushSubshellCommand(
         part.inner ?? part.text.replace(/^[<>]\(/, '').replace(/\)$/, ''),
+        result,
       );
       break;
     case 'DoubleQuoted':
@@ -411,6 +419,30 @@ function hasArithmeticCommandSub(expr: ArithmeticExpression | undefined): boolea
   }
 }
 
+/** Merge what a `<shell> -c` body holds besides its commands. `offset` is the
+ * number of outer commands before the body, so the owner indexes stay right. */
+function mergeShellBody(inner: ParseResult, offset: number, result: WalkResult): void {
+  if (inner.hasSubshell) result.hasSubshell = true;
+  result.subshellCommands.push(...inner.subshellCommands);
+  if (inner.subshellIndexes) {
+    result.subshellIndexes ??= [];
+    result.subshellIndexes.push(...inner.subshellIndexes.map(i => i + offset));
+  }
+  if (inner.quotedBacktickCommands) {
+    result.quotedBacktickCommands ??= [];
+    result.quotedBacktickCommands.push(...inner.quotedBacktickCommands);
+  }
+  if (inner.incomplete) result.incomplete = true;
+  if (inner.incompleteNodeTypes) {
+    result.incompleteNodeTypes ??= [];
+    for (const t of inner.incompleteNodeTypes) {
+      if (!result.incompleteNodeTypes.includes(t)) {
+        result.incompleteNodeTypes.push(t);
+      }
+    }
+  }
+}
+
 export function walkNode(node: Node, result: WalkResult): void {
   switch (node.type) {
     case 'Statement': {
@@ -511,6 +543,7 @@ export function walkNode(node: Node, result: WalkResult): void {
         : -1;
       if (cmdStringIndex !== -1 && cmdStringIndex < parsed.args.length) {
         const innerResult = parseCommand(parsed.args[cmdStringIndex]);
+        const offset = result.commands.length;
         if (innerResult.parseError) {
           if (innerResult.tooDeep) result.tooDeep = true;
           result.commands.push(parsed);
@@ -522,6 +555,7 @@ export function walkNode(node: Node, result: WalkResult): void {
           // Keep the wrapper so its env prefix stays evaluable (the evaluator's
           // env-prefix post-pass names any dangerous variable it carries).
           result.commands.push(parsed);
+          mergeShellBody(innerResult, offset, result);
         } else {
           if (parsed.envPrefixes.length > 0) {
             result.commands.push(
@@ -533,21 +567,7 @@ export function walkNode(node: Node, result: WalkResult): void {
           } else {
             result.commands.push(...innerResult.commands);
           }
-          if (innerResult.hasSubshell) result.hasSubshell = true;
-          result.subshellCommands.push(...innerResult.subshellCommands);
-          if (innerResult.quotedBacktickCommands) {
-            result.quotedBacktickCommands ??= [];
-            result.quotedBacktickCommands.push(...innerResult.quotedBacktickCommands);
-          }
-          if (innerResult.incomplete) result.incomplete = true;
-          if (innerResult.incompleteNodeTypes) {
-            result.incompleteNodeTypes ??= [];
-            for (const t of innerResult.incompleteNodeTypes) {
-              if (!result.incompleteNodeTypes.includes(t)) {
-                result.incompleteNodeTypes.push(t);
-              }
-            }
-          }
+          mergeShellBody(innerResult, offset, result);
         }
       } else if (
         SHELL_INTERPRETERS.has(parsed.command) &&
@@ -797,12 +817,18 @@ function maxNestingDepth(input: string): number {
   return max;
 }
 
-// The private-path and write-scope checks run before recursive evaluation.
-export function parseProbeShell(cmd: ParsedCommand): ParseResult | undefined {
+/** The `-c` string of `warden probe <seconds> <shell> -c "..."`, else undefined. */
+export function probeShellText(cmd: ParsedCommand): string | undefined {
   if (cmd.command !== 'warden' || !isProbe(cmd.args) || !SHELL_INTERPRETERS.has(basename(cmd.args[2]))) return;
   const args = cmd.args.slice(3);
   const index = findShellCommandStringIndex(args);
-  if (index >= 0 && index < args.length) return parseCommand(args[index]);
+  if (index >= 0 && index < args.length) return args[index];
+}
+
+// The private-path and write-scope checks run before recursive evaluation.
+export function parseProbeShell(cmd: ParsedCommand): ParseResult | undefined {
+  const text = probeShellText(cmd);
+  if (text !== undefined) return parseCommand(text);
 }
 
 export function parseCommand(input: string): ParseResult {
@@ -899,6 +925,7 @@ export function parseCommand(input: string): ParseResult {
     commands: result.commands,
     hasSubshell: result.hasSubshell,
     subshellCommands: result.subshellCommands,
+    ...(result.subshellIndexes ? { subshellIndexes: result.subshellIndexes } : {}),
     parseError: false,
     chainAssignments: result.chainAssignments,
     incomplete: result.incomplete === true,
