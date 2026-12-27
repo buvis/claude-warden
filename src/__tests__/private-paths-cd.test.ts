@@ -494,6 +494,8 @@ describe('privatePaths: a cd inside the chain moves the base', () => {
       ['63 cd and 4000 input redirects', () => `${cds(63)} && cat ${list(4000, i => `< n${i}`)}`],
       ['63 cd and a probe body of 4000 names', () => `${cds(63)} && ${probe(`cat ${names(4000)}`)}`],
       ['one path of 50000 parts', () => `cat ${deep(50_000)}`],
+      ['63 cd and 4000 write redirects', () => `${cds(63)} && echo hi ${list(4000, i => `> n${i}`)}`],
+      ['63 cd and 4000 inline flag values', () => `${cds(63)} && cat ${list(4000, i => `--f=n${i}`)}`],
     ];
 
     it('tells a private read from an outside one by cwd, env and config', () => {
@@ -563,6 +565,46 @@ describe('privatePaths: a cd inside the chain moves the base', () => {
       expectKind(list(10, () => probe(body), ' && '), 'limit');
     }, SLOW);
 
+    it('sums plain commands, substitutions and probe bodies into one budget', () => {
+      // 4 + 3 + 3 bodies: no group passes the budget alone, only their sum does.
+      const body = `cat ${names(2000)}`;
+      const plain = list(4, () => body, ' && ');
+      const substituted = `echo ${list(3, () => `$(${body})`)}`;
+      const probed = list(3, () => probe(body), ' && ');
+      expectKind(`${plain} && ${substituted} && ${probed}`, 'limit');
+    }, SLOW);
+
+    it('keeps the budget across nesting levels and sets no depth limit with roots', () => {
+      const body = `cat ${names(2000)}`;
+      for (const inner of [body, probe(body)]) {
+        expectKind(`echo $(echo $(${inner}))`, 'none');
+        expectKind(`echo ${list(10, () => `$(echo $(${inner}))`)}`, 'limit');
+      }
+      expectKind(nested(17), 'none');
+    }, SLOW);
+
+    it('limits the parts of a path in a flag value, a write redirect and a command name', () => {
+      for (const pre of ['cat --file=', 'echo hi > ', './']) {
+        expectKind(`${pre}${deep(1000)}`, 'none');
+        expectKind(`${pre}${deep(1025)}`, 'limit');
+      }
+    });
+
+    it('limits the target length of every directory change form', () => {
+      const long = (parts: number) => list(parts, () => 'x'.repeat(250), '/');
+      for (const pre of ['cd -P', 'cd --', 'pushd']) {
+        expectKind(`${pre} ${long(15)} && echo hi`, 'none');
+        expectKind(`${pre} ${long(17)} && echo hi`, 'limit');
+      }
+    });
+
+    it('gives touch for a probe body after any unknown directory without roots', () => {
+      for (const pre of ['cd -', 'popd', 'cd $UNSET_VAR', 'cd - && echo hi', 'cd `x` && echo hi']) {
+        expectCommandOnly(`${pre} && ${probe('ls')}`, 'touch');
+      }
+      expectCommandOnly(`cd sub && echo hi && ${probe('ls')}`, 'none');
+    });
+
     it('gives touch only when the private read comes before the budget ends', () => {
       const flood = `cat ${names(20_000)}`;
       expectKind(`cat ~/bim/secret.md && ${flood}`, 'touch');
@@ -596,24 +638,36 @@ describe('privatePaths: a cd inside the chain moves the base', () => {
       const rooted = () => fx.config;
       const commandOnly = () => fx.commandOnly;
 
-      // A kind is given only where the limits decide it; otherwise the row
-      // pins the time alone.
-      const rows: [string, () => string, () => PrivatePathsConfig, PrivateHitKind?][] = [
+      // The private read after the load: the row may stop at a limit or reach
+      // the read, but an implementation that skips the load as 'none' fails.
+      const read = 'cat ~/bim/secret.md';
+      const readRoot = 'cat ~/root7/secret.md';
+
+      const rows: [string, () => string, () => PrivatePathsConfig, PrivateHitKind | 'not none'][] = [
         ['a 901 KB path of many parts', () => `cat ${deep(450_500)}`, rooted, 'limit'],
-        ['a 901 KB path of one part', () => `cat ${'x'.repeat(901_000)}`, rooted],
+        ['a 901 KB path of one part', () => `cat ${'x'.repeat(901_000)} && ${read}`, rooted, 'not none'],
         ['cd $a with a value past the cd limit',
           () => `a=${'x'.repeat(100_000)} && ${list(3000, () => 'cd $a', ' && ')}`, rooted, 'limit'],
         ['cd $a with a long value under the cd limit',
-          () => `a=/${'x'.repeat(4000)} && ${list(3000, () => 'cd $a', ' && ')}`, rooted],
-        ['5000 relative command names', () => list(5000, i => `./x${i}`, '; '), rooted],
-        ['fd -C with 15000 private roots', () => `fd -C ${fx.absOutside} x`, manyRoots],
-        ['a probed fd -C with 15000 private roots', () => probe(`fd -C ${fx.absOutside} x`), manyRoots],
-        ['fd -C with 15000 search roots', fdMany, rooted],
-        ['a probed fd -C with 15000 search roots', () => probe(fdMany()), rooted],
-        ['63 long cds', () => `${list(63, longCd, ' && ')} && cat notes.txt`, rooted],
+          () => `a=/${'x'.repeat(4000)} && ${list(3000, () => 'cd $a', ' && ')} && ${read}`, rooted, 'not none'],
+        ['5000 relative command names', () => `${list(5000, i => `./x${i}`, '; ')}; ${read}`, rooted, 'not none'],
+        ['40000 ls before a private read', () => `${list(40_000, () => 'ls', '; ')}; ${read}`, rooted, 'not none'],
+        ['fd -C with 15000 private roots',
+          () => `fd -C ${fx.absOutside} x && ${readRoot}`, manyRoots, 'not none'],
+        ['a probed fd -C with 15000 private roots',
+          () => probe(`fd -C ${fx.absOutside} x && ${readRoot}`), manyRoots, 'not none'],
+        ['a private read among 15000 roots', () => readRoot, manyRoots, 'not none'],
+        ['a probed private read among 15000 roots', () => probe(readRoot), manyRoots, 'not none'],
+        ['an outside read among 15000 roots', () => 'cat ~/root7x/secret.md', manyRoots, 'none'],
+        ['4000 names among 15000 roots', () => `cat ${names(4000)} && ${readRoot}`, manyRoots, 'not none'],
+        ['fd -C with 15000 search roots', () => `${fdMany()} && ${read}`, rooted, 'not none'],
+        ['a probed fd -C with 15000 search roots',
+          () => probe(`${fdMany()} && ${read}`), rooted, 'not none'],
+        ['63 long cds', () => `${list(63, longCd, ' && ')} && ${read}`, rooted, 'not none'],
         ['a 1000-part cd with 250 substitutions',
-          () => `cd ${deep(1000)} && echo ${list(250, () => '$(cat x)')}`, rooted],
-        ['110000 assignments', () => `${list(110_000, i => `v${i}=1`, ' && ')} && cat notes.txt`, rooted],
+          () => `cd ${deep(1000)} && echo ${list(250, () => '$(cat x)')} && ${read}`, rooted, 'not none'],
+        ['110000 assignments',
+          () => `${list(110_000, i => `v${i}=1`, ' && ')} && ${read}`, rooted, 'not none'],
         ['3000 cd without roots', () => list(3000, () => 'cd a', ' && '), commandOnly, 'none'],
         ['200 nested substitutions without roots', () => nested(200), commandOnly, 'limit'],
       ];
@@ -625,7 +679,8 @@ describe('privatePaths: a cd inside the chain moves the base', () => {
         const start = performance.now();
         const actual = privateHitKind(parsed, fx.project, config, fx.env);
         expect(performance.now() - start).toBeLessThan(2000);
-        if (kind) expect(actual).toBe(kind);
+        if (kind === 'not none') expect(['touch', 'limit']).toContain(actual);
+        else expect(actual).toBe(kind);
       }, SLOW);
     });
   });
