@@ -20,6 +20,9 @@ import type { WardenConfig } from '../types';
  */
 const HOOK_BIN = resolve(__dirname, '../../dist/index.cjs');
 const REAL_TMP = realpathSync('/tmp');
+// On Linux tmpdir() is /tmp. A fixture HOME below it makes the root floor drop
+// /tmp itself, so the fixtures must sit outside that root.
+const FIXTURE_PARENT = `${realpathSync(tmpdir())}/`.startsWith(`${REAL_TMP}/`) ? '/var/tmp' : tmpdir();
 
 let base: string;
 let repo: string;
@@ -28,7 +31,7 @@ let home: string;
 let outside: string;
 
 beforeEach(() => {
-  base = realpathSync(mkdtempSync(join(tmpdir(), 'warden-write-scope-')));
+  base = realpathSync(mkdtempSync(join(FIXTURE_PARENT, 'warden-write-scope-')));
   repo = join(base, 'repo');
   mkdirSync(join(repo, 'docs', 'dev', 'project-management', 'autopilot'), { recursive: true });
   mkdirSync(join(repo, 'src'));
