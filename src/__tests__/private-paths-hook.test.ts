@@ -429,7 +429,7 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
       { mode: 'attended', input: {}, env: {}, decision: 'ask', code: 0, host: 'claude' },
       { mode: 'WARDEN_UNATTENDED=true', input: {}, env: { WARDEN_UNATTENDED: 'true' }, decision: 'deny', code: 2, host: 'claude' },
       { mode: 'codex', input: { turn_id: 'turn-1' }, env: {}, decision: 'deny', code: 2, host: 'codex' },
-      { mode: 'bypassPermissions', input: { permission_mode: 'bypassPermissions' }, env: {}, decision: 'deny', code: 2, host: 'claude' },
+      { mode: 'bypassPermissions', input: { permission_mode: 'bypassPermissions' as const }, env: {}, decision: 'deny', code: 2, host: 'claude' },
       { mode: 'WARDEN_YOLO=1', input: {}, env: { WARDEN_YOLO: '1' }, decision: 'ask', code: 0, host: 'claude' },
     ])('answers a short limit command like a private hit: $mode', ({ input, env, decision, code, host }) => {
       const run = (command: string) => {

@@ -12,7 +12,7 @@ import { writeStdout } from './stdout';
 import { writeScopeState, writeScopeDeny, DISARM_LINE } from './write-scope';
 import { parseCommand } from './parser';
 import { finalizeDecision, isUnattended } from './post-decision';
-import { toolPrivateHit, commandPrivateHit, privateDecision } from './private-paths';
+import { toolPrivateHit, privateHitKind, privateDecision } from './private-paths';
 import type { PrivatePathsConfig } from './private-paths';
 import type { ConfigWarning, HookInput, HookOutput, WardenConfig } from './types';
 
@@ -56,12 +56,14 @@ function tooDeepDenyReason(command: string): string {
 // Emits the ask/deny decision for a private-path hit and exits. Pulled out
 // of main() to keep it under the line-count limit - main() had grown ~75
 // lines with this inline. A forcedReason (the check itself failed) skips
-// privateDecision and always denies with that reason.
+// privateDecision and always denies with that reason. `limit` changes only the
+// reason text: the command had too many paths to check.
 function emitPrivateDecision(
   config: WardenConfig,
   input: HookInput,
   host: 'claude' | 'codex',
   forcedReason?: string,
+  limit?: boolean,
 ): never {
   const toolName = input.tool_name ?? '';
   let decision: 'ask' | 'deny';
@@ -81,7 +83,9 @@ function emitPrivateDecision(
     call: input.tool_use_id ?? null,
     decision,
   });
-  const reason = forcedReason ?? `[warden] private-path: ${toolName} touches a private root`;
+  const reason = forcedReason ?? (limit
+    ? '[warden] private-path: too many paths to check against the private roots'
+    : `[warden] private-path: ${toolName} touches a private root`);
   if (decision === 'deny') {
     if (config.notifyOnDeny) {
       sendNotification('Claude Warden', `Private path: ${input.tool_name}`, config);
@@ -177,6 +181,7 @@ async function main() {
   // Present only on a Codex payload; its presence is the host discriminator.
   const host: 'claude' | 'codex' = 'turn_id' in input ? 'codex' : 'claude';
   let privateHit = false;
+  let limitHit = false;
 
   if (input.tool_name === 'Bash' && typeof command === 'string' && command) {
     // Autopilot write-scope fence (write-scope.ts), FIRST — ahead of
@@ -202,7 +207,7 @@ async function main() {
 
     // Private-paths gate, after write-scope and before bypassPermissions /
     // WARDEN_YOLO / yolo-command / the rules pipeline below.
-    // `commandPrivateHit` has its own no-op fast path (no roots/commands
+    // `privateHitKind` has its own no-op fast path (no roots/commands
     // configured) ahead of its own parseError fail-closed check - a
     // caller-side parseError pre-check here would short-circuit past that
     // fast path and flag every unparseable command even with privatePaths
@@ -235,7 +240,9 @@ async function main() {
     }
 
     try {
-      privateHit = commandPrivateHit(parsed, input.cwd, config.privatePaths ?? EMPTY_PRIVATE_PATHS, process.env);
+      const kind = privateHitKind(parsed, input.cwd, config.privatePaths ?? EMPTY_PRIVATE_PATHS, process.env);
+      privateHit = kind !== 'none';
+      limitHit = kind === 'limit';
     } catch (err) {
       failPrivateCheck(config, input, host, err);
     }
@@ -255,7 +262,7 @@ async function main() {
     }
   }
 
-  if (privateHit) emitPrivateDecision(config, input, host);
+  if (privateHit) emitPrivateDecision(config, input, host, undefined, limitHit);
 
   if (input.tool_name !== 'Bash') {
     process.exit(0);

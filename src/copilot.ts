@@ -3,7 +3,7 @@ import { loadConfig } from './rules';
 import { readStdin } from './stdin';
 import { writeStdout } from './stdout';
 import { parseCommand } from './parser';
-import { commandPrivateHit, privateDecision } from './private-paths';
+import { privateHitKind, privateDecision } from './private-paths';
 import type { PrivatePathsConfig } from './private-paths';
 import { logDecision, logPrivateDecision } from './audit';
 import { finalizeDecision } from './post-decision';
@@ -84,10 +84,10 @@ async function main() {
   const config = loadConfig(input.cwd);
 
   const parsed = parseCommand(command);
-  // commandPrivateHit has its own no-op fast path ahead of its own
+  // privateHitKind has its own no-op fast path ahead of its own
   // parseError fail-closed check - see src/index.ts for the full rationale.
-  const privateHit = commandPrivateHit(parsed, input.cwd, config.privatePaths ?? EMPTY_PRIVATE_PATHS, process.env);
-  if (privateHit) {
+  const kind = privateHitKind(parsed, input.cwd, config.privatePaths ?? EMPTY_PRIVATE_PATHS, process.env);
+  if (kind !== 'none') {
     const decision = privateDecision('copilot', process.env);
     logPrivateDecision(config, {
       sid: 'copilot',
@@ -96,7 +96,9 @@ async function main() {
       call: null,
       decision,
     });
-    output(decision, '[warden] private-path: bash touches a private root');
+    output(decision, kind === 'limit'
+      ? '[warden] private-path: too many paths to check against the private roots'
+      : '[warden] private-path: bash touches a private root');
     process.exit(0);
   }
 
