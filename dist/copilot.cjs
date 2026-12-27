@@ -11328,7 +11328,13 @@ function scanWordPart(part, result) {
       break;
     case "DoubleQuoted":
     case "LocaleString":
-      for (const child of part.parts) scanWordPart(child, result);
+      for (const child of part.parts) {
+        scanWordPart(child, result);
+        if (child.type === "CommandExpansion" && child.text.startsWith("`")) {
+          result.quotedBacktickCommands ??= [];
+          result.quotedBacktickCommands.push(extractExpansionCommand(child.text));
+        }
+      }
       break;
     case "ParameterExpansion":
       if (part.operand) collectExpansionsFromWord(part.operand, result);
@@ -11565,6 +11571,10 @@ function walkNode(node, result) {
           }
           if (innerResult.hasSubshell) result.hasSubshell = true;
           result.subshellCommands.push(...innerResult.subshellCommands);
+          if (innerResult.quotedBacktickCommands) {
+            result.quotedBacktickCommands ??= [];
+            result.quotedBacktickCommands.push(...innerResult.quotedBacktickCommands);
+          }
           if (innerResult.incomplete) result.incomplete = true;
           if (innerResult.incompleteNodeTypes) {
             result.incompleteNodeTypes ??= [];
@@ -11781,12 +11791,15 @@ function parseCommand(input) {
     throw err;
   }
   if (ast.errors?.length) {
+    const messages = ast.errors.map((e) => e.message);
+    const unclosedQuotedBacktick = messages.includes("unterminated backtick") && messages.includes("unterminated double quote");
     return {
       commands: [],
       hasSubshell: false,
       subshellCommands: [],
       parseError: true,
-      chainAssignments: /* @__PURE__ */ new Map()
+      chainAssignments: /* @__PURE__ */ new Map(),
+      ...unclosedQuotedBacktick ? { unclosedQuotedBacktick } : {}
     };
   }
   const result = {
@@ -11830,7 +11843,8 @@ function parseCommand(input) {
     chainAssignments: result.chainAssignments,
     incomplete: result.incomplete === true,
     incompleteNodeTypes: result.incompleteNodeTypes,
-    ...result.tooDeep ? { tooDeep: true } : {}
+    ...result.tooDeep ? { tooDeep: true } : {},
+    ...result.quotedBacktickCommands ? { quotedBacktickCommands: result.quotedBacktickCommands } : {}
   };
 }
 
@@ -12296,6 +12310,11 @@ var DEFAULT_CONFIG = {
       "unset",
       "sleep",
       "wait",
+      // Control-flow builtins: they only end a loop, a function or the shell itself
+      "break",
+      "continue",
+      "exit",
+      "return",
       "md5",
       "md5sum",
       "sha256sum",
@@ -16008,7 +16027,13 @@ function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false)
     return { decision: "ask", reason: "too many nested commands", rawReason: "too many nested commands", details: [] };
   }
   if (parsed.parseError) {
-    return { decision: "ask", reason: "unparseable command", rawReason: "unparseable command", details: [] };
+    return {
+      decision: "ask",
+      reason: "unparseable command",
+      rawReason: "unparseable command",
+      details: [],
+      ...parsed.unclosedQuotedBacktick && { quotedBacktick: true }
+    };
   }
   if (parsed.incomplete) {
     const types = parsed.incompleteNodeTypes;
@@ -16026,12 +16051,14 @@ function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false)
     for (const subCmd of parsed.subshellCommands) {
       const subParsed = parseCommand(subCmd);
       const subResult = evaluate(subParsed, config, depth + 1, cwd, pathTampered);
+      const quotedBacktick = subResult.quotedBacktick || parsed.quotedBacktickCommands?.includes(subCmd);
       if (subResult.decision === "deny") {
         return {
           decision: "deny",
           reason: `Subshell command: ${subResult.reason}`,
           rawReason: `Subshell command: ${subResult.rawReason}`,
           details: subResult.details,
+          ...quotedBacktick && { quotedBacktick },
           ...subResult.fromProjectConfig && { fromProjectConfig: true }
         };
       }
@@ -16041,6 +16068,7 @@ function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false)
           reason: `Subshell command: ${subResult.reason}`,
           rawReason: `Subshell command: ${subResult.rawReason}`,
           details: subResult.details,
+          ...quotedBacktick && { quotedBacktick },
           ...subResult.fromProjectConfig && { fromProjectConfig: true }
         };
       }
@@ -16591,7 +16619,11 @@ function rotateIfNeeded(logPath) {
 function isUnattended(env) {
   return env.WARDEN_UNATTENDED === "true" || env.WARDEN_UNATTENDED === "1";
 }
+var QUOTED_BACKTICK_REASON = "backticks inside double quotes: bash runs that text as a command. For literal backticks use single quotes, or write \\` inside the double quotes. To run a command use $(...).";
 function finalizeDecision(result, env) {
+  if (result.quotedBacktick && result.decision !== "allow") {
+    return { decision: "deny", reason: QUOTED_BACKTICK_REASON, rawReason: QUOTED_BACKTICK_REASON, details: [] };
+  }
   if (result.decision === "ask" && isUnattended(env)) {
     return {
       ...result,
