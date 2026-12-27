@@ -111,6 +111,25 @@ describe('write fence: the same word in a different context', () => {
     expect(twice(outA, inB)).toContain(outA);
   });
 
+  it('refuses an outside first value of a variable that gets two more values', () => {
+    const thrice = (first: string) => breach(
+      `X=${first}; echo a > $X; X=${join(repo, 'b')}; echo b > $X; X=${join(repo, 'c')}; echo c > $X`,
+    );
+    expect(thrice(join(repo, 'a'))).toBeNull();
+    expect(thrice(join(outside, 'a'))).toContain(join(outside, 'a'));
+  });
+
+  it('judges a target with two variables again when only one of them changes', () => {
+    const twice = (second: string) => breach(`D=${repo}; F=a; echo a > $D/$F; F=${second}; echo b > $D/$F`);
+    expect(twice('src/x')).toBeNull();
+    expect(twice('../other-repo/x')).toContain(join(outside, 'x'));
+  });
+
+  it('refuses a relative target after a cd to an unknown directory', () => {
+    expect(breach('echo a > f; echo b > f')).toBeNull();
+    expect(breach('echo a > f; cd -; echo b > f')).toMatch(/cannot resolve/i);
+  });
+
   it('refuses an inherited value that holds a variable reference', () => {
     expect(breach('echo a > $X', repo, { X: join(repo, 'f') })).toBeNull();
     expect(breach('echo a > $X', repo, { X: join(outside, 'f') })).toContain(join(outside, 'f'));
@@ -159,6 +178,49 @@ describe('write fence: a link chain that branches at each level', () => {
     const run = timed(() => privateHitKind(parsed, repo, config!, env));
     expect(run.elapsed).toBeLessThan(LIMIT_MS);
   }, HEAVY_TIMEOUT);
+});
+
+/** n0 -> n1 -> ... with `count` links, the last one to `end`. Returns the path of n0. */
+function linkChain(count: number, end: string): string {
+  for (let i = 0; i < count; i++) symlinkSync(i === count - 1 ? end : `n${i + 1}`, join(repo, `n${i}`));
+  return join(repo, 'n0');
+}
+
+describe('write fence: the limit of 40 links', () => {
+  it('starts a new link count for each target', () => {
+    symlinkSync('.', join(repo, 'a'));
+    symlinkSync(outside, join(repo, 'esc'));
+    const inside = Array.from({ length: 45 }, (_, i) => `echo x > a/f${i}`).join('; ');
+    expect(breach(inside)).toBeNull();
+    expect(breach(`${inside}; echo x > esc/f`)).toContain(join(outside, 'f'));
+  });
+
+  it('refuses a chain of 20 links that ends outside the roots', () => {
+    linkChain(20, join(outside, 'f'));
+    expect(breach('echo a > n0')).not.toBeNull();
+  });
+
+  it('accepts a chain of 20 links that ends inside the roots', () => {
+    linkChain(20, join(repo, 'src', 'f'));
+    expect(breach('echo a > n0')).toBeNull();
+  });
+
+  it.each([
+    ['an existing', true],
+    ['a dangling', false],
+  ])('follows exactly 40 links to %s end', (_label, exists) => {
+    const end = join(outside, 'end.txt');
+    if (exists) writeFileSync(end, '');
+    const links = { followed: 0 };
+    expect(realpathLenient(linkChain(40, end), links)).toBe(end);
+    expect(links.followed).toBe(40);
+  });
+
+  it('gives the path itself for a dangling chain of 41 links', () => {
+    const start = linkChain(41, join(outside, 'end.txt'));
+    expect(realpathLenient(start)).toBe(start);
+    expect(realpathLenient(start, { followed: 0 })).toBe(start);
+  });
 });
 
 describe('realpathLenient: links that still resolve', () => {

@@ -92,6 +92,19 @@ describe('parser copies: the redirect cap', () => {
     expect(outcome(parseCommand(group(128, 127, 'a >g >h')))).toEqual(REFUSED);
   });
 
+  it('puts own read redirects first and keeps own writes under an outer read', () => {
+    const redirects = (input: string) =>
+      parseCommand(input).commands.map(c => [c.command, c.readRedirects, c.writeRedirects]);
+    expect(redirects('{ a; b <g; } < f')).toEqual([
+      ['a', ['f'], undefined],
+      ['b', ['g', 'f'], undefined],
+    ]);
+    expect(redirects('{ a >out; b; } < f')).toEqual([
+      ['a', ['f'], ['out']],
+      ['b', ['f'], undefined],
+    ]);
+  });
+
   it('parses 10000 commands under one redirect in order, own redirects first', () => {
     const own = (i: number) => (i % 10 === 9 ? [`own${i}`] : []);
     const inner = Array.from({ length: 10000 }, (_, i) => [`c${i}`, ...own(i).map(t => `>${t}`)].join(' '));
@@ -121,7 +134,7 @@ describe('parser copies: variable prefixes of a shell wrapper', () => {
     expect(accepted.parseError).toBe(false);
     expect(accepted.tooDeep).toBeUndefined();
     expect(accepted.commands.at(-1)?.envPrefixes).toEqual(names(128, 'P'));
-    expect(parseCommand(wrapped(129)).tooDeep).toBe(true);
+    expect(outcome(parseCommand(wrapped(129)))).toEqual(REFUSED);
   });
 
   it('counts the prefixes that the inner commands already have', () => {
@@ -131,7 +144,24 @@ describe('parser copies: variable prefixes of a shell wrapper', () => {
     expect(accepted.parseError).toBe(false);
     expect(accepted.tooDeep).toBeUndefined();
     expect(accepted.commands.at(-1)?.envPrefixes).toEqual(['W=1', ...names(127, 'X')]);
-    expect(parseCommand(wrapped(129)).tooDeep).toBe(true);
+    expect(outcome(parseCommand(wrapped(129)))).toEqual(REFUSED);
+  });
+
+  it('refuses two wrappers whose prefix copies pass the cap only together', () => {
+    const wrapper = `${names(100, 'P').join(' ')} sh -c "${repeat(100, 'a;')}"`;
+    const alone = parseCommand(wrapper);
+    expect(alone.parseError).toBe(false);
+    expect(alone.tooDeep).toBeUndefined();
+    expect(outcome(parseCommand(`${wrapper}; ${wrapper}`))).toEqual(REFUSED);
+  });
+
+  it('adds prefix copies to the counter that the caller passes', () => {
+    const copies = { used: CAP - 2 };
+    const accepted = parseCommand('A=1 sh -c "a; b"', copies);
+    expect(accepted.parseError).toBe(false);
+    expect(accepted.tooDeep).toBeUndefined();
+    expect(copies.used).toBe(CAP);
+    expect(outcome(parseCommand('A=1 sh -c "a; b"', { used: CAP - 1 }))).toEqual(REFUSED);
   });
 });
 
@@ -154,7 +184,14 @@ describe('parser copies: one count for all shell bodies', () => {
     const both = parseCommand(`${body}; ${body}`);
     expect(both.parseError).toBe(false);
     expect(both.tooDeep).toBe(true);
-    expect(both.commands.map(c => c.command)).toContain('sh');
+    expect(both.commands.map(c => c.command)).toEqual([...Array(100).fill('a'), 'sh']);
+  });
+
+  it('keeps the commands before a refused body', () => {
+    const result = parseCommand(`sudo reboot; sh -c "${tooMany}"`);
+    expect(result.parseError).toBe(false);
+    expect(result.tooDeep).toBe(true);
+    expect(result.commands.map(c => c.command)).toEqual(['sudo', 'sh']);
   });
 
   it('refuses a small copy after a refused body', () => {
@@ -184,6 +221,7 @@ describe('parser copies: a counter passed by the caller', () => {
     ['sh -c "a; b"', 0],
     ['{ a; b; } > f', 2],
     ['{ a; b >g; } > f', 3],
+    ['{ a; b <g; } < f', 3],
     ['{ a; b; } > f < g', 4],
     ['{ { a; } > f; } > g', 3],
     ['sh -c "{ a; b; } > f"', 2],
