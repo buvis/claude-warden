@@ -3,7 +3,7 @@ import { loadConfig } from './rules';
 import { readStdin } from './stdin';
 import { writeStdout } from './stdout';
 import { parseCommand } from './parser';
-import { privateHitKind, privateDecision } from './private-paths';
+import { privateHitKind, privateDecision, LIMIT_REASON } from './private-paths';
 import type { PrivatePathsConfig } from './private-paths';
 import { logDecision, logPrivateDecision } from './audit';
 import { finalizeDecision } from './post-decision';
@@ -97,7 +97,7 @@ async function main() {
       decision,
     });
     output(decision, kind === 'limit'
-      ? '[warden] private-path: too many paths to check against the private roots'
+      ? LIMIT_REASON
       : '[warden] private-path: bash touches a private root');
     process.exit(0);
   }

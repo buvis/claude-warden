@@ -34,7 +34,10 @@ const MAX_TARGET = 4096;
 // Without roots nothing is charged, so only the nesting of bodies is bounded.
 const MAX_BODY_DEPTH = 16;
 
-/** 'touch': reaches a private root or rule. 'limit': too much work to tell, so it fails closed. */
+/** The hook reason for a 'limit' hit. */
+export const LIMIT_REASON = '[warden] private-path: too many paths to check against the private roots';
+
+/** 'touch': reaches a private root or rule.'limit': too much work to tell, so it fails closed. */
 export type PrivateHitKind = 'none' | 'touch' | 'limit';
 
 /** Work done so far, plus the summed parts and characters of all `cd` targets. */

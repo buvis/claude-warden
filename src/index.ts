@@ -12,7 +12,7 @@ import { writeStdout } from './stdout';
 import { writeScopeState, writeScopeDeny, DISARM_LINE } from './write-scope';
 import { parseCommand } from './parser';
 import { finalizeDecision, isUnattended } from './post-decision';
-import { toolPrivateHit, privateHitKind, privateDecision } from './private-paths';
+import { toolPrivateHit, privateHitKind, privateDecision, LIMIT_REASON } from './private-paths';
 import type { PrivatePathsConfig } from './private-paths';
 import type { ConfigWarning, HookInput, HookOutput, WardenConfig } from './types';
 
@@ -84,8 +84,8 @@ function emitPrivateDecision(
     decision,
   });
   const reason = forcedReason ?? (limit
-    ? '[warden] private-path: too many paths to check against the private roots'
-    : `[warden] private-path: ${toolName} touches a private root`);
+    ? LIMIT_REASON
+    :`[warden] private-path: ${toolName} touches a private root`);
   if (decision === 'deny') {
     if (config.notifyOnDeny) {
       sendNotification('Claude Warden', `Private path: ${input.tool_name}`, config);
