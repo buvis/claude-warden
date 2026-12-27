@@ -3,7 +3,7 @@ import { execFileSync } from 'child_process';
 import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
-import { parseCommand, walkNode, type WalkResult } from '../parser';
+import { parseCommand, probeShellText, walkNode, type WalkResult } from '../parser';
 
 describe('parseCommand', () => {
   it('parses a simple command', () => {
@@ -1085,6 +1085,82 @@ describe('sh -c envPrefixes propagation', () => {
     const node = result.commands.find(c => c.command === 'node');
     expect(node).toBeDefined();
     expect(node!.envPrefixes).toContain('LD_PRELOAD=/a.so');
+  });
+});
+
+describe('subshellIndexes', () => {
+  it.each([
+    ['cd a && echo $(x)', ['x'], [1]],
+    ['echo $(x) $(y) && echo $(z)', ['x', 'y', 'z'], [0, 0, 1]],
+    ['ls; pwd; echo `x`; date', ['x'], [2]],
+  ])('points each substitution at the command that owns it: %s', (cmd, texts, indexes) => {
+    const result = parseCommand(cmd);
+    expect(result.subshellCommands).toEqual(texts);
+    expect(result.subshellIndexes).toEqual(indexes);
+  });
+
+  it.each([
+    ['cd a; v=$(x)', 1, [1]],
+    ['v=$(x)', 0, [0]],
+    ['cd a; ls; v=$(x)', 2, [2]],
+  ])('gives a trailing assignment substitution the command count: %s', (cmd, count, indexes) => {
+    const result = parseCommand(cmd);
+    expect(result.commands).toHaveLength(count);
+    expect(result.subshellCommands).toEqual(['x']);
+    expect(result.subshellIndexes).toEqual(indexes);
+  });
+
+  it.each([
+    ["ls && sh -c 'cd a && echo $(x)'", ['x'], [2]],
+    ["sh -c 'cd a && echo $(x)'", ['x'], [1]],
+    ["echo $(x) && bash -c 'cd a && echo $(y)' && echo $(z)", ['x', 'y', 'z'], [0, 2, 3]],
+  ])('shifts the indexes of a merged shell -c body: %s', (cmd, texts, indexes) => {
+    const result = parseCommand(cmd);
+    expect(result.subshellCommands).toEqual(texts);
+    expect(result.subshellIndexes).toEqual(indexes);
+  });
+
+  it.each([
+    ["A=1 sh -c 'v=$(sudo ls)'", ['sh'], ['sudo ls'], [0]],
+    ["ls && B=2 bash -c 'v=$(date); w=$(id)'", ['ls', 'bash'], ['date', 'id'], [1, 1]],
+  ])('keeps the inner substitutions when only the shell wrapper remains: %s', (cmd, names, texts, indexes) => {
+    const result = parseCommand(cmd);
+    expect(result.commands.map(c => c.command)).toEqual(names);
+    expect(result.hasSubshell).toBe(true);
+    expect(result.subshellCommands).toEqual(texts);
+    expect(result.subshellIndexes).toEqual(indexes);
+  });
+
+  it.each(['', 'cd a && ls', "echo '$(x)'", "A=1 sh -c 'v=1'"])('records no owner without a substitution: "%s"', (cmd) => {
+    const result = parseCommand(cmd);
+    expect(result.hasSubshell).toBe(false);
+    expect(result.subshellCommands).toEqual([]);
+    expect(result.subshellIndexes ?? []).toEqual([]);
+  });
+});
+
+describe('probeShellText', () => {
+  it.each([
+    ['warden probe 5 sh -c "cd a && ls"', 'cd a && ls'],
+    ["warden probe 30 bash -c 'v=$(sudo ls)'", 'v=$(sudo ls)'],
+  ])('returns the -c string of %s', (cmd, text) => {
+    expect(probeShellText(parseCommand(cmd).commands[0])).toBe(text);
+  });
+
+  it.each([
+    'warden probe 5',
+    'warden probe 5 sleep 3',
+    'warden probe 5 sh script.sh',
+    'warden probe 5 sh -c',
+    'warden probe 5 python3 -c "ls"',
+    'warden probe 5 notsh -c "ls"',
+    'warden probes 5 sh -c "ls"',
+    'warden eval sh -c "ls"',
+    'mywarden probe 5 sh -c "ls"',
+    'echo warden probe 5 sh -c "ls"',
+    'ls',
+  ])('returns undefined for %s', (cmd) => {
+    expect(probeShellText(parseCommand(cmd).commands[0])).toBeUndefined();
   });
 });
 

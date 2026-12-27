@@ -3216,6 +3216,19 @@ describe('dangerous env prefix on empty-body shell -c wrapper', () => {
     expect(r.decision).toBe('allow');
   });
 
+  it.each([
+    "A=1 sh -c 'v=$(sudo ls)'",
+    "ls && B=2 bash -c 'v=$(date); w=$(sudo reboot)'",
+  ])('denies a denied command substituted in an assignment-only body: %s', (cmd) => {
+    const r = eval_(cmd);
+    expect(r.decision).toBe('deny');
+    expect(r.reason).toContain('sudo');
+  });
+
+  it('does not deny a safe command substituted in an assignment-only body', () => {
+    expect(eval_("A=1 sh -c 'v=$(date)'").decision).not.toBe('deny');
+  });
+
   it('asks and names BASH_ENV for non-empty-body sh -c carrying BASH_ENV', () => {
     const r = eval_('BASH_ENV=/tmp/evil sh -c true');
     expect(r.decision).toBe('ask');
