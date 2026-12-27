@@ -10,8 +10,6 @@
 
 ### Fixed
 
-- **evaluator**: a search like ``rg "a|`review`"`` no longer prompts; bash runs backticks inside double quotes, so the hook refuses at once and tells the agent how to quote them
-- **defaults**: allow `break`, `continue`, `exit` and `return`, so a polling loop that ends with one no longer asks
 - **cli**: eval, validate and diagnose now reject --cwd without a value, as suggest does
 - **cli**: correct the suggest exit codes in --help
 - **suggest**: print the audit log path that was read, and correct review-decisions, which pointed at an ignored project auditPath
@@ -75,6 +73,13 @@
 - **evaluator**: a user's own matching `allow` argPattern exception now survives a same-command project `ask`/`deny` pattern (previously the project pattern could fall back to the rule's `default` and discard the user's exception outright)
 - **audit**: bound the size of one audit line and rotate the log under a lock, so parallel hooks no longer lose the history
 - **private-paths**: an absolute Glob pattern that does not reach a private root no longer asks because the session cwd is above one
+
+## [0.14.3] - 2026-12-27
+
+### Fixed
+
+- **evaluator**: a search like ``rg "a|`review`"`` no longer prompts; bash runs backticks inside double quotes, so the hook refuses at once and tells the agent how to quote them
+- **defaults**: allow `break`, `continue`, `exit` and `return`, so a polling loop that ends with one no longer asks
 
 ## [0.14.2] - 2026-12-10
 
