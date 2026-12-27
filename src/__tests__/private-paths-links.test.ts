@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { chmodSync, mkdirSync,mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { parseCommand } from '../parser';
@@ -159,6 +159,75 @@ describe('privatePaths: a tool path through 15 links to deep directories', () =>
     const file_path = join(dir, viaDeep, last, 'secret.txt');
     expect(timed(() => toolPrivateHit('Read', { file_path }, dir, fx.config, fx.env))).toBe(expected);
   }, SLOW);
+});
+
+describe('privatePaths: many working links with long targets', () => {
+  let dir: string;
+  beforeAll(() => {
+    dir = makeDir('working');
+    const target = Array(320).fill('d').join('/');
+    mkdirSync(join(dir, target), { recursive: true });
+    for (let i = 0; i < 600; i++) symlinkSync(target, join(dir, `w${i}`));
+  });
+
+  it('gives limit for 600 links, because every followed link is charged', () => {
+    // One operand costs at least 1 + (1 + 320 / 16 + 320 * 639 / 16384) = 34 units,
+    // so 482 links already pass the 16384 units.
+    expect(timedKind(`cat ${list(600, i => `w${i}`)}`, dir)).toBe('limit');
+  }, SLOW);
+
+  it('gives none for a few of the same links', () => {
+    expect(timedKind(`cat ${list(5, i => `w${i}`)}`, dir)).toBe('none');
+  }, SLOW);
+});
+
+describe('privatePaths: a search through a link to a directory above the root', () => {
+  it('judges the directory that the link leads to', () => {
+    const dir = makeDir('above');
+    symlinkSync(fx.home, join(dir, 'up'));
+    symlinkSync(join(fx.home, 'vaultx'), join(dir, 'side'));
+    expect(timedKind('rg x up', dir)).toBe('touch');
+    expect(timedKind('rg x side', dir)).toBe('none');
+  });
+});
+
+describe('privatePaths: a path that cannot be judged never passes as harmless', () => {
+  let dir: string;
+  const read = (name: string) =>
+    toolPrivateHit('Read', { file_path: join(dir, name) }, dir, fx.config, fx.env);
+  beforeAll(() => {
+    dir = makeDir('fail-closed');
+    symlinkSync('b', join(dir, 'a'));
+    symlinkSync('a', join(dir, 'b'));
+    symlinkSync('missing', join(dir, 'fine'));
+    mkdirSync(join(dir, 'locked'));
+  });
+
+  it('gives limit for an operand in a cycle of two links, also before a private read', () => {
+    expect(timedKind('cat a', dir)).toBe('limit');
+    expect(timedKind('cat a ~/vault/secret.txt', dir)).toBe('limit');
+    expect(timedKind('cat fine', dir)).toBe('none');
+  });
+
+  it('throws from a tool check of a cycle of two links', () => {
+    expect(() => read('a')).toThrow();
+    expect(() => read('b')).toThrow();
+    expect(read('fine')).toBe(false);
+  });
+
+  it.skipIf(process.getuid?.() === 0)('lets EACCES escape from the tool check and from the command check', () => {
+    const parsed = parseCommand('cat locked/x');
+    const kind = () => privateHitKind(parsed, dir, fx.config, fx.env);
+    expect(read('locked/x')).toBe(false);
+    expect(kind()).toBe('none');
+    chmodSync(join(dir, 'locked'), 0o000);
+    try {
+      expect(() => read('locked/x')).toThrow(/EACCES/);
+      expect(kind).toThrow(/EACCES/);
+    } finally {
+      chmodSync(join(dir, 'locked'), 0o755);
+    }
+  });
 });
 
 describe('privatePaths: find with a link to a file and a trailing slash', () => {

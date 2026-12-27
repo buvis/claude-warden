@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs';
+import {
+  chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync,
+} from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import {
@@ -183,6 +185,91 @@ describe('privatePaths: at most 40 links in one path', () => {
     // 3 levels are 1 + 2 + 4 + 8 = 15 links.
     expect(classify(branching('branch-3', 3))).toBe('outside');
   });
+
+  it('counts the same link again for every part of the path', () => {
+    const dir = makeDir('repeat-dot');
+    symlinkSync('.', join(dir, 'l'));
+    const path = (parts: number) => join(dir, ...Array<string>(parts).fill('l'));
+    expect(classify(path(40))).toBe('outside');
+    expectThrow(path(41));
+  });
+
+  it('adds the links of all parts of the path', () => {
+    const dir = makeDir('two-chains');
+    const holder = join(dir, 'holder');
+    mkdirSync(holder);
+    const outer = linkChain(linkNames(dir, 21), holder);
+    linkChain(linkNames(holder, 20), join(fx.out, 'real'));
+    expectThrow(join(outer[0], 'l0'));
+    expect(classify(join(outer[1], 'l0'))).toBe('outside');
+
+    // Each part alone is below the limit, also when it was classified before.
+    const budget = newBudget();
+    expect(classify(outer[0], budget)).toBe('outside');
+    expect(classify(join(holder, 'l0'), budget)).toBe('outside');
+    expectThrow(join(outer[0], 'l0'), budget);
+    expect(classify(join(outer[1], 'l0'), budget)).toBe('outside');
+  });
+});
+
+describe('privatePaths: which directory a link is read from', () => {
+  it('keeps two links with the same name and the same target text apart in both orders', () => {
+    const dir = makeDir('same-name');
+    const [p, q] = [join(dir, 'p'), join(dir, 'q')];
+    for (const d of [p, q]) {
+      mkdirSync(d);
+      symlinkSync('t', join(d, 'l'));
+    }
+    mkdirSync(join(p, 't'));
+    symlinkSync(fx.priv, join(q, 't'));
+    const rows: [string, string][] = [[p, 'outside'], [q, 'inside']];
+    for (const order of [rows, [...rows].reverse()]) {
+      const absolute = newBudget();
+      const relative = newBudget();
+      for (const [d, cls] of order) {
+        expect(classify(join(d, 'l'), absolute), d).toBe(cls);
+        expect(classify('l', relative, d), d).toBe(cls);
+      }
+    }
+  });
+
+  it.each([
+    ['into a root', 'real-dir-in', () => fx.priv, () => fx.privx, 'inside'],
+    ['outside every root', 'real-dir-out', () => fx.privx, () => fx.priv, 'outside'],
+  ])('reads a relative target from the real directory of the link: %s', (_name, dirName, target, decoy, cls) => {
+    const dir = makeDir(dirName);
+    mkdirSync(join(dir, 'real', 'deep'), { recursive: true });
+    symlinkSync(join('real', 'deep'), join(dir, 'alias'));
+    symlinkSync('../sib', join(dir, 'real', 'deep', 'l'));
+    symlinkSync(target(), join(dir, 'real', 'sib'));
+    // `../sib` read from the written directory `alias` would end here.
+    symlinkSync(decoy(), join(dir, 'sib'));
+    expect(classify(join(dir, 'alias', 'l'))).toBe(cls);
+  });
+
+  it('classifies a link to the parent of the root as above', () => {
+    const dir = makeDir('up');
+    symlinkSync(join(fx.base, 'home'), join(dir, 'up'));
+    symlinkSync(join(fx.out, 'real'), join(dir, 'side'));
+    expect(classify(join(dir, 'up'))).toBe('above');
+    expect(classify(join(dir, 'side'))).toBe('outside');
+  });
+});
+
+describe('privatePaths: a directory that cannot be read', () => {
+  it.skipIf(process.getuid?.() === 0)('lets EACCES escape when a link target passes through it', () => {
+    const dir = makeDir('locked-target');
+    const locked = join(dir, 'locked');
+    mkdirSync(locked);
+    symlinkSync('locked/x', join(dir, 'l'));
+    expect(classify(join(dir, 'l'))).toBe('outside');
+    chmodSync(locked, 0o000);
+    try {
+      expectThrow(join(dir, 'l'), undefined, /EACCES/);
+    } finally {
+      chmodSync(locked, 0o755);
+    }
+  });
 });
 
 describe('privatePaths: the text of a link target', () => {
@@ -234,6 +321,16 @@ describe('privatePaths: missing names and .. around links', () => {
     expect(classify(`${dir}/out/../f`)).toBe('outside');
   });
 
+  it('joins .. behind a dangling link onto the resolved target', () => {
+    const dir = makeDir('dangling-parent');
+    symlinkSync(join(fx.priv, 'missing'), join(dir, 'in'));
+    symlinkSync(join(fx.privx, 'missing'), join(dir, 'out'));
+    expect(classify(`${dir}/in/../f`)).toBe('inside');
+    expect(classify(`${dir}/out/../f`)).toBe('outside');
+    // One more `..` leaves the root again.
+    expect(classify(`${dir}/in/../../f`)).toBe('outside');
+  });
+
   it('classifies a text of 5000 characters with short parts without throwing', () => {
     const text = 'some/text '.repeat(500);
     expect(text).toHaveLength(5000);
@@ -249,6 +346,16 @@ describe('privatePaths: other names of the root', () => {
     if (!existsSync(variant)) ctx.skip();
     expect(classify(join(variant, 'f'))).toBe('inside');
     expect(classify(join(fx.base, 'home', 'PRIVX', 'f'))).toBe('outside');
+  });
+
+  it('follows a dangling link through a case variant of the root on a case-insensitive disk', ctx => {
+    const home = join(fx.base, 'home');
+    if (!existsSync(join(home, 'PRIV'))) ctx.skip();
+    const dir = makeDir('case-dangling');
+    symlinkSync(join(home, 'PRIV', 'new'), join(dir, 'in'));
+    symlinkSync(join(home, 'PRIVX', 'new'), join(dir, 'out'));
+    expect(classify(join(dir, 'in'))).toBe('inside');
+    expect(classify(join(dir, 'out'))).toBe('outside');
   });
 
   it.skipIf(process.platform !== 'darwin')('throws for a /.vol path to the root and for a link to it', () => {
@@ -279,6 +386,12 @@ describe('privatePaths: one shared budget pays for each link once', () => {
     expect(one).toBeGreaterThanOrEqual(40);
     // A second walk of the chain alone would add 40 units.
     expect(spend(names, cls) - one).toBeLessThan(40);
+  });
+
+  it('charges a working link', () => {
+    const link = join(makeDir('cost-working'), 'l');
+    symlinkSync(join(fx.out, 'real'), link);
+    expect(spend([link], 'outside')).toBeGreaterThan(0);
   });
 
   it('starts every new budget at zero', () => {
