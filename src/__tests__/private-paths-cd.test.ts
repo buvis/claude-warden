@@ -385,5 +385,82 @@ describe('privatePaths: a cd inside the chain moves the base', () => {
       expect(bases(`D=${fx.bim} && cd $D && ls`)).toEqual([null, fx.bim]);
       expect(bases(`D=${fx.other} && cd $D && ls`)).toEqual([null, fx.other]);
     });
+
+    // None of these chains needs its start directory, so only the first entry
+    // may differ between a known start and an unknown one. Every known-start
+    // row is checked first.
+    const expectSameTail = (rows: [string, (string | null)[]][], env = fx.env) => {
+      for (const start of [fx.project, null]) {
+        for (const [cmd, tail] of rows) {
+          expect(bases(cmd, start, env), `${start}: ${cmd}`).toEqual([start, ...tail]);
+        }
+      }
+    };
+
+    it('drops the anchored base after a directory change it cannot follow', () => {
+      expectSameTail([
+        [`cd ${fx.home} && cd $UNSET_VAR && ls`, [fx.home, null]],
+        [`cd ${fx.home} && cd - && ls`, [fx.home, null]],
+        [`cd ${fx.home} && popd && ls`, [fx.home, null]],
+        [`cd ${fx.home} && pushd && ls`, [fx.home, null]],
+      ]);
+    });
+
+    it('follows a pushd that names a directory from an unknown start', () => {
+      expectSameTail([
+        [`pushd ${fx.absOutside} && ls`, [fx.absOutside]],
+        [`pushd ${fx.home} && pushd bim && ls`, [fx.home, fx.bim]],
+      ]);
+    });
+
+    it('uses the value in force at the cd from an unknown start', () => {
+      expectSameTail([
+        [`D=${fx.bim} && cd $D && D=${fx.other} && ls`, [fx.bim]],
+        [`D=${fx.other} && D=${fx.bim} && cd $D && ls`, [fx.bim]],
+        [`cd $D && D=${fx.bim} && ls`, [null]],
+      ]);
+    });
+
+    it('takes the first non-flag operand of a cd from an unknown start', () => {
+      expectSameTail([
+        [`cd -P ${fx.absOutside} && ls`, [fx.absOutside]],
+        [`cd -- ${fx.absOutside} && ls`, [fx.absOutside]],
+      ]);
+    });
+
+    it('expands every home form from env.HOME from an unknown start', () => {
+      expectSameTail([
+        ['cd ~/bim && ls', [fx.bim]],
+        ['cd $HOME/bim && ls', [fx.bim]],
+        ['cd ${HOME} && ls', [fx.home]],
+        ['cd ${HOME}/bim && ls', [fx.bim]],
+      ]);
+    });
+
+    it('realpaths a symlinked env.HOME from an unknown start', () => {
+      const linkedHome = { HOME: join(fx.home, 'link-to-bim') } as NodeJS.ProcessEnv;
+      expectSameTail([
+        ['cd && ls', [fx.bim]],
+        ['cd ~ && ls', [fx.bim]],
+        ['cd ${HOME} && ls', [fx.bim]],
+      ], linkedHome);
+    });
+
+    it('stops following at maxDistinctBases from an unknown start', () => {
+      const chain = `cd ${fx.home} && cd bim && cd ${fx.other} && ls`;
+      const capped = (cmd: string, cwd: string | null, max: number) => {
+        const parsed = parseCommand(cmd);
+        return cdChainBases(parsed.commands, cwd, fx.env, parsed.chainAssignments, max);
+      };
+      // An unknown base counts toward the cap like any other base.
+      expect(capped(`cd - && ${chain}`, fx.project, 3))
+        .toEqual([fx.project, null, fx.home, fx.bim, fx.bim]);
+      for (const start of [fx.project, null]) {
+        // Past the cap the walk stops, so the last base it reached is repeated.
+        expect(capped(chain, start, 2), `${start}`).toEqual([start, fx.home, fx.bim, fx.bim]);
+        // One higher and the same chain is followed to its end.
+        expect(capped(chain, start, 3), `${start}`).toEqual([start, fx.home, fx.bim, fx.other]);
+      }
+    });
   });
 });
