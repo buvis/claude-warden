@@ -380,13 +380,17 @@ function singleCommandHit(
     if (isRecursive(cmd)) return true;
     // A relative executable path (`./bin/x`) resolves against the unknown base.
     if (cmd.originalPath && !PATH_LIKE.test(cmd.originalPath)) return true;
-    if (cmd.shellSyntaxCheck?.file && !PATH_LIKE.test(cmd.shellSyntaxCheck.file)) return true;
+    if (cmd.readOnlyCheck?.files.some(file => !PATH_LIKE.test(file))) return true;
     // A redirect operand is always a path, so a relative one counts even
     // without a slash; any other operand must look like a relative path.
     if (redirects.some(p => !PATH_LIKE.test(p))) return true;
     if (operands.some(p => !PATH_LIKE.test(p) && RELATIVE_PATH_LIKE.test(p))) return true;
   }
   if (operands.some(p => cls(p) === 'inside')) return true;
+  // luac -p can read a default file with no path in argv.
+  if (cmd.command === 'luac' && cmd.args.length === 1 && cmd.readOnlyCheck?.files.some(file => cls(file) === 'inside')) return true;
+  // Both formatters walk directory arguments recursively.
+  if (cmd.readOnlyCheck?.kind === 'formatCheck' && cmd.readOnlyCheck.files.some(file => cls(file) === 'above')) return true;
 
   if (isRecursive(cmd)) {
     // Inline flag values (`--search-path=DIR`) are search roots too.

@@ -11,7 +11,8 @@ import type {
 import { basename, resolve } from 'path';
 import { homedir } from 'os';
 import { isProbe } from './probe';
-import { parseShellSyntaxCheck, SHELL_INTERPRETERS } from './shells';
+import { SHELL_INTERPRETERS } from './shells';
+import { parseReadOnlyCheck } from './read-only-checks';
 import { unescapeCommandName } from './args';
 import {
   bareReadRedirectTargets, bareRedirectTargets, readRedirectTargets, writeRedirectTargets,
@@ -495,10 +496,10 @@ export function walkNode(node: Node, result: WalkResult): void {
         break;
       }
 
-      // Keep the shell and its redirects. Neither the file nor the -c string runs.
-      const shellSyntaxCheck = parseShellSyntaxCheck(parsed);
-      if (shellSyntaxCheck) {
-        result.commands.push({ ...parsed, shellSyntaxCheck });
+      // Classify before extracting a script or recursing into a shell -c string.
+      const readOnlyCheck = parseReadOnlyCheck(parsed);
+      if (readOnlyCheck) {
+        result.commands.push({ ...parsed, readOnlyCheck });
         break;
       }
 
@@ -749,7 +750,7 @@ function dropHeredocsIfMultiple(input: string, commands: ParsedCommand[]): void 
   if ((skeleton.match(/<<(?!<)/g) ?? []).length > 1) {
     for (const cmd of commands) {
       delete cmd.heredoc;
-      delete cmd.shellSyntaxCheck;
+      delete cmd.readOnlyCheck;
     }
   }
 }

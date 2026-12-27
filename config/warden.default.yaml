@@ -168,7 +168,7 @@ notifyOnDeny: true
 # are evaluated as the script (basename), not as "bash". This means rules for
 # "bash" won't match script invocations. Use alwaysAllow with glob patterns
 # (e.g. ~/.claude/skills/**) or rules with the script path to allow them.
-# Syntax checks (`bash -n script.sh`, `sh -n script.sh`) keep the shell name,
+# Syntax checks with `bash -n`, `sh -n` or `dash -n` keep the shell name,
 # so shell rules still apply. Warden allows these checks by default.
 #
 # rules:

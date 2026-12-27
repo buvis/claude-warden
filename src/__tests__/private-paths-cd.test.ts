@@ -207,6 +207,16 @@ describe('privatePaths: a cd inside the chain moves the base', () => {
       expect(hit('bash -n script.sh')).toBe(false);
     });
 
+    it('checks every input and directories that contain private files', () => {
+      expect(hit('cd - && php -n -l app.php')).toBe(true);
+      expect(hit('cd - && luac -p init.lua')).toBe(true);
+      expect(hit('luac -p', fx.bim)).toBe(true);
+      expect(hit('shfmt -d a.sh ~/bim/check.sh')).toBe(true);
+      expect(hit('gofmt -l .', fx.home)).toBe(true);
+      expect(hit('shfmt -d ~')).toBe(true);
+      expect(hit('shfmt -l ~/other')).toBe(false);
+    });
+
     it('asks for a path-shaped relative operand under an unknown base', () => {
       expect(hit('cd - && wc -l notes/x.md')).toBe(true);
       expect(hit('popd && cat sub/dir/notes.md')).toBe(true);

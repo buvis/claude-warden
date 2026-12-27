@@ -225,9 +225,23 @@ These commands have argument-aware rules. The **default** column shows what happ
 
 | Command | Default | Conditions |
 |---|---|---|
-| `bash` `sh` `zsh` | ask | **allow**: `--version`, `--help`. For `sh` and `bash`, also allow syntax checks such as `sh -n script.sh`, `bash -n < script.sh` and `bash -n -c 'echo ok'`. |
+| `bash` `sh` `dash` `zsh` | ask | **allow**: `--version`, `--help`. For `sh`, `bash` and `dash`, also allow syntax checks such as `dash -n script.sh`, `bash -n < script.sh` and `bash -n -c 'echo ok'`. |
 | `source` `.` | ask | **allow**: common dotfiles (`.bashrc`, `.zshrc`, `.profile`, `.bash_profile`, `.zprofile`, `.shrc`, `nvm.sh`, `.envrc`, `.env`). **deny**: no-argument invocation |
 | `export` | allow | **ask**: dangerous exec-control env vars (see "Dangerous environment variables" below), `PATH` replacement. **allow**: `PATH` extension (preserves `$PATH`) |
+
+### Read-only checks
+
+| Command | What it checks |
+|---|---|
+| `php -n -l app.php` | PHP syntax with configuration files disabled |
+| `luac -p init.lua` | Lua syntax without writing bytecode. Use `-` for standard input. With no file, Lua checks `luac.out`. |
+| `gofmt -l .`, `shfmt -l scripts/` | Files that need formatting |
+| `gofmt -d app.go`, `shfmt -d check.sh` | Formatting differences |
+| `pmset -g batt` | Battery status on macOS |
+
+Use the flags shown, followed by literal local paths. Extra flags, globs and
+variables fall outside these exceptions. Warden still checks private paths,
+output redirects, shell expansions and the other commands in a pipeline.
 
 ### Dangerous environment variables
 
