@@ -11517,17 +11517,22 @@ function extractExpansionCommand(text) {
   if (text.startsWith("`") && text.endsWith("`")) return text.slice(1, -1);
   return text;
 }
+function pushSubshellCommand(text, result) {
+  result.hasSubshell = true;
+  result.subshellCommands.push(text);
+  result.subshellIndexes ??= [];
+  result.subshellIndexes.push(result.commands.length);
+}
 function scanWordPart(part, result) {
   switch (part.type) {
     case "CommandExpansion":
       if (isCatHeredocInterpolation(part)) break;
-      result.hasSubshell = true;
-      result.subshellCommands.push(extractExpansionCommand(part.text));
+      pushSubshellCommand(extractExpansionCommand(part.text), result);
       break;
     case "ProcessSubstitution":
-      result.hasSubshell = true;
-      result.subshellCommands.push(
-        part.inner ?? part.text.replace(/^[<>]\(/, "").replace(/\)$/, "")
+      pushSubshellCommand(
+        part.inner ?? part.text.replace(/^[<>]\(/, "").replace(/\)$/, ""),
+        result
       );
       break;
     case "DoubleQuoted":
@@ -11679,6 +11684,27 @@ function hasArithmeticCommandSub(expr) {
       return hasArithmeticCommandSub(expr.test) || hasArithmeticCommandSub(expr.consequent) || hasArithmeticCommandSub(expr.alternate);
   }
 }
+function mergeShellBody(inner, offset, result) {
+  if (inner.hasSubshell) result.hasSubshell = true;
+  result.subshellCommands.push(...inner.subshellCommands);
+  if (inner.subshellIndexes) {
+    result.subshellIndexes ??= [];
+    result.subshellIndexes.push(...inner.subshellIndexes.map((i) => i + offset));
+  }
+  if (inner.quotedBacktickCommands) {
+    result.quotedBacktickCommands ??= [];
+    result.quotedBacktickCommands.push(...inner.quotedBacktickCommands);
+  }
+  if (inner.incomplete) result.incomplete = true;
+  if (inner.incompleteNodeTypes) {
+    result.incompleteNodeTypes ??= [];
+    for (const t of inner.incompleteNodeTypes) {
+      if (!result.incompleteNodeTypes.includes(t)) {
+        result.incompleteNodeTypes.push(t);
+      }
+    }
+  }
+}
 function walkNode(node, result) {
   switch (node.type) {
     case "Statement": {
@@ -11762,11 +11788,13 @@ function walkNode(node, result) {
       const cmdStringIndex = SHELL_INTERPRETERS.has(parsed.command) ? findShellCommandStringIndex(parsed.args) : -1;
       if (cmdStringIndex !== -1 && cmdStringIndex < parsed.args.length) {
         const innerResult = parseCommand(parsed.args[cmdStringIndex]);
+        const offset = result.commands.length;
         if (innerResult.parseError) {
           if (innerResult.tooDeep) result.tooDeep = true;
           result.commands.push(parsed);
         } else if (innerResult.commands.length === 0 && parsed.envPrefixes.length > 0) {
           result.commands.push(parsed);
+          mergeShellBody(innerResult, offset, result);
         } else {
           if (parsed.envPrefixes.length > 0) {
             result.commands.push(
@@ -11778,21 +11806,7 @@ function walkNode(node, result) {
           } else {
             result.commands.push(...innerResult.commands);
           }
-          if (innerResult.hasSubshell) result.hasSubshell = true;
-          result.subshellCommands.push(...innerResult.subshellCommands);
-          if (innerResult.quotedBacktickCommands) {
-            result.quotedBacktickCommands ??= [];
-            result.quotedBacktickCommands.push(...innerResult.quotedBacktickCommands);
-          }
-          if (innerResult.incomplete) result.incomplete = true;
-          if (innerResult.incompleteNodeTypes) {
-            result.incompleteNodeTypes ??= [];
-            for (const t of innerResult.incompleteNodeTypes) {
-              if (!result.incompleteNodeTypes.includes(t)) {
-                result.incompleteNodeTypes.push(t);
-              }
-            }
-          }
+          mergeShellBody(innerResult, offset, result);
         }
       } else if (SHELL_INTERPRETERS.has(parsed.command) && parsed.args.length >= 1) {
         const scriptIdx = parsed.args.findIndex((a) => !a.startsWith("-"));
@@ -11981,11 +11995,15 @@ function maxNestingDepth(input) {
   }
   return max;
 }
-function parseProbeShell(cmd) {
+function probeShellText(cmd) {
   if (cmd.command !== "warden" || !isProbe(cmd.args) || !SHELL_INTERPRETERS.has((0, import_path2.basename)(cmd.args[2]))) return;
   const args = cmd.args.slice(3);
   const index = findShellCommandStringIndex(args);
-  if (index >= 0 && index < args.length) return parseCommand(args[index]);
+  if (index >= 0 && index < args.length) return args[index];
+}
+function parseProbeShell(cmd) {
+  const text = probeShellText(cmd);
+  if (text !== void 0) return parseCommand(text);
 }
 function parseCommand(input) {
   if (!input || !input.trim()) {
@@ -12066,6 +12084,7 @@ function parseCommand(input) {
     commands: result.commands,
     hasSubshell: result.hasSubshell,
     subshellCommands: result.subshellCommands,
+    ...result.subshellIndexes ? { subshellIndexes: result.subshellIndexes } : {},
     parseError: false,
     chainAssignments: result.chainAssignments,
     incomplete: result.incomplete === true,
@@ -13712,7 +13731,7 @@ function assignmentsBefore(assignments, index) {
 }
 function cdChainBases(commands, cwd, env, assignments, maxDistinctBases) {
   const bases = [];
-  let base = realpathLenient(cwd);
+  let base = cwd === null ? null : realpathLenient(cwd);
   const seen = /* @__PURE__ */ new Set([base]);
   let bounded = false;
   for (const [i, cmd] of commands.entries()) {
@@ -13725,7 +13744,7 @@ function cdChainBases(commands, cwd, env, assignments, maxDistinctBases) {
       } else if (arg === void 0 || arg === "-") {
         base = null;
       } else {
-        base = resolveTarget(arg, base, env, assignmentsBefore(assignments, i));
+        base = resolveTarget(arg, base, env, arg.includes("$") ? assignmentsBefore(assignments, i) : assignments);
       }
       if (!seen.has(base)) {
         seen.add(base);

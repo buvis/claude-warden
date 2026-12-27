@@ -11481,17 +11481,22 @@ function extractExpansionCommand(text) {
   if (text.startsWith("`") && text.endsWith("`")) return text.slice(1, -1);
   return text;
 }
+function pushSubshellCommand(text, result) {
+  result.hasSubshell = true;
+  result.subshellCommands.push(text);
+  result.subshellIndexes ??= [];
+  result.subshellIndexes.push(result.commands.length);
+}
 function scanWordPart(part, result) {
   switch (part.type) {
     case "CommandExpansion":
       if (isCatHeredocInterpolation(part)) break;
-      result.hasSubshell = true;
-      result.subshellCommands.push(extractExpansionCommand(part.text));
+      pushSubshellCommand(extractExpansionCommand(part.text), result);
       break;
     case "ProcessSubstitution":
-      result.hasSubshell = true;
-      result.subshellCommands.push(
-        part.inner ?? part.text.replace(/^[<>]\(/, "").replace(/\)$/, "")
+      pushSubshellCommand(
+        part.inner ?? part.text.replace(/^[<>]\(/, "").replace(/\)$/, ""),
+        result
       );
       break;
     case "DoubleQuoted":
@@ -11643,6 +11648,27 @@ function hasArithmeticCommandSub(expr) {
       return hasArithmeticCommandSub(expr.test) || hasArithmeticCommandSub(expr.consequent) || hasArithmeticCommandSub(expr.alternate);
   }
 }
+function mergeShellBody(inner, offset, result) {
+  if (inner.hasSubshell) result.hasSubshell = true;
+  result.subshellCommands.push(...inner.subshellCommands);
+  if (inner.subshellIndexes) {
+    result.subshellIndexes ??= [];
+    result.subshellIndexes.push(...inner.subshellIndexes.map((i) => i + offset));
+  }
+  if (inner.quotedBacktickCommands) {
+    result.quotedBacktickCommands ??= [];
+    result.quotedBacktickCommands.push(...inner.quotedBacktickCommands);
+  }
+  if (inner.incomplete) result.incomplete = true;
+  if (inner.incompleteNodeTypes) {
+    result.incompleteNodeTypes ??= [];
+    for (const t of inner.incompleteNodeTypes) {
+      if (!result.incompleteNodeTypes.includes(t)) {
+        result.incompleteNodeTypes.push(t);
+      }
+    }
+  }
+}
 function walkNode(node, result) {
   switch (node.type) {
     case "Statement": {
@@ -11726,11 +11752,13 @@ function walkNode(node, result) {
       const cmdStringIndex = SHELL_INTERPRETERS.has(parsed.command) ? findShellCommandStringIndex(parsed.args) : -1;
       if (cmdStringIndex !== -1 && cmdStringIndex < parsed.args.length) {
         const innerResult = parseCommand(parsed.args[cmdStringIndex]);
+        const offset = result.commands.length;
         if (innerResult.parseError) {
           if (innerResult.tooDeep) result.tooDeep = true;
           result.commands.push(parsed);
         } else if (innerResult.commands.length === 0 && parsed.envPrefixes.length > 0) {
           result.commands.push(parsed);
+          mergeShellBody(innerResult, offset, result);
         } else {
           if (parsed.envPrefixes.length > 0) {
             result.commands.push(
@@ -11742,21 +11770,7 @@ function walkNode(node, result) {
           } else {
             result.commands.push(...innerResult.commands);
           }
-          if (innerResult.hasSubshell) result.hasSubshell = true;
-          result.subshellCommands.push(...innerResult.subshellCommands);
-          if (innerResult.quotedBacktickCommands) {
-            result.quotedBacktickCommands ??= [];
-            result.quotedBacktickCommands.push(...innerResult.quotedBacktickCommands);
-          }
-          if (innerResult.incomplete) result.incomplete = true;
-          if (innerResult.incompleteNodeTypes) {
-            result.incompleteNodeTypes ??= [];
-            for (const t of innerResult.incompleteNodeTypes) {
-              if (!result.incompleteNodeTypes.includes(t)) {
-                result.incompleteNodeTypes.push(t);
-              }
-            }
-          }
+          mergeShellBody(innerResult, offset, result);
         }
       } else if (SHELL_INTERPRETERS.has(parsed.command) && parsed.args.length >= 1) {
         const scriptIdx = parsed.args.findIndex((a) => !a.startsWith("-"));
@@ -11945,11 +11959,15 @@ function maxNestingDepth(input) {
   }
   return max;
 }
-function parseProbeShell(cmd) {
+function probeShellText(cmd) {
   if (cmd.command !== "warden" || !isProbe(cmd.args) || !SHELL_INTERPRETERS.has((0, import_path2.basename)(cmd.args[2]))) return;
   const args = cmd.args.slice(3);
   const index = findShellCommandStringIndex(args);
-  if (index >= 0 && index < args.length) return parseCommand(args[index]);
+  if (index >= 0 && index < args.length) return args[index];
+}
+function parseProbeShell(cmd) {
+  const text = probeShellText(cmd);
+  if (text !== void 0) return parseCommand(text);
 }
 function parseCommand(input) {
   if (!input || !input.trim()) {
@@ -12030,6 +12048,7 @@ function parseCommand(input) {
     commands: result.commands,
     hasSubshell: result.hasSubshell,
     subshellCommands: result.subshellCommands,
+    ...result.subshellIndexes ? { subshellIndexes: result.subshellIndexes } : {},
     parseError: false,
     chainAssignments: result.chainAssignments,
     incomplete: result.incomplete === true,
@@ -13747,7 +13766,7 @@ function assignmentsBefore(assignments, index) {
 }
 function cdChainBases(commands, cwd, env, assignments, maxDistinctBases) {
   const bases = [];
-  let base = realpathLenient(cwd);
+  let base = cwd === null ? null : realpathLenient(cwd);
   const seen = /* @__PURE__ */ new Set([base]);
   let bounded = false;
   for (const [i, cmd] of commands.entries()) {
@@ -13760,7 +13779,7 @@ function cdChainBases(commands, cwd, env, assignments, maxDistinctBases) {
       } else if (arg === void 0 || arg === "-") {
         base = null;
       } else {
-        base = resolveTarget(arg, base, env, assignmentsBefore(assignments, i));
+        base = resolveTarget(arg, base, env, arg.includes("$") ? assignmentsBefore(assignments, i) : assignments);
       }
       if (!seen.has(base)) {
         seen.add(base);
@@ -13809,6 +13828,10 @@ function writeScopeDeny(command, cwd, env = process.env) {
 var MAX_DANGLING_HOPS = 40;
 var HOME_PREFIX = /^(~|\$HOME|\$\{HOME\})\//;
 var MAX_BASES = 64;
+var MAX_WORK = 16384;
+var MAX_PARTS = 1024;
+var MAX_TARGET = 4096;
+var MAX_BODY_DEPTH = 16;
 function expandHome2(root, home) {
   if (!home) return root;
   if (root === "~") return home;
@@ -13915,10 +13938,25 @@ function classifyPathUncached(candidate, cwd, config, env, existsCache) {
     real = longestExistingAncestorRealpath(litAbs, existsCache);
   }
   const forms = [abs, real];
-  const roots = [...config.roots, ...config.rootsReal];
-  if (forms.some((p) => roots.some((r) => isInside2(p, r)))) return "inside";
-  if (forms.some((p) => roots.some((r) => isInside2(r, p)))) return "above";
-  return "outside";
+  const { roots, lengths, above } = rootIndexOf(config);
+  const inside = (p) => lengths.some((n) => (p.length === n || p[n] === "/") && roots.has(p.slice(0, n)));
+  if (forms.some(inside)) return "inside";
+  return forms.some((p) => above.has(p)) ? "above" : "outside";
+}
+var rootIndexes = /* @__PURE__ */ new WeakMap();
+function rootIndexOf(config) {
+  const cached = rootIndexes.get(config);
+  if (cached) return cached;
+  const roots = new Set([...config.roots, ...config.rootsReal].map((r) => r.replace(/\/$/, "")));
+  const above = /* @__PURE__ */ new Set(["/"]);
+  for (const root of roots) {
+    for (let at = root.lastIndexOf("/"); at > 0; at = root.lastIndexOf("/", at - 1)) {
+      above.add(root.slice(0, at));
+    }
+  }
+  const index = { roots, lengths: [...new Set([...roots].map((r) => r.length))], above };
+  rootIndexes.set(config, index);
+  return index;
 }
 var PATH_LIKE = /^(\/|~|\$HOME|\$\{HOME\}|file:\/\/)/;
 var RELATIVE_PATH_LIKE = /^(?!\w[\w+.-]*:\/\/).*\//;
@@ -14048,10 +14086,37 @@ function exists(p, cache) {
   cache?.set(p, result);
   return result;
 }
+function operandsOf(cmd) {
+  const flagValues = cmd.args.filter((a) => a.startsWith("-") && a.includes("=")).map((a) => a.slice(a.indexOf("=") + 1));
+  const redirects = [...cmd.writeRedirects ?? [], ...cmd.readRedirects ?? []];
+  const inputs = cmd.command === "luac" && cmd.readOnlyCheck ? cmd.readOnlyCheck.files : cmd.args;
+  return { flagValues, redirects, operands: [...inputs, ...flagValues, ...redirects] };
+}
+function recursiveHit(cmd, cwd, flagValues, config, env, classifyCache, existsCache) {
+  const cls = (p) => classifyPath(p, cwd, config, env, classifyCache, existsCache);
+  if ([...cmd.args, ...flagValues].some((a) => cls(a) === "above")) return true;
+  const name = (0, import_path5.basename)(cmd.command);
+  let hasPathArg;
+  if (name === "rg" || name === "fd" || name === "grep") {
+    const { roots, base: searchBase, certain } = parseSearchOperands(name, cmd.args);
+    if (searchBase !== void 0 && cls(searchBase) !== "outside") return true;
+    const rootCwd = searchBase === void 0 ? cwd : joinLiteral(cwd, expandHome2(searchBase, env.HOME));
+    if (roots.some((r) => classifyPath(r, rootCwd, config, env, classifyCache, existsCache) !== "outside")) return true;
+    hasPathArg = certain && (roots.length > 0 || searchBase !== void 0);
+  } else {
+    hasPathArg = listingOperands(name, cmd.args).some((a) => exists((0, import_path5.resolve)(cwd, expandHome2(a, env.HOME)), existsCache));
+  }
+  return !hasPathArg && cls(cwd) !== "outside";
+}
+function commandRuleHit(cmd, config) {
+  const rule = config.commands.find((r) => r.command === (0, import_path5.basename)(cmd.command));
+  if (!rule) return false;
+  const { index } = skipLeadingFlags(cmd.args, { withValue: new Set(rule.valueFlags ?? []) });
+  const sub = cmd.args[index];
+  return sub === void 0 || !(rule.allowSubcommands ?? []).includes(sub);
+}
 function singleCommandHit(cmd, base, config, env, classifyCache, existsCache) {
   if (cmd.command === "warden" && isProbe(cmd.args)) {
-    const body = parseProbeShell(cmd);
-    if (body && (base === null || commandPrivateHit(body, base, config, env))) return true;
     const inner = makeCommand(cmd.args[2], cmd.args.slice(3));
     if (inner.command === "warden" || singleCommandHit(inner, base, config, env, classifyCache, existsCache)) return true;
   }
@@ -14059,10 +14124,7 @@ function singleCommandHit(cmd, base, config, env, classifyCache, existsCache) {
   const cwd = base ?? "/";
   const cls = (p) => classifyPath(p, cwd, config, env, classifyCache, existsCache);
   if (cmd.originalPath?.includes("/") && cls(cmd.originalPath) === "inside") return true;
-  const flagValues = cmd.args.filter((a) => a.startsWith("-") && a.includes("=")).map((a) => a.slice(a.indexOf("=") + 1));
-  const redirects = [...cmd.writeRedirects ?? [], ...cmd.readRedirects ?? []];
-  const inputs = cmd.command === "luac" && cmd.readOnlyCheck ? cmd.readOnlyCheck.files : cmd.args;
-  const operands2 = [...inputs, ...flagValues, ...redirects];
+  const { flagValues, redirects, operands: operands2 } = operandsOf(cmd);
   if (cmd.localRsync?.paths.some((p) => unknownBase || cls(p) === "above")) return true;
   if (unknownBase) {
     if (isRecursive(cmd)) return true;
@@ -14076,56 +14138,148 @@ function singleCommandHit(cmd, base, config, env, classifyCache, existsCache) {
   }
   if (operands2.some((p) => cls(p) === "inside")) return true;
   if (cmd.readOnlyCheck?.kind === "formatCheck" && cmd.readOnlyCheck.files.some((file) => cls(file) === "above")) return true;
-  if (isRecursive(cmd)) {
-    if ([...cmd.args, ...flagValues].some((a) => cls(a) === "above")) return true;
-    const name = (0, import_path5.basename)(cmd.command);
-    let hasPathArg;
-    if (name === "rg" || name === "fd" || name === "grep") {
-      const { roots, base: searchBase, certain } = parseSearchOperands(name, cmd.args);
-      if (searchBase !== void 0 && cls(searchBase) !== "outside") return true;
-      const rootCwd = searchBase === void 0 ? cwd : joinLiteral(cwd, expandHome2(searchBase, env.HOME));
-      if (roots.some((r) => classifyPath(r, rootCwd, config, env, classifyCache, existsCache) !== "outside")) return true;
-      hasPathArg = certain && (roots.length > 0 || searchBase !== void 0);
-    } else {
-      hasPathArg = listingOperands(name, cmd.args).some((a) => exists((0, import_path5.resolve)(cwd, expandHome2(a, env.HOME)), existsCache));
-    }
-    if (!hasPathArg && cls(cwd) !== "outside") return true;
-  }
-  const rule = config.commands.find((r) => r.command === (0, import_path5.basename)(cmd.command));
-  if (rule) {
-    const { index } = skipLeadingFlags(cmd.args, { withValue: new Set(rule.valueFlags ?? []) });
-    const sub = cmd.args[index];
-    if (sub === void 0 || !(rule.allowSubcommands ?? []).includes(sub)) return true;
-  }
-  return false;
+  if (config.roots.length > 0 && isRecursive(cmd) && recursiveHit(cmd, cwd, flagValues, config, env, classifyCache, existsCache)) return true;
+  return commandRuleHit(cmd, config);
 }
-function commandPrivateHit(parsed, cwd, config, env) {
-  if (config.roots.length === 0 && config.commands.length === 0) return false;
-  if (parsed.parseError) return true;
-  const bases = cdChainBases(
-    parsed.commands,
-    cwd,
-    env,
-    parsed.chainAssignments,
-    config.roots.length > 0 ? MAX_BASES : void 0
-  );
+function charge(budget, n) {
+  budget.used += n;
+  return budget.used <= MAX_WORK;
+}
+function pathParts(s) {
+  let parts = 1;
+  for (let at = s.indexOf("/"); at !== -1 && parts <= MAX_PARTS; at = s.indexOf("/", at + 1)) parts++;
+  return parts;
+}
+function depthCost(parts, chars) {
+  return Math.floor(parts / 16) + Math.floor(parts * chars / 16384);
+}
+function cdOperand(cmd) {
+  return cmd.args.find((a) => a === "-" || a !== "" && !a.startsWith("-"));
+}
+function countAssignments(assignments) {
+  let n = 0;
+  for (const last of assignments.values()) {
+    for (let a = last; a; a = a.earlier) n++;
+  }
+  return n;
+}
+function expandTarget(arg, env, assignments) {
+  let length = arg.length;
+  for (const [, bare, braced] of arg.matchAll(/\$(\w+)|\$\{(\w+)\}/g)) {
+    const name = bare ?? braced;
+    const assigned = assignments.get(name);
+    length += (assigned ? assigned.value : env[name])?.length ?? 0;
+  }
+  return length > MAX_TARGET ? null : expandVars(arg, env, assignments) ?? arg;
+}
+function chargeDirectoryChanges(parsed, env, budget) {
+  let expandCost;
+  for (const [i, cmd] of parsed.commands.entries()) {
+    if (cmd.command !== "cd" && cmd.command !== "pushd" && cmd.command !== "popd") continue;
+    if (!charge(budget, 1)) return false;
+    const arg = cdOperand(cmd) ?? (cmd.command === "cd" ? env.HOME : void 0);
+    if (cmd.command === "popd" || arg === void 0) continue;
+    let target = arg;
+    if (arg.includes("$")) {
+      expandCost ??= Math.floor(countAssignments(parsed.chainAssignments) / 256);
+      if (!charge(budget, expandCost)) return false;
+      target = expandTarget(arg, env, assignmentsBefore(parsed.chainAssignments, i));
+    }
+    if (target === null || target.length > MAX_TARGET) return false;
+    budget.parts += pathParts(target);
+    budget.chars += target.length;
+    if (budget.parts > MAX_PARTS || !charge(budget, depthCost(budget.parts, budget.chars))) return false;
+  }
+  return true;
+}
+function chargeCommand(cmd, d, budget) {
+  if (!charge(budget, d - 1)) return false;
+  const paths = operandsOf(cmd).operands;
+  if (cmd.originalPath?.includes("/")) paths.push(cmd.originalPath);
+  const sizes = paths.map((p) => ({ parts: pathParts(p), chars: p.length }));
+  if (sizes.some((s) => s.parts > MAX_PARTS)) return false;
+  const recursive = isRecursive(cmd) || isProbe(cmd.args) && isRecursive(makeCommand(cmd.args[2], cmd.args.slice(3)));
+  let maxParts = 0;
+  let maxChars = 0;
+  if (recursive) {
+    for (const s of sizes) {
+      maxParts = Math.max(maxParts, s.parts);
+      maxChars = Math.max(maxChars, s.chars);
+    }
+  }
+  return sizes.every((s) => charge(budget, (recursive ? 2 : 1) * d * (1 + depthCost(budget.parts + s.parts + maxParts, budget.chars + s.chars + maxChars))));
+}
+function bodyKind(text, bases, config, env, budget) {
+  if (!charge(budget, 1 + Math.floor(text.length / 1024))) return "limit";
+  const body = parseCommand(text);
+  for (const base of bases) {
+    const cost = 25 + depthCost(budget.parts, budget.chars) + Math.floor(body.commands.length / 64);
+    if (!charge(budget, cost)) return "limit";
+    const kind = walk(body, base, config, env, budget);
+    if (kind !== "none") return kind;
+  }
+  return "none";
+}
+function walk(parsed, cwd, config, env, budget) {
+  if (parsed.parseError) return "touch";
+  if (!chargeDirectoryChanges(parsed, env, budget)) return "limit";
+  const bases = cdChainBases([...parsed.commands, makeCommand("", [])], cwd, env, parsed.chainAssignments, MAX_BASES);
   const classifyCache = /* @__PURE__ */ new Map();
   const existsCache = /* @__PURE__ */ new Map();
-  const seenBases = /* @__PURE__ */ new Set();
-  const MAX_WORK = MAX_BASES * MAX_BASES;
-  const hitFromAnyBase = (cmd, i) => {
-    const base = bases[i];
-    if (!seenBases.has(base)) {
-      if (config.roots.length > 0 && seenBases.size >= MAX_BASES) return true;
-      seenBases.add(base);
+  const seen = /* @__PURE__ */ new Set();
+  const counts = bases.map((base) => seen.add(base).size);
+  const distinct = [...seen];
+  for (const [i, cmd] of parsed.commands.entries()) {
+    if (counts[i] > MAX_BASES || !chargeCommand(cmd, counts[i], budget)) return "limit";
+    const passed = distinct.slice(0, counts[i]);
+    for (const base of passed) {
+      if (singleCommandHit(cmd, base, config, env, classifyCache, existsCache)) return "touch";
     }
-    if (config.roots.length > 0 && seenBases.size * cmd.args.length > MAX_WORK) return true;
-    for (const b of seenBases) {
-      if (singleCommandHit(cmd, b, config, env, classifyCache, existsCache)) return true;
+    const text = probeShellText(cmd);
+    if (text === void 0) continue;
+    if (passed.includes(null)) return "touch";
+    const kind = bodyKind(text, passed, config, env, budget);
+    if (kind !== "none") return kind;
+  }
+  for (const [k, text] of parsed.subshellCommands.entries()) {
+    const count = counts[parsed.subshellIndexes?.[k] ?? parsed.commands.length];
+    if (count > MAX_BASES) return "limit";
+    const kind = bodyKind(text, distinct.slice(0, count), config, env, budget);
+    if (kind !== "none") return kind;
+  }
+  return "none";
+}
+function leavesUnknownDirectory(cmd) {
+  if (cmd.command === "popd") return true;
+  if (cmd.command !== "cd" && cmd.command !== "pushd") return false;
+  const arg = cdOperand(cmd);
+  if (arg === void 0) return cmd.command === "pushd";
+  if (arg === "-" || /^~[^/]/.test(arg)) return true;
+  return /[$`]/.test(arg.replace(/^(\$HOME|\$\{HOME\})(?=\/|$)/, ""));
+}
+function walkCommandRules(parsed, cwd, config, env, depth = 0) {
+  if (depth > MAX_BODY_DEPTH) return "limit";
+  if (parsed.parseError) return "touch";
+  let unknown = false;
+  for (const cmd of parsed.commands) {
+    if (singleCommandHit(cmd, cwd, config, env)) return "touch";
+    const text = probeShellText(cmd);
+    if (text !== void 0) {
+      if (unknown) return "touch";
+      const kind = walkCommandRules(parseCommand(text), cwd, config, env, depth + 1);
+      if (kind !== "none") return kind;
     }
-    return false;
-  };
-  return parsed.commands.some(hitFromAnyBase) || parsed.subshellCommands.some((s) => commandPrivateHit(parseCommand(s), cwd, config, env));
+    unknown ||= leavesUnknownDirectory(cmd);
+  }
+  for (const text of parsed.subshellCommands) {
+    const kind = walkCommandRules(parseCommand(text), cwd, config, env, depth + 1);
+    if (kind !== "none") return kind;
+  }
+  return "none";
+}
+function privateHitKind(parsed, cwd, config, env) {
+  if (config.roots.length > 0) return walk(parsed, cwd, config, env, { used: 0, parts: 0, chars: 0 });
+  return config.commands.length > 0 ? walkCommandRules(parsed, cwd, config, env) : "none";
 }
 function privateDecision(host, env, bypassPermissions = false) {
   if (host === "codex" || bypassPermissions) return "deny";
@@ -17394,7 +17548,7 @@ function tooDeepDenyReason(command) {
   const truncated = command.length > 80 ? command.slice(0, 77) + "..." : command;
   return `BLOCKED: '${truncated}' nests deeper than the parser's depth cap; it cannot be evaluated, so yolo and skip-permissions cannot allow it.`;
 }
-function emitPrivateDecision(config, input, host, forcedReason) {
+function emitPrivateDecision(config, input, host, forcedReason, limit) {
   const toolName = input.tool_name ?? "";
   let decision;
   if (forcedReason !== void 0) {
@@ -17413,7 +17567,7 @@ function emitPrivateDecision(config, input, host, forcedReason) {
     call: input.tool_use_id ?? null,
     decision
   });
-  const reason = forcedReason ?? `[warden] private-path: ${toolName} touches a private root`;
+  const reason = forcedReason ?? (limit ? "[warden] private-path: too many paths to check against the private roots" : `[warden] private-path: ${toolName} touches a private root`);
   if (decision === "deny") {
     if (config.notifyOnDeny) {
       sendNotification("Claude Warden", `Private path: ${input.tool_name}`, config);
@@ -17492,6 +17646,7 @@ async function main() {
   const command = input.tool_input?.command;
   const host = "turn_id" in input ? "codex" : "claude";
   let privateHit = false;
+  let limitHit = false;
   if (input.tool_name === "Bash" && typeof command === "string" && command) {
     const scope = writeScopeState(input.cwd);
     if (!scope.armed && scope.disarmed) (0, import_fs11.writeSync)(2, `${DISARM_LINE}
@@ -17519,7 +17674,9 @@ async function main() {
       });
     }
     try {
-      privateHit = commandPrivateHit(parsed, input.cwd, config.privatePaths ?? EMPTY_PRIVATE_PATHS, process.env);
+      const kind = privateHitKind(parsed, input.cwd, config.privatePaths ?? EMPTY_PRIVATE_PATHS, process.env);
+      privateHit = kind !== "none";
+      limitHit = kind === "limit";
     } catch (err) {
       failPrivateCheck(config, input, host, err);
     }
@@ -17536,7 +17693,7 @@ async function main() {
       failPrivateCheck(config, input, host, err);
     }
   }
-  if (privateHit) emitPrivateDecision(config, input, host);
+  if (privateHit) emitPrivateDecision(config, input, host, void 0, limitHit);
   if (input.tool_name !== "Bash") {
     process.exit(0);
   }
