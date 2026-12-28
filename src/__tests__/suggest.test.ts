@@ -901,22 +901,36 @@ describe('formatSuggestionReport', () => {
 
   // The remaining groups decide everything else: the flag-first group adds its comment
   // on top and changes nothing below it, wherever it is in the input.
-  it.each<[string, string, Partial<AskGroup>[]]>([
-    ['a free subcommand when the flag-first group is rule-gated', 'foo:argPattern', [{ argShape: 'build', matchedRuleSample: 'default' }]],
-    ['two free subcommands', 'default', [{ argShape: 'build', matchedRuleSample: 'default' }, { argShape: 'test', matchedRuleSample: 'default' }]],
-    ['a rule-gated subcommand when the flag-first group is free', 'default', [{ argShape: 'push', matchedRuleSample: 'foo:argPattern' }]],
-    ['a bare deny', 'default', [{ argShape: '', matchedRuleSample: 'alwaysDeny', decisionSample: 'deny' }]],
-    ['a bare deny and a subcommand, both rule-gated', 'default', [
-      { argShape: '', matchedRuleSample: 'foo:default', decisionSample: 'deny' },
-      { argShape: 'build', matchedRuleSample: 'foo:default' },
-    ]],
-  ])('puts the flag-first comment above the unchanged advice for %s', (_label, flaggedRule, rest) => {
-    const flagged = makeGroup({ command: 'foo', argShape: '', count: 3, matchedRuleSample: flaggedRule, flagFirst: true });
-    const remaining = rest.map((group) => makeGroup({ command: 'foo', argShape: '', count: 3, ...group }));
+  it('puts the flag-first comment above the unchanged advice for two free subcommands', () => {
+    const flagged = makeGroup({ command: 'foo', argShape: '', count: 3, matchedRuleSample: 'default', flagFirst: true });
+    const remaining = ['build', 'test'].map((argShape) => makeGroup({ command: 'foo', argShape, count: 3, matchedRuleSample: 'default' }));
     const expected = [flagComment('foo'), ...snippetLines(remaining)];
     expect(expected.length).toBeGreaterThan(1);
     expect(snippetLines([flagged, ...remaining])).toEqual(expected);
     expect(snippetLines([...remaining, flagged])).toEqual(expected);
+  });
+
+  // The comment of a rule-gated or denied group may come before the flag-first comment:
+  // the comment lines are compared as a set, the rules in order.
+  it.each<[string, Partial<AskGroup>[]]>([
+    ['a rule-gated subcommand', [{ argShape: 'push', matchedRuleSample: 'foo:argPattern' }]],
+    ['a bare deny', [{ matchedRuleSample: 'alwaysDeny', decisionSample: 'deny' }]],
+    ['a bare deny and a subcommand, both rule-gated', [
+      { matchedRuleSample: 'foo:default', decisionSample: 'deny' },
+      { argShape: 'build', matchedRuleSample: 'foo:default' },
+    ]],
+  ])('adds only the flag-first comment to the advice for %s', (_label, rest) => {
+    const commentsThenRules = (lines: string[]): string[] => {
+      const firstRule = lines.findIndex((line) => !line.startsWith('#'));
+      const split = firstRule === -1 ? lines.length : firstRule;
+      return [...lines.slice(0, split).sort(), ...lines.slice(split)];
+    };
+    const flagged = makeGroup({ command: 'foo', argShape: '', count: 3, matchedRuleSample: 'default', flagFirst: true });
+    const remaining = rest.map((group) => makeGroup({ command: 'foo', argShape: '', count: 3, ...group }));
+    const expected = commentsThenRules([flagComment('foo'), ...snippetLines(remaining)]);
+    expect(expected.length).toBeGreaterThan(1);
+    expect(commentsThenRules(snippetLines([flagged, ...remaining]))).toEqual(expected);
+    expect(commentsThenRules(snippetLines([...remaining, flagged]))).toEqual(expected);
   });
 
   it('shows the flag-first comment and no rule in the text report', () => {
@@ -926,6 +940,76 @@ describe('formatSuggestionReport', () => {
     expect(result).toContain(flagComment('bar'));
     expect(result).not.toContain('command: "bar"');
     expect(result).not.toContain('default: allow');
+  });
+
+  it('gives only the flag-first comment for a logged flag-first command that has no details', () => {
+    const entry: AuditEntry = {
+      ts: '2024-01-01T00:00:00.000Z',
+      sid: 'session-abc1',
+      cmd: 'qux -r x',
+      decision: 'ask',
+      reason: 'no rule',
+      details: [],
+      yolo: false,
+      elapsed_ms: 10,
+    };
+    const groups = aggregateAsks([entry]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].matchedRuleSample).toBeUndefined();
+    expect(snippetLines(groups)).toEqual([flagComment('qux')]);
+  });
+
+  it.each<[string, string | undefined]>([
+    ['qux', undefined],
+    ['my-tool', 'default'],
+    ['foo', 'foo:default'],
+    ['ls', 'ls:default'],
+  ])('gives only the flag-first comment for a lone flag-first %s asked by rule %s', (command, matchedRuleSample) => {
+    const group = makeGroup({ command, argShape: '', count: 2, matchedRuleSample, flagFirst: true });
+    expect(snippetLines([group])).toEqual([flagComment(command)]);
+  });
+
+  // A group that a rule gates or denies is never a candidate for an allow rule, so
+  // the flag-first mark must not change its advice or free the command.
+  it.each<[string, AskGroup['decisionSample'], string | undefined]>([
+    ['foo', 'ask', 'foo:argPattern'],
+    ['ssh', 'ask', 'trustedRemotes:prod'],
+    ['foo', 'deny', undefined],
+    ['qux', 'deny', 'default'],
+    ['foo', 'deny', 'foo:default'],
+    ['sudo', 'deny', 'alwaysDeny'],
+  ])('keeps the plain manual-review comment and gives no rule for a flag-first %s with decision %s by rule %s', (command, decisionSample, matchedRuleSample) => {
+    const group = makeGroup({ command, argShape: '', count: 2, decisionSample, matchedRuleSample, flagFirst: true });
+    expect(snippetLines([group])).toEqual([`# review manually: ${command} (needs review)`]);
+  });
+
+  it.each<[string, Partial<AskGroup>, Partial<AskGroup>]>([
+    ['a rule-gated group beside a free subcommand', { matchedRuleSample: 'foo:argPattern' }, { argShape: 'build', matchedRuleSample: 'default' }],
+    ['a denied group beside a free bare call', { decisionSample: 'deny', matchedRuleSample: 'default' }, { matchedRuleSample: 'default' }],
+    ['a project-cli group beside a free subcommand', { matchedRuleSample: 'project-cli' }, { argShape: 'build', matchedRuleSample: 'default' }],
+  ])('gives the same advice with and without the flag-first mark for %s', (_label, marked, other) => {
+    const plain = makeGroup({ command: 'foo', argShape: '', count: 3, ...marked });
+    const rest = makeGroup({ command: 'foo', argShape: '', count: 2, ...other });
+    const expected = snippetLines([plain, rest]);
+    expect(expected).toContain('  - command: "foo"');
+    expect(snippetLines([{ ...plain, flagFirst: true }, rest])).toEqual(expected);
+  });
+
+  it('gives only the project-cli hint for a flag-first project-cli group, as without the mark', () => {
+    const plain = makeGroup({ command: 'ccli', argShape: '', count: 4, matchedRuleSample: 'project-cli' });
+    const lines = snippetLines([{ ...plain, flagFirst: true }]);
+    expect(lines).toEqual(snippetLines([plain]));
+    expect(lines[0]).toBe('# 1 command(s) classified project-cli (ccli):');
+    expect(lines.join('\n')).not.toMatch(/flag first|command:/);
+  });
+
+  it('still lists and counts flag-first groups in the text and JSON reports', () => {
+    const flagged = makeGroup({ command: 'bar', argShape: '', count: 2, matchedRuleSample: 'default', flagFirst: true });
+    const other = makeGroup({ command: 'mkdocs', argShape: 'build', count: 5, matchedRuleSample: 'default' });
+    expect(formatSuggestionReport([other, flagged])).toMatch(/2x\s+bar\s+\[ask\]/);
+    const data = JSON.parse(formatSuggestionReport([other, flagged], { json: true }));
+    expect(data.top).toEqual([other, flagged]);
+    expect(data).toMatchObject({ totalAskDeny: 7, distinctGroups: 2 });
   });
 });
 

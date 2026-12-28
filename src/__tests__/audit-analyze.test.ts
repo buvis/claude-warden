@@ -737,6 +737,60 @@ describe('aggregateAsks - flagFirst', () => {
     expect(flagged[0]).toMatchObject({ command: 'foo', argShape: '', decisionSample: 'ask', flagFirst: true });
   });
 
+  it.each<[string, string[]]>([
+    ['ls', ['-la']],
+    ['rsync', ['-a', 'src', 'dst']],
+    ['my-tool', ['--version']],
+  ])('marks %s %j as flag-first for a detail and for a synthetic group', (command, args) => {
+    for (const entry of [detailEntry(command, args), syntheticEntry([command, ...args].join(' '))]) {
+      const groups = aggregateAsks([entry]);
+      expect(groups).toHaveLength(1);
+      expect(groups[0]).toMatchObject({ command, argShape: '', flagFirst: true });
+    }
+  });
+
+  it('marks the group when only the second ask detail of one entry has a flag first', () => {
+    const groups = aggregateAsks([
+      makeEntry({
+        decision: 'ask',
+        cmd: 'tar && tar -x',
+        details: [
+          { command: 'tar', args: [], decision: 'ask', reason: 'r' },
+          { command: 'tar', args: ['-x'], decision: 'ask', reason: 'r' },
+        ],
+      }),
+    ]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]).toMatchObject({ command: 'tar', argShape: '', count: 2, flagFirst: true });
+  });
+
+  it('marks only the second command of one entry when only that one has a flag first', () => {
+    const groups = aggregateAsks([
+      makeEntry({
+        decision: 'ask',
+        cmd: 'make && tar -x',
+        details: [
+          { command: 'make', args: [], decision: 'ask', reason: 'r' },
+          { command: 'tar', args: ['-x'], decision: 'ask', reason: 'r' },
+        ],
+      }),
+    ]);
+    expect(groups).toHaveLength(2);
+    expect(groups.find((g) => g.command === 'tar')).toMatchObject({ argShape: '', flagFirst: true });
+    expect(groups.find((g) => g.command === 'make')).not.toHaveProperty('flagFirst');
+  });
+
+  it('marks the group of every command that has a flag-first call', () => {
+    const groups = aggregateAsks([
+      detailEntry('ls', ['-la']),
+      detailEntry('tar', ['-x']),
+      syntheticEntry('rsync -a src dst'),
+      syntheticEntry('make --jobs 4'),
+    ]);
+    expect(groups.map((g) => g.command).sort()).toEqual(['ls', 'make', 'rsync', 'tar']);
+    for (const group of groups) expect(group).toMatchObject({ argShape: '', flagFirst: true });
+  });
+
   it('ignores the flag of an allowed detail and of the raw command when an ask detail exists', () => {
     const groups = aggregateAsks([
       makeEntry({
