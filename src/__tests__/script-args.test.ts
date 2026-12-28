@@ -333,7 +333,6 @@ describe('readInterpreterArgs: node', () => {
     ['node', ['--eval=x=1'], { texts: ['x=1'] }],
     ['node', ['-p', 'd()'], { texts: ['d()'] }],
     ['node', ['--print', 'e()'], { texts: ['e()'] }],
-    ['node', ['--print=f()'], { texts: ['f()'] }],
     ['node', ['-pe', 'g()'], { texts: ['g()'] }],
     ['node', ['-e', 'a()', '--eval=b()', '-p', 'c()'], { texts: ['a()', 'b()', 'c()'] }],
     ['node', ['-e', 'a()', '--no-warnings', '-e', 'b()'], { texts: ['a()', 'b()'] }],
@@ -370,6 +369,21 @@ describe('readInterpreterArgs: node', () => {
     ['-pr', './hook.js'],
   ]))('%s rejects %j', (interpreter, flags) => {
     expect(readInterpreterArgs(interpreter, [...flags, 'app.js']).kind).toBe('unknownFlag');
+  });
+});
+
+describe('readInterpreterArgs: node forms that run an operand', () => {
+  it('rejects --print=, whose value node ignores', () => {
+    expect(readInterpreterArgs('node', ['--print=1', 'evil.js'])).toEqual({ kind: 'unknownFlag', flag: '--print' });
+  });
+
+  it.each(rowsFor('node', [
+    ['inspect', 'evil.js'],
+    ['--', 'inspect', 'evil.js'],
+    ['-e', '1', 'inspect', 'evil.js'],
+    ['--test', 'inspect', 'a.test.js'],
+  ]))('%s %j rejects the inspect subcommand', (interpreter, args) => {
+    expect(readInterpreterArgs(interpreter, args)).toEqual({ kind: 'unknownFlag', flag: 'inspect' });
   });
 });
 
