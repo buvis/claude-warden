@@ -206,6 +206,37 @@ const SCRIPT_INTERPRETERS = new Map<string, ScriptInterpreter>([
   ['php', { name: 'php', language: 'php', scriptFile: /\.php$/, codeFlag: '-r', inline: { lang: 'PHP', ext: 'php' } }],
 ]);
 
+/** Interpreter words read per command; more count as open, so the cost stays linear. */
+const MAX_INTERPRETER_WORDS = 8;
+
+/** Tells if input words can change what the interpreter at `words[at]` runs. */
+function canInputChange(name: Interpreter, words: string[], at: number, hasReplacement: boolean): boolean {
+  const parsed = readInterpreterArgs(name, words.slice(at + 1));
+  // Perl opens appended operands, and `id |` runs a command.
+  if (name === 'perl' || parsed.kind === 'info' || parsed.kind === 'missing') return true;
+  if (parsed.kind !== 'run') return false;
+  // Appended words are flags behind `-e` and script files behind `--test`.
+  if (name !== 'python' && (parsed.texts.length > 0 || parsed.testMode)) return true;
+  const script = parsed.texts[0] ?? parsed.module ?? parsed.files[0];
+  if (!hasReplacement || script === undefined) return false;
+  // A replaced word behind the script is only an argument.
+  const end = words.map(word => word.endsWith(script)).lastIndexOf(true) + 1;
+  return words.slice(0, end).some(word => word.includes('{}'));
+}
+
+/** Tells if the words that xargs appends or replaces can change what an interpreter in `words` runs. */
+export function hasOpenScript(words: string[], hasReplacement: boolean): boolean {
+  let read = 0;
+  // Every index counts: a wrapper flag value can be an interpreter name too.
+  for (let at = 0; at < words.length; at++) {
+    const interpreter = SCRIPT_INTERPRETERS.get(words[at].slice(words[at].lastIndexOf('/') + 1));
+    if (!interpreter) continue;
+    if (++read > MAX_INTERPRETER_WORDS) return true;
+    if (canInputChange(interpreter.name, words, at, hasReplacement)) return true;
+  }
+  return false;
+}
+
 /**
  * Judge a script interpreter command (python/python3, node/tsx/ts-node, perl, ruby,
  * php). Returns null when the command is not a script interpreter or it defers to

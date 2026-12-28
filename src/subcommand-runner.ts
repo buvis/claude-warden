@@ -7,6 +7,7 @@ import { isSignalCommand } from './process-signals';
 import { isProbe, mayRunProbe } from './probe';
 import { SHELL_INTERPRETERS } from './shells';
 import { startDirs, UNKNOWN_DIRS, type ScriptDirs } from './script-dirs';
+import { hasOpenScript } from './script-eval';
 
 /** Wrap a single ParsedCommand as a standalone ParseResult for recursive evaluation. */
 function asParseResult(cmd: ParsedCommand): ParseResult {
@@ -108,17 +109,19 @@ const XARGS_SHORT_FLAGS_WITH_VALUE = new Set(['E', 'I', 'L', 'n', 'P', 's', 'S',
 const XARGS_SHORT_FLAGS_NO_VALUE = new Set(['0', 'e', 'o', 'p', 'r', 't', 'x']);
 /** xargs long flags that consume a value. */
 const XARGS_LONG_FLAGS_WITH_VALUE = new Set([
-  '--eof', '--replace', '--max-lines', '--max-args', '--max-procs', '--max-chars',
-  '--arg-file', '--delimiter',
+  '--max-args', '--max-procs', '--max-chars', '--arg-file', '--delimiter',
 ]);
+/** As in GNU xargs, these take a value only behind `=`, never the next word. */
+const XARGS_LONG_FLAGS_OPTIONAL_VALUE = new Set(['--eof', '--replace', '--max-lines']);
 /** xargs long flags that do not consume a value. */
 const XARGS_LONG_FLAGS_NO_VALUE = new Set([
   '--null', '--exit', '--open-tty', '--interactive', '--no-run-if-empty',
   '--verbose', '--show-limits',
 ]);
 
-function parseXargsSubcommand(args: string[]): { subcommand: ParsedCommand | null; unresolved: boolean } {
+function parseXargsSubcommand(args: string[]): { subcommand: ParsedCommand | null; unresolved: boolean; hasReplacement?: boolean } {
   let i = 0;
+  let placeholder: string | undefined;
 
   while (i < args.length) {
     const arg = args[i];
@@ -146,7 +149,8 @@ function parseXargsSubcommand(args: string[]): { subcommand: ParsedCommand | nul
         continue;
       }
 
-      if (XARGS_LONG_FLAGS_NO_VALUE.has(longFlag)) {
+      if (XARGS_LONG_FLAGS_NO_VALUE.has(longFlag) || XARGS_LONG_FLAGS_OPTIONAL_VALUE.has(longFlag)) {
+        if (longFlag === '--replace') placeholder = eqIndex === -1 ? '{}' : arg.slice(eqIndex + 1);
         i++;
         continue;
       }
@@ -156,6 +160,7 @@ function parseXargsSubcommand(args: string[]): { subcommand: ParsedCommand | nul
 
     const short = arg[1];
     if (XARGS_SHORT_FLAGS_WITH_VALUE.has(short)) {
+      if (short === 'I') placeholder = arg.length > 2 ? arg.slice(2) : args[i + 1];
       // Inline value form, e.g. -n1 / -I{}
       if (arg.length > 2) {
         i++;
@@ -177,20 +182,28 @@ function parseXargsSubcommand(args: string[]): { subcommand: ParsedCommand | nul
     return { subcommand: null, unresolved: true };
   }
 
+  if (placeholder === '') return { subcommand: null, unresolved: true };
+  const hasReplacement = placeholder !== undefined;
+
   // No explicit command means xargs defaults to `echo`.
   if (i >= args.length) {
-    return { unresolved: false, subcommand: makeCommand('echo', []) };
+    return { unresolved: false, subcommand: makeCommand('echo', []), hasReplacement };
   }
 
+  // A word that the input replaces must not be judged as the text it holds now.
+  const words = placeholder === undefined
+    ? args.slice(i)
+    : args.slice(i).map(word => word.split(placeholder).join('{}'));
   return {
     unresolved: false,
-    subcommand: makeCommand(args[i], args.slice(i + 1)),
+    subcommand: makeCommand(words[0], words.slice(1)),
+    hasReplacement,
   };
 }
 
 function evaluateXargsCommand(cmd: ParsedCommand, config: WardenConfig, depth: number = 0, cwd?: string, pathTampered: boolean = false, scriptDirs: ScriptDirs = startDirs(cwd)): CommandEvalDetail {
   const { command, args } = cmd;
-  const { subcommand, unresolved } = parseXargsSubcommand(args);
+  const { subcommand, unresolved, hasReplacement = false } = parseXargsSubcommand(args);
 
   if (unresolved || !subcommand) {
     return {
@@ -215,6 +228,11 @@ function evaluateXargsCommand(cmd: ParsedCommand, config: WardenConfig, depth: n
       reason: 'xargs subcommand could not be resolved safely',
       matchedRule: 'xargs:subcommand',
     }, mark);
+  }
+
+  // Only an allow turns into this ask: a deny or ask keeps its own reason.
+  if (result.decision === 'allow' && hasOpenScript([subcommand.command, ...subcommand.args], hasReplacement)) {
+    return applyMark({ command, args, decision: 'ask', reason: 'xargs can change the script with its input', matchedRule: 'xargs:subcommand' }, mark);
   }
 
   return applyMark({

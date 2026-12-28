@@ -440,7 +440,7 @@ When you run an interpreter with inline code (`python -c`, `node -e`, `perl -e`,
 
 **Allow requires positive evidence.** A script is auto-allowed only when the scanner positively recognizes it as safe. The mere *absence* of a dangerous pattern is not enough; unrecognized code resolves to `unknown` and prompts you. This is deliberate: for a safety tool, "I don't recognize this" must mean "ask", not "allow".
 
-**A safe script uses only known names.** Warden has a built-in list of harmless modules and functions for Python, JavaScript/TypeScript and Perl, and for Python also of attributes. A script with a safe shape that imports or calls anything else asks, with a reason such as `unknown name: requests`. Python may use `platform` only for `python_version`, and `sys.path` only in `print`, `len` and a literal `.join`. So `import json; print(json.dumps([1]))` is allowed, but `import requests` and `import os; print(os.kill(1, 9))` ask. Some constructs that can hide code ask too, for example an escape such as `\x41` in a JavaScript string.
+**A safe script uses only known names.** Warden has a built-in list of harmless modules and functions for Python, JavaScript/TypeScript and Perl, and for Python also of attributes. A script with a safe shape that imports or calls anything else asks, with a reason such as `unknown name: requests`. Python may use `platform` only for `python_version`, and `sys.path` only in `print`, `len` and a literal `.join`. The attribute `copy` is known only as a call without arguments, because `Path.copy` writes files, and each `match` statement asks, because a `case` pattern can read any attribute. So `import json; print(json.dumps([1]))` is allowed, but `import requests` and `import os; print(os.kill(1, 9))` ask. Some constructs that can hide code ask too, for example an escape such as `\x41` in a JavaScript string.
 
 **A safe script runs with harmless flags only.** Warden knows a short list of flags for each interpreter, such as `python3 -u`, `node --no-warnings` and `perl -ne`. Any other flag before the script asks with the reason `unknown interpreter flag`, for example `python3 -i` or `node --require ./x.js`, because a flag can load or run other code. Flags behind the script file belong to the script and are not judged. These also ask:
 
@@ -448,6 +448,7 @@ When you run an interpreter with inline code (`python -c`, `node -e`, `perl -e`,
 - a Perl operand that can run a command (`perl -ne 'print' 'cat x |'`)
 - `node --test` without a file, or with a file that has no JavaScript or TypeScript extension
 - `python -m` with a module that is not on the built-in list, including `timeit`, `pdb`, `cProfile`, `doctest` and `pydoc`
+- an interpreter behind `xargs` when the input can change what it runs: each Perl command, an inline text for Node, Ruby or PHP, `node --test`, and a placeholder in the script (`xargs -I{} python3 -c "print({})"`). `xargs python3 safe.py` stays allowed, because the input holds only arguments of the script
 
 **A script file is read where it may run.** After a `cd`, Warden scans the file in the new directory, and also in the earlier directories if it exists there, because the `cd` may fail. When it cannot tell the directory (`cd $X && python3 a.py`), it asks with the reason `script directory is unknown`. A path with `..` that goes through a link to a different file asks with the reason `script path goes through a link`.
 
@@ -455,7 +456,7 @@ When you run an interpreter with inline code (`python -c`, `node -e`, `perl -e`,
 
 **Evasion signals cap the verdict at `unknown`.** Code that hides intent behind dynamic dispatch (`getattr`, `chr()`-built strings, `globalThis[...]`, `require` with a variable) never resolves to `safe`, even when no direct dangerous call is visible. A separate, stricter tier of **dangerous sinks** (`importlib` / `__import__`, `new Function`, bare `eval`/`exec`, and decode-then-execute patterns like `exec(base64.b64decode(...))`) returns `dangerous` instead of `unknown` — but the security outcome is the same: all of these resolve to ask.
 
-A user rule with `default: deny` wins: a script the scanner would allow is still deferred to the deny rule. One exception: an inline text or a script file that scans as `dangerous` or `cautious`, a missing code text and a plain interpreter prompt ask even then. A heredoc body is denied. The scan only ever upgrades `ask` to `allow`, never downgrades a restriction. Set `auditAllowDecisions: true` in your `warden.yaml` to log every auto-allow for review.
+A user rule with `default: deny` wins: a script the scanner would allow is still deferred to the deny rule. These still ask: an inline text or a script file that scans as `dangerous` or `cautious`, a missing code text, and a plain interpreter prompt. A heredoc body is denied. The scan only ever upgrades `ask` to `allow`, never downgrades a restriction. Set `auditAllowDecisions: true` in your `warden.yaml` to log every auto-allow for review.
 
 ### Heredoc bodies
 
