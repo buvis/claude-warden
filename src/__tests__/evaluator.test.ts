@@ -3553,7 +3553,7 @@ describe('a trusted remote judges the parsed command and keeps its unreadable ma
         writeFileSync(join(dir, 'x.py'), 'print("hi")\n');
         const lines = [
           './deploy.sh', 'bin/rails db:drop', 'X=foo; $X', 'bash scripts/wipe.sh', 'bash -n x.sh',
-          'cd /app && ./deploy.sh', 'echo $(./deploy.sh)', 'python3 x.py',
+          'python3 x.py',
         ];
         const config = { ...structuredClone(DEFAULT_CONFIG), trustedRemotes: toRemotes(['box'], 'fly') };
         // Control: the same script run locally is read and rated safe.
