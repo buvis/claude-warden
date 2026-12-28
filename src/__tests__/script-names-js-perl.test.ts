@@ -485,12 +485,27 @@ describe('findUnknownName: Perl code outside strings', () => {
     ['a typeglob behind a product sign', 'print 2 * *$x'],
     ['a typeglob behind another word', 'my $x="ARGV"; print scalar *$x=["id |"]'],
     ['two asterisks behind another word', 'print uc **$x'],
-    ['a product behind a hash key','print $h{"a"} * 2'],
+    ['a product behind a hash key', 'print $h{"a"} * 2'],
     ['a power behind a hash key', 'print $h{"a"} ** 2'],
+    ['a typeglob in a block', 'my $x="ARGV"; print {*$x=["id |"]} 1'],
+    ['a typeglob in a list', 'print [*$x]'],
+    ['a typeglob behind a dot', 'print 1 . *$x'],
+    ['a typeglob behind a power sign', 'print 2 ** *$x'],
+    ['a typeglob directly behind a power sign', 'my $x="ARGV"; print 2***$x'],
+    ['an arrow behind a string', 'print "ARGV"->[0]="id |"'],
+    ['an arrow behind an index', 'print $x[0]->[0]="id |"'],
+    ['a call behind an arrow', 'print $x->("id")'],
+    ['a method name from a variable', 'print $x->$y("id")'],
+    ['an index behind the index of a list', 'print(("ARGV")[0][0]="id |")'],
+    ['a regex behind a block', 'my $y="id"; print {$x} /;print "/, system $y, /"/'],
+    ['the operand array through its package', 'print $main::{"ARGV"}=["id |"]'],
   ]);
 
   // `~` marks the gap between the two brackets.
-  const GAPS: Row[] = [['nothing', ''], ['a space', ' '], ['a line end', '\n'], ['a comment and a line end', ' # a\n']];
+  const GAPS: Row[] = [
+    ['nothing', ''], ['a space', ' '], ['a tab', '\t'], ['a line end', '\n'], ['a comment and a line end', ' # a\n'],
+    ['two comments', ' # a\n # b\n '],
+  ];
   const BRACKETS: Row[] = [
     ['an index behind an index', 'print @x="ARGV"; print $x[0]~[0]="id |"'],
     ['a hash key behind an index', 'print $x[0]~{"a"}'],
