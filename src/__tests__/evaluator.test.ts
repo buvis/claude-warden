@@ -3470,3 +3470,142 @@ describe('every substitution and command is judged before an ask', () => {
     expect(evalParsed('ls; echo sudo', subshell, { askOnSubshell: true }).decision).toBe('ask');
   });
 });
+
+describe('a trusted remote judges the parsed command and keeps its unreadable mark', () => {
+  const NESTED_IFS = 'if true; then '.repeat(10000) + 'ls' + '; fi'.repeat(10000);
+  const NESTED_GROUP = 'sudo ls; { ' + 'a; '.repeat(129) + '} ' + '>g '.repeat(128);
+  const allowing = (...names: string[]) => ({ alwaysAllow: names, alwaysDeny: [], rules: [] });
+
+  // `line` goes in single quotes, so it must not hold one.
+  function flyC(line: string, target: Partial<TrustedTarget> = {}, config: Partial<WardenConfig> = {}) {
+    const cmd = `fly ssh console -a box -C '${line}'`;
+    const outer = parseCommand(cmd);
+    expect(outer.parseError).toBe(false);
+    expect(outer.commands.map(c => [c.command, c.args])).toEqual([['fly', ['ssh', 'console', '-a', 'box', '-C', line]]]);
+    return evalWith(cmd, { trustedRemotes: toRemotes([{ name: 'box', ...target }], 'fly'), ...config });
+  }
+
+  function flyDecisions(lines: string[]) {
+    return Object.fromEntries(lines.map(line => [line, flyC(line).decision]));
+  }
+
+  function all(lines: string[], decision: string) {
+    return Object.fromEntries(lines.map(line => [line, decision]));
+  }
+
+  describe('fly -C string', () => {
+    it.each([
+      ['an unterminated quote', 'sudo ls; echo "', 'syntax'],
+      ['an unfinished if', 'if true', 'syntax'],
+      ['too much nesting', NESTED_GROUP, 'too-deep'],
+    ])('asks and marks a string with %s', (_name, line, mark) => {
+      const r = flyC(line);
+      expect(r.decision).toBe('ask');
+      expect(r.unreadable).toBe(mark);
+    });
+
+    it('allows the readable form of the same strings, without a mark', () => {
+      for (const line of ['ls; echo ""', 'if true; then ls; fi', '{ ls; } >g']) {
+        const r = flyC(line);
+        expect(r.decision, line).toBe('allow');
+        expect(r.unreadable, line).toBeUndefined();
+      }
+    });
+
+    it('denies a denied command at any position, also in a substitution', () => {
+      const denied = ['echo $(sudo ls)', 'echo $(date) $(shutdown now)', 'ls; ls; sudo ls', 'bash <<< "$(sudo ls)"'];
+      expect(flyDecisions(denied)).toEqual(all(denied, 'deny'));
+      const safe = ['echo $(date)', 'echo $(echo sudo)', 'ls; ls; echo sudo'];
+      expect(flyDecisions(safe)).toEqual(all(safe, 'allow'));
+    });
+
+    it('judges redirects and env prefixes', () => {
+      const risky = ['echo x >> ~/.bashrc', 'LD_PRELOAD=/tmp/x.so bash', 'BASH_ENV=/tmp/x ls'];
+      expect(flyDecisions(risky)).toEqual(all(risky, 'ask'));
+      const safe = ['echo x >> ./notes.txt', 'FOO=1 ls'];
+      expect(flyDecisions(safe)).toEqual(all(safe, 'allow'));
+    });
+
+    it('allows only a lone shell with nothing attached as an interactive shell', () => {
+      const interactive = ['bash', 'sh', '/bin/bash', '/usr/bin/zsh', '', '   '];
+      expect(flyDecisions(interactive)).toEqual(all(interactive, 'allow'));
+      const other = [
+        './bash', 'bin/bash', '/tmp/bash', '/tmp/bin/bash', '/usr/local/bin/bash', 'bashful',
+        'bash x.sh', 'FOO=1 bash', 'bash < x.sh', 'bash <<< ls', 'bash <<EOF', 'bash $(date)',
+      ];
+      expect(flyDecisions(other)).toEqual(all(other, 'ask'));
+      expect(evalWith("fly ssh console -a box2 -C 'bash'", { trustedRemotes: toRemotes(['box'], 'fly') }).decision).toBe('ask');
+    });
+
+    it('does not judge a remote command by the local file system', () => {
+      // The local copies are harmless, so a local read would allow them.
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), 'warden-fly-')));
+      try {
+        for (const sub of ['bin', 'scripts']) mkdirSync(join(dir, sub));
+        for (const file of ['deploy.sh', 'bin/rails', 'scripts/wipe.sh', 'x.sh']) writeFileSync(join(dir, file), 'ls\n');
+        const lines = ['./deploy.sh', 'bin/rails db:drop', 'X=foo; $X', 'bash scripts/wipe.sh', 'bash -n x.sh'];
+        const config = { ...structuredClone(DEFAULT_CONFIG), trustedRemotes: toRemotes(['box'], 'fly') };
+        const inDir = lines.map(line => [
+          line, evaluate(parseCommand(`fly ssh console -a box -C '${line}'`), config, 0, dir).decision,
+        ]);
+        expect(Object.fromEntries(inDir)).toEqual(all(lines, 'ask'));
+        expect(flyDecisions(lines)).toEqual(all(lines, 'ask'));
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('applies the overrides of the app and of the trusted context to every command', () => {
+      const line = 'ls; unknowncmd';
+      expect(flyC(line).decision).toBe('ask');
+      expect(flyC(line, { overrides: allowing('unknowncmd') }).decision).toBe('allow');
+      expect(flyC(line, {}, { trustedContextOverrides: allowing('unknowncmd') }).decision).toBe('allow');
+      const noDate = { alwaysAllow: [], alwaysDeny: ['date'], rules: [] };
+      expect(flyC('echo $(date)', { overrides: noDate }).decision).toBe('deny');
+    });
+
+    it('allows any string on an allowAll app', () => {
+      for (const line of ['sudo ls; echo "', 'echo $(sudo ls)', './deploy.sh', '']) {
+        expect(flyC(line, { allowAll: true }).decision, line).toBe('allow');
+      }
+    });
+  });
+
+  describe.each<[RemoteContext, string]>([
+    ['ssh', 'ssh box'],
+    ['docker', 'docker exec box'],
+    ['kubectl', 'kubectl exec --context box pod --'],
+    ['sprite', 'sprite exec -s box'],
+    ['fly', 'fly ssh console -a box --'],
+  ])('%s command', (context, prefix) => {
+    const run = (inner: string, target: Partial<TrustedTarget> = {}) =>
+      evalWith(`${prefix} ${inner}`, { trustedRemotes: toRemotes([{ name: 'box', ...target }], context) });
+
+    // Trusting bash must not turn an unreadable body into an allow.
+    const targets = [{}, { overrides: allowing('bash') }];
+
+    it.each(['bash -c', 'bash -lc', '/bin/bash -c'])('carries the mark of an unreadable body of %s', (shell) => {
+      for (const [body, mark] of [[NESTED_IFS, 'too-deep'], ['echo "', 'syntax']]) {
+        for (const target of targets) {
+          const r = run(`${shell} '${body}'`, target);
+          expect([r.decision, r.unreadable]).toEqual(['ask', mark]);
+          expect(r.details.map(d => [d.command, d.unreadable])).toEqual([[context, mark]]);
+        }
+      }
+    });
+
+    it('sets no mark for a readable body and keeps its decision', () => {
+      const judge = (shell: string) => targets.map(target => {
+        const r = run(`${shell} 'echo ""'`, target);
+        expect(r.unreadable).toBeUndefined();
+        expect(r.details.map(d => d.unreadable)).not.toContainEqual(expect.any(String));
+        return r.decision;
+      });
+      expect(judge('bash -c')).toEqual(['allow', 'allow']);
+      // ssh parses these forms; the other remotes judge the shell itself.
+      const opaque = [context === 'ssh' ? 'allow' : 'ask', 'allow'];
+      expect(judge('bash -lc')).toEqual(opaque);
+      expect(judge('/bin/bash -c')).toEqual(opaque);
+    });
+  });
+});
