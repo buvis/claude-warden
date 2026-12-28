@@ -324,6 +324,12 @@ function commandFragments(
   return { fragments: subFragment(), comments };
 }
 
+// A name from the audit log may hold a line break, which would end a comment
+// and leave the rest of the name as live yaml.
+function oneLine(s: string): string {
+  return s.replace(/\r\n|[\n\r\u0085\u2028\u2029]/g, '\\n');
+}
+
 // One aggregate "flip the default" hint for every project-cli classified
 // group, collected independently of any topN cut so a recurring ask ranked
 // below the top-N slice still gets the hint. Null when there are none.
@@ -332,7 +338,8 @@ function projectCliHint(groups: AskGroup[]): string | null {
   if (pcGroups.length === 0) return null;
   const commands: string[] = [];
   for (const g of pcGroups) {
-    if (!commands.includes(g.command)) commands.push(g.command);
+    const command = oneLine(g.command);
+    if (!commands.includes(command)) commands.push(command);
   }
   return [
     `# ${pcGroups.length} command(s) classified project-cli (${commands.join(', ')}):`,
@@ -345,15 +352,17 @@ function buildAllowlistSnippet(groups: AskGroup[], hint: string | null): string 
   const commentLines: string[] = [];
   const allowFragments: string[] = [];
 
-  if (hint !== null) commentLines.push(hint);
   const nonProjectCliGroups = groups.filter(g => g.matchedRuleSample !== 'project-cli');
 
   // Separate suggestable vs review-manually groups, preserving input order
   const suggestableByCommand = new Map<string, AskGroup[]>();
   for (const g of nonProjectCliGroups) {
+    const argPart = g.argShape ? ` ${g.argShape}` : '';
+    const name = `${g.command}${argPart}`;
     if (!isSuggestable(g)) {
-      const argPart = g.argShape ? ` ${g.argShape}` : '';
-      commentLines.push(`# review manually: ${g.command}${argPart} (${g.sampleReason})`);
+      commentLines.push(`# review manually: ${name} (${g.sampleReason})`);
+    } else if (oneLine(name) !== name) {
+      commentLines.push(`# review manually: ${name} (the name has a line break; no rule)`);
     } else {
       const list = suggestableByCommand.get(g.command);
       if (list) list.push(g);
@@ -368,9 +377,9 @@ function buildAllowlistSnippet(groups: AskGroup[], hint: string | null): string 
     commentLines.push(...comments);
   }
 
-  if (commentLines.length === 0 && allowFragments.length === 0) return '';
+  const lines: string[] = [...(hint === null ? [] : [hint]), ...commentLines.map(oneLine)];
+  if (lines.length === 0 && allowFragments.length === 0) return '';
 
-  const lines: string[] = [...commentLines];
   if (allowFragments.length > 0) {
     lines.push('rules:');
     for (const frag of allowFragments) {

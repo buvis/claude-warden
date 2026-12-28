@@ -57,6 +57,7 @@
 - **allow**: /warden:allow takes its yaml from `warden snippet`, checks that the command is then allowed, and undoes a change that does nothing
 - **suggest**: when a rule in a project's `.claude/warden.yaml` stops a command, say so and point to a place that can change it, instead of advice that cannot lift the rule
 - **suggest**: `warden suggest` no longer proposes an allow-all rule for a command that was seen with a flag first; it prints a review comment instead
+- **suggest**: a command name with a line break in the audit log can no longer put active yaml into the `warden suggest` output
 - **evaluator**: deny a command line that contains a denied command even when an earlier part only needs a question, as in `echo $(unknowncmd); sudo ls`, or when it also touches a private root, as in `sudo ls ~/vault`; neither question hides the deny any more
 - **cli**: eval, validate and diagnose now reject --cwd without a value, as suggest does
 - **cli**: correct the suggest exit codes in --help
