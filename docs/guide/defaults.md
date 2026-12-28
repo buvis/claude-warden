@@ -440,7 +440,7 @@ When you run an interpreter with inline code (`python -c`, `node -e`, `perl -e`,
 
 **Allow requires positive evidence.** A script is auto-allowed only when the scanner positively recognizes it as safe. The mere *absence* of a dangerous pattern is not enough; unrecognized code resolves to `unknown` and prompts you. This is deliberate: for a safety tool, "I don't recognize this" must mean "ask", not "allow".
 
-**A safe script uses only known names.** Warden has a built-in list of harmless modules and functions for Python, JavaScript/TypeScript and Perl, and for Python also of attributes. A script with a safe shape that imports or calls anything else asks, with a reason such as `unknown name: requests`. So `import json; print(json.dumps([1]))` is allowed, but `import requests` and `import os; print(os.kill(1, 9))` ask. Some constructs that can hide code ask too, for example an escape such as `\x41` in a JavaScript string.
+**A safe script uses only known names.** Warden has a built-in list of harmless modules and functions for Python, JavaScript/TypeScript and Perl, and for Python also of attributes. A script with a safe shape that imports or calls anything else asks, with a reason such as `unknown name: requests`. Python may use `platform` only for `python_version`, and `sys.path` only in `print`, `len` and a literal `.join`. So `import json; print(json.dumps([1]))` is allowed, but `import requests` and `import os; print(os.kill(1, 9))` ask. Some constructs that can hide code ask too, for example an escape such as `\x41` in a JavaScript string.
 
 **A safe script runs with harmless flags only.** Warden knows a short list of flags for each interpreter, such as `python3 -u`, `node --no-warnings` and `perl -ne`. Any other flag before the script asks with the reason `unknown interpreter flag`, for example `python3 -i` or `node --require ./x.js`, because a flag can load or run other code. Flags behind the script file belong to the script and are not judged. These also ask:
 
@@ -449,7 +449,7 @@ When you run an interpreter with inline code (`python -c`, `node -e`, `perl -e`,
 - `node --test` without a file, or with a file that has no JavaScript or TypeScript extension
 - `python -m` with a module that is not on the built-in list, including `timeit`, `pdb`, `cProfile`, `doctest` and `pydoc`
 
-**A script file is read where it may run.** After a `cd`, Warden scans the file in the new directory, and also in the earlier directories if it exists there, because the `cd` may fail. When it cannot tell the directory (`cd $X && python3 a.py`), it asks with the reason `script directory is unknown`.
+**A script file is read where it may run.** After a `cd`, Warden scans the file in the new directory, and also in the earlier directories if it exists there, because the `cd` may fail. When it cannot tell the directory (`cd $X && python3 a.py`), it asks with the reason `script directory is unknown`. A path with `..` that goes through a link to a different file asks with the reason `script path goes through a link`.
 
 **Scan size is capped.** Warden does not scan a script above 32768 characters (32 KB); it returns `unknown` with the reason `script too large to scan`. All scripts of one command line together may hold 262144 characters; above that, the rest asks with the reason `too much script text to scan`.
 

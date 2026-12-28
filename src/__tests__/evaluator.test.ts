@@ -4366,7 +4366,6 @@ describe('a script that hides an effect from the name check asks', () => {
       expect(judge('python3 sub/../safe.py').decision).toBe('allow');
     });
 
-    // The session directory has a real `link` directory, so both forms name its probe.py.
     // After `cd sub || true` the start directory is a `may` directory: it may lack the script.
     // `sub` has a real `link` directory, so both forms name its probe.py. Only the start directory holds a link.
     function mayDirectory(files: string[]) {
