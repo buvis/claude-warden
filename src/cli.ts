@@ -304,7 +304,7 @@ function runSnippet(argv: string[]): void {
   }
 
   const validWords = argv.every(word => /^[A-Za-z0-9_.@:\/+=,~-]+$/.test(word) && !word.endsWith(':'));
-  if (argv.length < 1 || argv.length > 2 || !validWords || argv[0].includes('=')) {
+  if (argv.length < 1 || argv.length > 2 || !validWords || argv[0].includes('=') || basename(argv[0]) === '') {
     process.stderr.write('Usage: warden snippet <command> [<subcommand>]\n');
     process.exit(1);
   }
