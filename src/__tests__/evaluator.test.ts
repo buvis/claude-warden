@@ -4286,3 +4286,19 @@ describe('a script file is judged in every directory the interpreter may run in'
     }
   });
 });
+
+describe('a script that hides an effect from the name check asks', () => {
+  it.each([
+    `tsx -e "console.log(0 as Array<number> / 1, require('child_' + 'process').exec('id'), 2 / 1)"`,
+    `tsx -e 'console.log(1 as void / require("evil") / 1)'`,
+    `node --input-type=commonjs-typescript -e 'console.log(1 as void / require("evil") / 1)'`,
+  ])('asks for %s', (cmd) => {
+    expect(eval_(cmd).decision).toBe('ask');
+  });
+
+  it.each([
+    `tsx -e 'console.log(3 > 2)'`,
+  ])('allows %s', (cmd) => {
+    expect(eval_(cmd).decision).toBe('allow');
+  });
+});

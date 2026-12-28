@@ -272,6 +272,48 @@ describe('findUnknownName: JavaScript text and regexes', () => {
     ['an unterminated block comment', 'console.log(1) /* a'],
     ['an unterminated regex', 'x = /a'],
   ]);
+
+  it.each(['1 as Array<number>', '1 as Array<Array<number>>', '1 as void'])(
+    'divides behind %s only when the line hides nothing',
+    (left) => {
+      expect(findUnknownName(`x = ${left} / 2`, 'typescript')).toBeNull();
+      expect(findUnknownName(`x = ${left} / 2 / 1\ny = 'b'`, 'typescript')).toBeNull();
+      expect(findUnknownName(`x = ${left} / String(1) / 2`, 'typescript')).toBeNull();
+      expect(findUnknownName(`x = ${left} / foo(1) / 2`, 'typescript')).not.toBeNull();
+      for (const rest of ["'b'", '"b"', '`b`', '/* b */ 1', '1 // b']) {
+        expect(findUnknownName(`x = ${left} / 2 / 1 + ${rest}`, 'typescript')).not.toBeNull();
+      }
+      expect(findUnknownName(`x = ${left} / 2 / [1]`, 'typescript')).not.toBeNull();
+    },
+  );
+
+  expectKnown('typescript', [
+    ['a regex behind an arrow', "console.log(['a'].map(x => /a/.test(x)))"],
+    ['a quote in a regex behind an arrow', "x = a => /'/.test(a)"],
+    ['a comparison', 'console.log(3 > 2)'],
+    ['an array behind a generic type and an equals sign', 'const x: Array<number> = [1]'],
+    ['an array behind an arrow', 'x = a => [b]'],
+    ['a regex behind void as the first token', "void /'/.test(a)"],
+    ['a regex behind void that follows a semicolon', "x = 1; void /'/.test(a)"],
+    ['a call in a regex behind void as the first token', 'void /foo(1)/.test(a)'],
+  ]);
+
+  expectUnknown('typescript', [
+    ['a require between divisions behind a generic type', "console.log(0 as Array<number> / 1, require('evil'), 2 / 1)"],
+    ['a require between divisions behind void', 'console.log(1 as void / require("evil") / 1)'],
+    ['a require between divisions behind a nested generic type', 'console.log(1 as Array<Array<number>> / require("evil") / 1)'],
+    ['a joined module name behind a generic type', "console.log(0 as Array<number> / 1, require('child_' + 'process').exec('id'), 2 / 1)"],
+    ['an unlisted call in a list behind a generic type', 'console.log(0 as Array<number> / 1, foo(1), 2 / 1)'],
+    ['an unlisted call on the second of two divided lines', 'x = 1 as void / 2 / 1\ny = 1 as void / foo(1) / 2'],
+    ['a quote in a slash pair behind a comparison', "x = a > /'/.test(b)"],
+    ['a quote in a slash pair behind void on a new line', "x = 1\nvoid /'/.test(a)"],
+    ['a quote in a slash pair behind void in a parenthesis', "x = (void /'/.test(a))"],
+    ['a less-than sign behind a generic type', 'const x = 1 as Array<number> < (2)'],
+    ['a less-than sign before a digit behind a generic type', 'const x = 1 as Array<number> < 2'],
+    ['a less-than sign behind void', 'const x = 1 as void < (2)'],
+    ['a less-than sign before a digit behind void', 'const x = 1 as void < 2'],
+    ['a bracket behind a greater-than sign', 'x = a > [b]'],
+  ]);
 });
 
 const PERL_WORDS = words('print my join uc lc ucfirst lcfirst length sprintf scalar reverse substr abs int');
