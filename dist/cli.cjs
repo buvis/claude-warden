@@ -7315,6 +7315,9 @@ var require_dist = __commonJS({
   }
 });
 
+// src/cli.ts
+var import_path14 = require("path");
+
 // src/probe.ts
 var import_child_process = require("child_process");
 var import_os = require("os");
@@ -11234,9 +11237,9 @@ function unescapeCommandName(word) {
 function makeCommand(word, args) {
   const command = unescapeCommandName(word);
   const isPathQualified = command.includes("/");
-  const basename5 = isPathQualified ? command.slice(command.lastIndexOf("/") + 1) : command;
+  const basename6 = isPathQualified ? command.slice(command.lastIndexOf("/") + 1) : command;
   return {
-    command: basename5,
+    command: basename6,
     originalCommand: command,
     args,
     envPrefixes: [],
@@ -17247,6 +17250,7 @@ function tryRemoteExec(cmd, config, depth) {
 }
 
 // src/suggest.ts
+var import_yaml2 = __toESM(require_dist(), 1);
 var BUILT_IN_RULE_COMMANDS = new Set(DEFAULT_CONFIG.layers.flatMap((l) => l.rules.map((r) => r.command)));
 function allowRuleLines(command) {
   if (BUILT_IN_RULE_COMMANDS.has(command)) {
@@ -17296,6 +17300,20 @@ function generateMultiSubcommandSnippet(command, subs) {
   }
   return lines.join("\n");
 }
+function buildCommandSnippet(command, subcommand) {
+  if (subcommand === void 0) {
+    const cmd = makeCommand(command, []);
+    return DEFAULT_CONFIG.layers[0].alwaysDeny.some((p) => commandMatchesName(cmd, p)) ? `alwaysAllow:
+  - "${command}"` : generateFullAllowSnippet(command);
+  }
+  const snippet = generateSubcommandSnippet(command, subcommand);
+  const { rules } = (0, import_yaml2.parse)(snippet);
+  const config = {
+    ...DEFAULT_CONFIG,
+    layers: [{ alwaysAllow: [], alwaysDeny: [], rules }, ...DEFAULT_CONFIG.layers]
+  };
+  return evaluate(parseCommand(`${command} ${subcommand}`), config).decision === "allow" ? snippet : null;
+}
 function displayReason(d) {
   if (d.displayReason !== void 0) return d.displayReason;
   return d.fromProjectConfig ? `project rule for ${d.command}` : d.reason;
@@ -17305,30 +17323,33 @@ function isSuggestable(g) {
   return g.matchedRuleSample === void 0 || g.matchedRuleSample === "default" || g.matchedRuleSample === `${g.command}:default`;
 }
 function commandFragments(command, cGroups) {
-  const ruleBearing = cGroups.some((g) => g.matchedRuleSample === `${command}:default`);
-  const hasBare = cGroups.some((g) => g.argShape === "");
+  const remaining = cGroups.filter((g) => !g.flagFirst);
+  const comments = [];
+  if (remaining.length < cGroups.length) {
+    comments.push(`# review manually: ${command} asked with a flag first; allow it by hand if all its flags are safe`);
+  }
+  if (remaining.length === 0) return { fragments: [], comments };
+  const ruleBearing = remaining.some((g) => g.matchedRuleSample === `${command}:default`);
+  const hasBare = remaining.some((g) => g.argShape === "");
   const subs = [];
-  for (const g of cGroups) {
+  for (const g of remaining) {
     if (g.argShape !== "" && !subs.includes(g.argShape)) subs.push(g.argShape);
   }
   const bareComment = `# review manually: ${command} asked bare but is rule-gated`;
   const subFragment = () => subs.length === 1 ? [generateSubcommandSnippet(command, subs[0])] : [generateMultiSubcommandSnippet(command, subs)];
   if (ruleBearing) {
-    if (subs.length === 0) {
-      return { fragments: [], comment: bareComment };
-    }
-    return { fragments: subFragment(), comment: hasBare ? bareComment : null };
+    if (hasBare) comments.push(bareComment);
+    return { fragments: subs.length === 0 ? [] : subFragment(), comments };
   }
   if (hasBare && subs.length === 0) {
-    return { fragments: [generateFullAllowSnippet(command)], comment: null };
+    return { fragments: [generateFullAllowSnippet(command)], comments };
   }
-  if (hasBare && subs.length > 0) {
-    return {
-      fragments: subFragment(),
-      comment: `# review manually: ${command} asked bare AND with subcommands (${subs.join(", ")}) - no blanket allow emitted`
-    };
+  if (hasBare) {
+    comments.push(
+      `# review manually: ${command} asked bare AND with subcommands (${subs.join(", ")}) - no blanket allow emitted`
+    );
   }
-  return { fragments: subFragment(), comment: null };
+  return { fragments: subFragment(), comments };
 }
 function projectCliHint(groups) {
   const pcGroups = groups.filter((g) => g.matchedRuleSample === "project-cli");
@@ -17360,9 +17381,9 @@ function buildAllowlistSnippet(groups, hint) {
     }
   }
   for (const [command, cGroups] of suggestableByCommand) {
-    const { fragments, comment } = commandFragments(command, cGroups);
+    const { fragments, comments } = commandFragments(command, cGroups);
     allowFragments.push(...fragments);
-    if (comment) commentLines.push(comment);
+    commentLines.push(...comments);
   }
   if (commentLines.length === 0 && allowFragments.length === 0) return "";
   const lines = [...commentLines];
@@ -18054,7 +18075,13 @@ function syntheticContribution(entry) {
   if (hasUnescapedChain(entry.cmd)) return null;
   return {
     key: `${tokens[0]}\0${argShape(tokens.slice(1))}\0${entry.decision}`,
-    contrib: { ts: entry.ts, decision: entry.decision, matchedRule: void 0, reason: entry.reason }
+    contrib: {
+      ts: entry.ts,
+      decision: entry.decision,
+      matchedRule: void 0,
+      reason: entry.reason,
+      flagFirst: tokens[1]?.startsWith("-") === true
+    }
   };
 }
 function collectContributions(entries) {
@@ -18074,7 +18101,8 @@ function collectContributions(entries) {
           ts: entry.ts,
           decision: detail.decision,
           matchedRule: typeof detail.matchedRule === "string" ? detail.matchedRule : void 0,
-          reason: typeof detail.reason === "string" ? detail.reason : ""
+          reason: typeof detail.reason === "string" ? detail.reason : "",
+          flagFirst: detail.args[0]?.startsWith("-") === true
         });
         contributed = true;
       }
@@ -18115,7 +18143,8 @@ function reduceGroup(key, contribs) {
     lastSeen,
     decisionSample,
     matchedRuleSample,
-    sampleReason
+    sampleReason,
+    ...contribs.some((c) => c.flagFirst) ? { flagFirst: true } : {}
   };
 }
 function aggregateAsks(entries) {
@@ -18681,6 +18710,7 @@ function printHelp() {
       "Usage: warden eval [options] <command>",
       "       warden probe <seconds> <command> [args...]",
       "       warden suggest [options]",
+      "       warden snippet <command> [<subcommand>]",
       "       warden validate [options]",
       "       warden diagnose [options]",
       "       warden doctor [options]",
@@ -18693,6 +18723,7 @@ function printHelp() {
       "  eval       Evaluate a shell command",
       "  probe      Run a disposable foreground command for up to 1-86400 seconds",
       "  suggest    Suggest rules from audit log",
+      "  snippet    Print the yaml that allows a command",
       "  validate   Validate warden.yaml config files",
       "  diagnose   Run diagnostics health-check",
       "  doctor     Alias for diagnose",
@@ -18706,6 +18737,7 @@ function printHelp() {
       "  probe:        child status, 124 on timeout, 126/127 on launch failure",
       "  eval:         0 = allow, 1 = ask, 2 = deny",
       "  suggest:      0 = report printed, 1 = usage or read error",
+      "  snippet:      0 = yaml printed, 1 = usage error or no subcommand rule possible",
       "  validate:     0 = no warnings, 1 = warnings found",
       "  diagnose:     0 = all checks pass, 1 = fail/unknown found",
       "",
@@ -18932,6 +18964,27 @@ function runSuggest(argv) {
   process.stdout.write(out + (out.endsWith("\n") ? "" : "\n"));
   process.exit(0);
 }
+function runSnippet(argv) {
+  if (argv[0] === "-h" || argv[0] === "--help") {
+    printHelp();
+    process.exit(0);
+  }
+  const validWords = argv.every((word) => /^[A-Za-z0-9_.@:\/+=,~-]+$/.test(word) && !word.endsWith(":"));
+  if (argv.length < 1 || argv.length > 2 || !validWords || argv[0].includes("=") || (0, import_path14.basename)(argv[0]) === "") {
+    process.stderr.write("Usage: warden snippet <command> [<subcommand>]\n");
+    process.exit(1);
+  }
+  const command = (0, import_path14.basename)(argv[0]);
+  const subcommand = argv[1];
+  const snippet = buildCommandSnippet(command, subcommand);
+  if (snippet === null) {
+    process.stderr.write(`a built-in rule covers ${command} ${subcommand}; only the full command can be allowed
+`);
+    process.exit(1);
+  }
+  process.stdout.write(snippet + "\n");
+  process.exit(0);
+}
 function main() {
   const argv = process.argv.slice(2);
   if (argv.length === 0 || argv[0] === "-h" || argv[0] === "--help") {
@@ -18946,6 +18999,8 @@ function main() {
     runEval(rest);
   } else if (subcommand === "suggest") {
     runSuggest(rest);
+  } else if (subcommand === "snippet") {
+    runSnippet(rest);
   } else if (subcommand === "validate") {
     runValidate(rest);
   } else if (subcommand === "diagnose" || subcommand === "doctor") {

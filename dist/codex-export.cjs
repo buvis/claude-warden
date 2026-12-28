@@ -17212,6 +17212,7 @@ function tryRemoteExec(cmd, config, depth) {
 }
 
 // src/suggest.ts
+var import_yaml2 = __toESM(require_dist(), 1);
 var BUILT_IN_RULE_COMMANDS = new Set(DEFAULT_CONFIG.layers.flatMap((l) => l.rules.map((r) => r.command)));
 function displayReason(d) {
   if (d.displayReason !== void 0) return d.displayReason;

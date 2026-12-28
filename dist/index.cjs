@@ -17777,6 +17777,7 @@ function tryRemoteExec(cmd, config, depth) {
 }
 
 // src/suggest.ts
+var import_yaml2 = __toESM(require_dist(), 1);
 var BUILT_IN_RULE_COMMANDS = new Set(DEFAULT_CONFIG.layers.flatMap((l) => l.rules.map((r) => r.command)));
 function allowRuleLines(command) {
   if (BUILT_IN_RULE_COMMANDS.has(command)) {
@@ -17789,19 +17790,39 @@ function allowRuleLines(command) {
   }
   return [`  - command: "${command}"`, "    default: allow"];
 }
-function blockedByOwnPolicyMessage(cmd, layer) {
-  return layer === "project" ? `"${cmd}" is blocked by .claude/warden.yaml in this project. Remove that entry to allow it.` : `"${cmd}" is blocked by your own alwaysDeny in ~/.claude/warden.yaml. Remove that entry to allow it.`;
+function blockedByOwnPolicyMessage(cmd) {
+  return `"${cmd}" is blocked by your own alwaysDeny in ~/.claude/warden.yaml. Remove that entry to allow it.`;
+}
+function projectRuleLines(details) {
+  const ownRulesOnly = /* @__PURE__ */ new Map();
+  for (const d of details) {
+    if (d.decision === "allow" || !(d.fromProjectConfig === true || d.matchedLayer === "project")) continue;
+    const ownRule = ["alwaysDeny", `${d.command}:default`, `${d.command}:argPattern`].includes(d.matchedRule ?? "");
+    ownRulesOnly.set(d.command, ownRule && (ownRulesOnly.get(d.command) ?? true));
+  }
+  return new Map(
+    [...ownRulesOnly].map(([cmd, ownRule]) => {
+      const trust = ownRule ? `, or add ${cmd} to alwaysAllow of a trustedProjects entry in ~/.claude/warden.yaml` : "";
+      return [cmd, `A rule in .claude/warden.yaml of this project stops "${cmd}". Change it there${trust}.`];
+    })
+  );
 }
 function generateAllowAdvice(details) {
   const lines = [];
   const alwaysAllowCmds = [];
   const ruleCmds = [];
+  const projectLines = projectRuleLines(details);
   const blockedMessages = [];
   for (const d of details) {
     if (d.decision === "allow") continue;
+    const projectLine = projectLines.get(d.command);
+    if (projectLine !== void 0) {
+      if (!blockedMessages.includes(projectLine)) blockedMessages.push(projectLine);
+      continue;
+    }
     if (d.matchedRule === "alwaysDeny") {
-      if (d.matchedLayer === "user" || d.matchedLayer === "project") {
-        const msg = blockedByOwnPolicyMessage(d.command, d.matchedLayer);
+      if (d.matchedLayer === "user") {
+        const msg = blockedByOwnPolicyMessage(d.command);
         if (!blockedMessages.includes(msg)) blockedMessages.push(msg);
         continue;
       }
@@ -17848,7 +17869,9 @@ function formatSystemMessage(decision, rawCommand, details, fallbackReason) {
       const displayName = d.resolvedFrom ? `${d.command} (via ${d.resolvedFrom})` : d.command;
       parts2.push(`${displayName}: ${displayReason(d)}`);
     }
-    const cmds = [...new Set(relevant.map((d) => d.command))];
+    const projectLines = projectRuleLines(relevant);
+    const cmds = [...new Set(relevant.map((d) => d.command))].filter((c) => !projectLines.has(c));
+    const onlyProject = cmds.length === 0 && projectLines.size > 0;
     const allowHint = cmds.length === 1 ? `/warden:allow ${cmds[0]}` : "/warden:allow";
     const body2 = parts2.length > 0 ? parts2.join("; ") : fallbackReason || "";
     if (relevant.some((d) => hasSignalTarget(d))) {
@@ -17861,9 +17884,11 @@ Warden cannot verify these targets are disposable probes. Check the targets befo
     if (relevant.some((d) => d.command === "warden" && mayRunProbe(d.args))) {
       return { reason: `[warden] ${body2}`, systemMessage: "Check the probe command and its duration in seconds." };
     }
-    const reason2 = `[warden] ${body2} (${allowHint})`;
-    const helpLines2 = ["To auto-allow, add to ~/.claude/warden.yaml:"];
-    const advisedCmds = /* @__PURE__ */ new Set();
+    const reason2 = onlyProject ? `[warden] ${body2}` : `[warden] ${body2} (${allowHint})`;
+    const helpLines2 = [...projectLines.values()];
+    if (onlyProject) return { reason: reason2, systemMessage: helpLines2.join("\n") };
+    helpLines2.push("To auto-allow, add to ~/.claude/warden.yaml:");
+    const advisedCmds = new Set(projectLines.keys());
     for (const d of relevant) {
       if (advisedCmds.has(d.command)) continue;
       advisedCmds.add(d.command);
