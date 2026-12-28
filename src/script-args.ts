@@ -94,6 +94,8 @@ const readNodeFlag: FlagReader = (args, index, run) => {
     return index + 1;
   }
   if (NODE_SWITCHES.has(args[index])) return index + 1;
+  // Node ignores the value of --print= and runs the operand.
+  if (args[index].startsWith('--print=')) return unknownFlag('--print');
   const { flag, value, next } = splitNodeFlag(args, index);
   const isText = NODE_TEXT_FLAGS.has(flag);
   const allowedValue = isText ? ANY_VALUE : NODE_VALUE_FLAGS.get(flag);
@@ -151,6 +153,8 @@ function readOperands(interpreter: Interpreter, operands: string[], run: Run): I
     const operand = operands.find((candidate) => PERL_BAD_OPERAND.test(candidate));
     if (operand !== undefined) return { kind: 'badOperand', operand };
   }
+  // `node inspect` is a subcommand that runs the next operand.
+  if (interpreter === 'node' && operands[0] === 'inspect') return unknownFlag('inspect');
   if (run.testMode) {
     return operands.length === 0 ? { kind: 'testWithoutFile' } : { ...run, files: operands };
   }
