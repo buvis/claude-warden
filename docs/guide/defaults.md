@@ -455,7 +455,7 @@ When you run an interpreter with inline code (`python -c`, `node -e`, `perl -e`,
 
 **Evasion signals cap the verdict at `unknown`.** Code that hides intent behind dynamic dispatch (`getattr`, `chr()`-built strings, `globalThis[...]`, `require` with a variable) never resolves to `safe`, even when no direct dangerous call is visible. A separate, stricter tier of **dangerous sinks** (`importlib` / `__import__`, `new Function`, bare `eval`/`exec`, and decode-then-execute patterns like `exec(base64.b64decode(...))`) returns `dangerous` instead of `unknown` — but the security outcome is the same: all of these resolve to ask.
 
-A user rule with `default: deny` always wins: a script the scanner would allow is still deferred to the deny rule. The scan only ever upgrades `ask` to `allow`, never downgrades a restriction. Set `auditAllowDecisions: true` in your `warden.yaml` to log every auto-allow for review.
+A user rule with `default: deny` wins: a script the scanner would allow is still deferred to the deny rule. One exception: an inline text or a script file that scans as `dangerous` or `cautious`, a missing code text and a plain interpreter prompt ask even then. A heredoc body is denied. The scan only ever upgrades `ask` to `allow`, never downgrades a restriction. Set `auditAllowDecisions: true` in your `warden.yaml` to log every auto-allow for review.
 
 ### Heredoc bodies
 

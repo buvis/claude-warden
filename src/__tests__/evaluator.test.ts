@@ -3972,6 +3972,12 @@ describe('interpreter arguments decide whether a script command may run', () => 
       ['node --test tool', 'node', '^tool$', 'cannot scan test file: tool'],
       ['node --test safe.js missing.js', 'node', '^missing[.]js$', 'script not found'],
       ['python3 missing.py', 'python3', '^missing[.]py$', 'script not found'],
+      [`python3 -m timeit 'import os'`, 'python3', '^timeit$', 'unknown module: timeit'],
+      ['python3 -m evil', 'python3', '^evil$', 'unknown module: evil'],
+      [
+        `perl -i -pe "s/a/b/" f`, 'perl', '^-i$',
+        'Perl `-i` does in-place file edits. Save the script to scripts/*.pl and run it.',
+      ],
     ];
 
     it.each(NEW_ASKS)('a user argPattern deny wins over the ask of %s', (cmd, command, pattern, reason) => {

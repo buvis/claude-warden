@@ -222,7 +222,7 @@ export function tryScriptEval(cmd: ParsedCommand, config: WardenConfig, cwd?: st
     case 'info': return allowUnlessDenied(cmd, 'version/help flag', rule, config);
     case 'unknownFlag': return askUnlessStricter(cmd, `unknown interpreter flag ${parsed.flag}`, rule, config);
     case 'inPlace':
-      return ask(cmd, 'Perl `-i` does in-place file edits. Save the script to scripts/*.pl and run it.', rule);
+      return askUnlessStricter(cmd, 'Perl `-i` does in-place file edits. Save the script to scripts/*.pl and run it.', rule, config);
     case 'missing':
       return ask(cmd, parsed.flag === '-m' ? 'missing module after -m' : `missing code after ${codeFlag}`, rule);
     case 'badOperand': return askUnlessStricter(cmd, `operand can run a command: ${parsed.operand}`, rule, config);
@@ -237,7 +237,7 @@ export function tryScriptEval(cmd: ParsedCommand, config: WardenConfig, cwd?: st
   if (module !== undefined) {
     return SAFE_PYTHON_MODULES.has(module)
       ? allowUnlessDenied(cmd, `safe module: ${module}`, rule, config)
-      : ask(cmd, `unknown module: ${module}`, rule);
+      : askUnlessStricter(cmd, `unknown module: ${module}`, rule, config);
   }
   if (files.length > 0) {
     const unscannable = files.find(file => !scriptFile.test(file));
