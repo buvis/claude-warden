@@ -8,9 +8,9 @@ import { evaluate } from '../evaluator';
 import { DEFAULT_CONFIG } from '../defaults';
 import {
   allowedRoots, writeTargets, writeScopeBreach, writeScopeState, breachReason, DISARM_LINE,
-  writeScopeDeny,
+  writeScopeDeny, assignmentLookup, assignmentsBefore,
 } from '../write-scope';
-import type { WardenConfig } from '../types';
+import type { ChainAssignment, WardenConfig } from '../types';
 
 /**
  * Autopilot write-scope fence, Bash half (PRD 00145). Mirrors
@@ -432,6 +432,50 @@ describe('writeScopeDeny: too-deep command', () => {
   it('still denies a too-deep command under WARDEN_YOLO with the fence armed', () => {
     const proc = runDenyCheck({}, { WARDEN_YOLO: '1' });
     expect(proc.status).toBe(2);
+  });
+});
+
+describe('assignmentLookup: the assignment in force at a command', () => {
+  function expectSameAsAssignmentsBefore(map: Map<string, ChainAssignment>, length: number) {
+    const names = [...map.keys(), 'unknown', 'aa'];
+    for (let index = 0; index <= length; index++) {
+      const lookup = assignmentLookup(map, index);
+      for (const name of names) {
+        expect(lookup.get(name), `${name} at ${index}`).toBe(assignmentsBefore(map, index).get(name));
+      }
+    }
+  }
+
+  it.each([
+    ['a name assigned many times', 'a=1; echo $a; a=2; echo $a; a=3; b=x; echo $a $b; b=y; a=4; echo $b'],
+    ['a name used before its first assignment', 'echo $a; echo $b; a=1; echo $a; b=2; echo $b'],
+    ['an assignment after &&', 'true && a=1; echo $a; false && a=2; echo $a'],
+    ['no assignment at all', 'echo hi; ls'],
+  ])('matches assignmentsBefore at every index for %s', (_label, command) => {
+    const parsed = parseCommand(command);
+    expectSameAsAssignmentsBefore(parsed.chainAssignments, parsed.commands.length);
+  });
+
+  it('gives an older value to an earlier command and the newest to a later one', () => {
+    const { chainAssignments } = parseCommand('a=old; echo $a; a=new; echo $a');
+    expect(assignmentLookup(chainAssignments, 0).get('a')?.value).toBe('old');
+    expect(assignmentLookup(chainAssignments, 1).get('a')?.value).toBe('new');
+    expect(assignmentLookup(chainAssignments, 1).get('unknown')).toBeUndefined();
+  });
+
+  it('follows a history whose from does not fall along the earlier chain', () => {
+    const oldest: ChainAssignment = { value: 'oldest', isDynamic: false };
+    const third: ChainAssignment = { value: 'third', isDynamic: false, from: 4, earlier: oldest };
+    const second: ChainAssignment = { value: 'second', isDynamic: false, from: 2, earlier: third };
+    const newest: ChainAssignment = { value: 'newest', isDynamic: false, from: 5, earlier: second };
+    const late: ChainAssignment = { value: null, isDynamic: true, from: 3 };
+    const map = new Map([['a', newest], ['b', late]]);
+
+    expectSameAsAssignmentsBefore(map, 7);
+    expect(assignmentLookup(map, 0).get('a')).toBe(oldest);
+    expect(assignmentLookup(map, 3).get('a')).toBe(second);
+    expect(assignmentLookup(map, 7).get('a')).toBe(newest);
+    expect(assignmentLookup(map, 0).get('b')).toBeUndefined();
   });
 });
 
