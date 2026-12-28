@@ -4298,6 +4298,8 @@ describe('a script that hides an effect from the name check asks', () => {
     `perl -ne 'my $x="ARGV"; print $x->[0]="id |"' a.txt`,
     `node -e "console.log(require('fs').readFileSync('important.txt', {flag:'w+'}))"`,
     `node -e "console.log(require('fs').promises.readFile('important.txt',{flag:'w'}))"`,
+    `node -e "console.log(Error.prepareStackTrace = (e, s) => s, (new Error).stack[0].getThis().vm.runInThisContext(1))"`,
+    `node -e "console.log(x.vm)"`,
   ])('asks for %s', (cmd) => {
     expect(eval_(cmd).decision).toBe('ask');
   });
@@ -4307,6 +4309,7 @@ describe('a script that hides an effect from the name check asks', () => {
     `perl -ane 'print $F[0]' a.txt`,
     `perl -ne 'print "$ARGV: $_"' a.txt`,
     `node -e "console.log(require('fs').readFileSync('a.txt', 'utf8'))"`,
+    `node -e "console.log(x.domain, x.http)"`,
   ])('allows %s', (cmd) => {
     expect(eval_(cmd).decision).toBe('allow');
   });

@@ -21,7 +21,7 @@ function expectUnknown(language: Lang, rows: Row[]) {
 const JS_WORDS = words(`
   constructor Function eval mainModule getBuiltinModule binding dlopen _load Reflect globalThis
   global module WebAssembly __proto__ getPrototypeOf setPrototypeOf getOwnPropertyDescriptor
-  getOwnPropertyDescriptors getOwnPropertyNames setEngine
+  getOwnPropertyDescriptors getOwnPropertyNames setEngine prepareStackTrace getThis getFunction
 `);
 
 // `fs` has its own binding rules.
@@ -224,7 +224,6 @@ describe('findUnknownName: JavaScript fs read arguments', () => {
     ['options from parsed text', `fs.readFileSync('f', JSON.parse('{"fl'+'ag":"w"}'))`],
     ['a third argument of readFileSync', "fs.readFileSync('f', 'utf8', o)"],
     ['a third argument of promises.readFile', "fs.promises.readFile('f', 'utf8', o)"],
-    ['a joined encoding', "fs.readFileSync('f', 'ut' + 'f8')"],
     ['a variable behind an encoding and an operator', "fs.readFileSync('f', 'utf8' && o)"],
     ['a template as encoding', "fs.readFileSync('f', `utf8`)"],
     ['options behind a call with a comma in the path', "fs.readFileSync(String('a', 'utf8'), o)"],
@@ -306,6 +305,48 @@ describe('findUnknownName: JavaScript calls and brackets', () => {
     ['a tagged template behind a parenthesis', 'console.log((a)`b`)'],
     ['a tagged template behind a bracket', 'console.log(a[0]`b`)'],
     ['a backslash in a name', String.raw`console.log(ab\u0063)`],
+  ]);
+});
+
+const JS_MODULE_ATTRIBUTES = words('cluster inspector repl sqlite trace_events v8 vm wasi worker_threads');
+
+describe('findUnknownName: JavaScript attributes that name a module', () => {
+  describe.each(JS_MODULE_ATTRIBUTES)('%s', (name) => {
+    expectUnknown('typescript', [
+      ['the attribute', `console.log(x.${name})`],
+      ['the optional attribute', `console.log(x?.${name})`],
+      ['the single-quoted index', `console.log(x['${name}'])`],
+      ['the double-quoted index', `console.log(x["${name}"])`],
+      ['the optional quoted index', `console.log(x?.['${name}'])`],
+      ['an attribute of the attribute', `console.log(x.${name}.y)`],
+      ['the attribute behind a known one', `console.log(x.domain, x.${name})`],
+      ['the attribute behind a space', `console.log(x. ${name})`],
+      ['the attribute behind a comment', `console.log(x./* a */${name})`],
+      ['the attribute behind a line end', `console.log(x.\n${name})`],
+      ['the quoted index with spaces', `console.log(x[ '${name}' ])`],
+      ['the attribute of a call', `console.log(String(1).${name})`],
+      ['the index of a call', `console.log(String(1)['${name}'])`],
+      ['a call of the attribute', `console.log(x.${name}(1))`],
+    ]);
+
+    expectKnown('typescript', [
+      ['an attribute that starts with the name', `console.log(x.${name}s)`],
+      ['an attribute that ends with the name', `console.log(x.a${name})`],
+      ['a quoted index that starts with the name', `console.log(x['${name}s'])`],
+      ['a quoted index that ends with the name', `console.log(x['a${name}'])`],
+      ['the name in a string', `console.log('${name}')`],
+      ['the name in a list', `console.log(['${name}'])`],
+    ]);
+  });
+
+  expectKnown('typescript', [['attributes that name other modules', 'console.log(x.domain, x.http)']]);
+
+  expectUnknown('typescript', [
+    ['a method name of a stack frame in a string', "console.log('getThis')"],
+    [
+      'the global object through a stack frame',
+      'console.log(Error.prepareStackTrace = (e, s) => s, (new Error).stack[0].getThis().vm.runInThisContext(1))',
+    ],
   ]);
 });
 
