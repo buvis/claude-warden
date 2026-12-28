@@ -256,16 +256,25 @@ function isSuggestable(g: AskGroup): boolean {
   );
 }
 
-// Snippet fragments (and any review-manually comment) for one command's
-// suggestable groups, per the design's rule-bearing decision table.
+// Snippet fragments (and any review-manually comments) for one command's
+// suggestable groups, per the design's rule-bearing decision table. A group
+// seen with a flag first gets a comment only: its argShape is empty like that
+// of a bare call, so the table would propose an allow-all rule for it.
 function commandFragments(
   command: string,
   cGroups: AskGroup[],
-): { fragments: string[]; comment: string | null } {
-  const ruleBearing = cGroups.some(g => g.matchedRuleSample === `${command}:default`);
-  const hasBare = cGroups.some(g => g.argShape === '');
+): { fragments: string[]; comments: string[] } {
+  const remaining = cGroups.filter(g => !g.flagFirst);
+  const comments: string[] = [];
+  if (remaining.length < cGroups.length) {
+    comments.push(`# review manually: ${command} asked with a flag first; allow it by hand if all its flags are safe`);
+  }
+  if (remaining.length === 0) return { fragments: [], comments };
+
+  const ruleBearing = remaining.some(g => g.matchedRuleSample === `${command}:default`);
+  const hasBare = remaining.some(g => g.argShape === '');
   const subs: string[] = [];
-  for (const g of cGroups) {
+  for (const g of remaining) {
     if (g.argShape !== '' && !subs.includes(g.argShape)) subs.push(g.argShape);
   }
 
@@ -277,22 +286,19 @@ function commandFragments(
       : [generateMultiSubcommandSnippet(command, subs)];
 
   if (ruleBearing) {
-    if (subs.length === 0) {
-      return { fragments: [], comment: bareComment };
-    }
-    return { fragments: subFragment(), comment: hasBare ? bareComment : null };
+    if (hasBare) comments.push(bareComment);
+    return { fragments: subs.length === 0 ? [] : subFragment(), comments };
   }
 
   if (hasBare && subs.length === 0) {
-    return { fragments: [generateFullAllowSnippet(command)], comment: null };
+    return { fragments: [generateFullAllowSnippet(command)], comments };
   }
-  if (hasBare && subs.length > 0) {
-    return {
-      fragments: subFragment(),
-      comment: `# review manually: ${command} asked bare AND with subcommands (${subs.join(', ')}) - no blanket allow emitted`,
-    };
+  if (hasBare) {
+    comments.push(
+      `# review manually: ${command} asked bare AND with subcommands (${subs.join(', ')}) - no blanket allow emitted`,
+    );
   }
-  return { fragments: subFragment(), comment: null };
+  return { fragments: subFragment(), comments };
 }
 
 // One aggregate "flip the default" hint for every project-cli classified
@@ -334,9 +340,9 @@ function buildAllowlistSnippet(groups: AskGroup[], hint: string | null): string 
 
   // Build allow fragments per command in first-appearance order
   for (const [command, cGroups] of suggestableByCommand) {
-    const { fragments, comment } = commandFragments(command, cGroups);
+    const { fragments, comments } = commandFragments(command, cGroups);
     allowFragments.push(...fragments);
-    if (comment) commentLines.push(comment);
+    commentLines.push(...comments);
   }
 
   if (commentLines.length === 0 && allowFragments.length === 0) return '';

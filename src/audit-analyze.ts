@@ -25,6 +25,8 @@ export interface AskGroup {
   sampleReason: string;
   decisionSample: Decision;
   matchedRuleSample?: string;
+  // Present when at least one call in the group had a flag as its first argument.
+  flagFirst?: true;
 }
 
 const VALID_DECISIONS = new Set<Decision>(['allow', 'deny', 'ask']);
@@ -94,6 +96,7 @@ interface Contribution {
   decision: Decision;
   matchedRule: string | undefined;
   reason: string;
+  flagFirst: boolean;
 }
 
 // Tolerate a present-but-malformed details value: only an object carrying a
@@ -139,7 +142,13 @@ function syntheticContribution(
   if (hasUnescapedChain(entry.cmd)) return null;
   return {
     key: `${tokens[0]}\x00${argShape(tokens.slice(1))}\x00${entry.decision}`,
-    contrib: { ts: entry.ts, decision: entry.decision, matchedRule: undefined, reason: entry.reason },
+    contrib: {
+      ts: entry.ts,
+      decision: entry.decision,
+      matchedRule: undefined,
+      reason: entry.reason,
+      flagFirst: tokens[1]?.startsWith('-') === true,
+    },
   };
 }
 
@@ -162,6 +171,7 @@ function collectContributions(entries: AuditEntry[]): Map<string, Contribution[]
           decision: detail.decision,
           matchedRule: typeof detail.matchedRule === 'string' ? detail.matchedRule : undefined,
           reason: typeof detail.reason === 'string' ? detail.reason : '',
+          flagFirst: detail.args[0]?.startsWith('-') === true,
         });
         contributed = true;
       }
@@ -210,6 +220,7 @@ function reduceGroup(key: string, contribs: Contribution[]): AskGroup {
     decisionSample,
     matchedRuleSample,
     sampleReason,
+    ...(contribs.some((c) => c.flagFirst) ? { flagFirst: true as const } : {}),
   };
 }
 
