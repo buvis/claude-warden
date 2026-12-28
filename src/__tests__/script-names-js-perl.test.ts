@@ -37,6 +37,9 @@ describe('findUnknownName: JavaScript words and escapes', () => {
     expect(findUnknownName(`console.log(a.${word})`, 'typescript')).not.toBeNull();
     expect(findUnknownName(`console.log('${word}')`, 'typescript')).not.toBeNull();
     expect(findUnknownName(`// ${word}\nconsole.log(1)`, 'typescript')).not.toBeNull();
+    expect(findUnknownName(`console.log('a ${word} b')`, 'typescript')).not.toBeNull();
+    expect(findUnknownName(`console.log(\`\${1} ${word}\`)`, 'typescript')).not.toBeNull();
+    expect(findUnknownName(`/* a ${word} */ console.log(1)`, 'typescript')).not.toBeNull();
     expect(findUnknownName(`console.log('${word}x')`, 'typescript')).toBeNull();
   });
 
@@ -327,6 +330,15 @@ describe('findUnknownName: JavaScript attributes that name a module', () => {
       ['the attribute of a call', `console.log(String(1).${name})`],
       ['the index of a call', `console.log(String(1)['${name}'])`],
       ['a call of the attribute', `console.log(x.${name}(1))`],
+      ['the attribute of an attribute', `console.log(x.y.${name})`],
+      ['the index of an attribute', `console.log(x.y['${name}'])`],
+      ['the index of an index', `console.log(x[0]['${name}'])`],
+      ['the attribute of an index', `console.log(x[0].${name})`],
+      ['the attribute of a string', `console.log('a'.${name})`],
+      ['the attribute behind a line comment', `console.log(x.// a\n${name})`],
+      ['the attribute with its dot behind a line end', `console.log(x\n.${name})`],
+      ['the attribute in a template', `console.log(\`\${x.${name}}\`)`],
+      ['the index in a template', `console.log(\`\${x['${name}']}\`)`],
     ]);
 
     expectKnown('typescript', [
@@ -336,10 +348,17 @@ describe('findUnknownName: JavaScript attributes that name a module', () => {
       ['a quoted index that ends with the name', `console.log(x['a${name}'])`],
       ['the name in a string', `console.log('${name}')`],
       ['the name in a list', `console.log(['${name}'])`],
+      ['the attribute in a string', `console.log('x.${name}')`],
+      ['the attribute in a comment', `// x.${name}\nconsole.log(1)`],
+      ['an attribute with a dollar sign behind the name', `console.log(x.${name}$)`],
     ]);
   });
 
   expectKnown('typescript', [['attributes that name other modules', 'console.log(x.domain, x.http)']]);
+
+  it.each(['root', 'self', 'window', 'dns', 'net', 'tls', 'https', 'sys', ...JS_MODULES])('knows the attribute %s', (name) => {
+    expect(findUnknownName(`console.log(x.${name}, x['${name}'])`, 'typescript')).toBeNull();
+  });
 
   expectUnknown('typescript', [
     ['a method name of a stack frame in a string', "console.log('getThis')"],
