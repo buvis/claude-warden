@@ -19,6 +19,7 @@
 
 ### Fixed
 
+- **allow**: /warden:allow takes its yaml from `warden snippet`, checks that the command is then allowed, and undoes a change that does nothing
 - **suggest**: when a rule in a project's `.claude/warden.yaml` stops a command, say so and point to a place that can change it, instead of advice that cannot lift the rule
 - **suggest**: `warden suggest` no longer proposes an allow-all rule for a command that was seen with a flag first; it prints a review comment instead
 - **scanner**: ask for scripts that were allowed although they can hide or start other code: TypeScript with a `/` behind a type (`1 as Array<number> / ...`), Perl that can change `@ARGV`, uses `->`, a second index (`$x[0][1]`) or a typeglob (also behind a file handle, as in `print $x *name`), `fs.readFile`, `fs.readFileSync` and `fs.promises.readFile` with an options object (its `flag` can empty the file), JavaScript that reads a stack frame (`getThis`) or an attribute such as `.vm` or `.worker_threads`, Python that uses `platform` for anything but `python_version`, calls `uuid.uuid1()` or `.copy` with an argument (`Path.copy` writes files), holds a `case` clause (its pattern can read any attribute) or a word in front of an import (`lazy from x import y`), or uses `sys.path` outside `print`, `len` and a literal `.join`, a script path with `..` that goes through a link to a different file; a stricter user rule for the interpreter now also wins when a script file cannot be read, for a Python module that is not on the built-in list (`python3 -m evil`) and for `perl -i`

@@ -8,63 +8,43 @@ This command supports two modes:
 ## Mode 1: With arguments (e.g., `/warden:allow npx clawhub`)
 
 Parse the argument to extract the command and optional sub-command:
-- If a single word (e.g., `/warden:allow npx`): allow the entire command.
+- If a single word (e.g., `/warden:allow npx`): allow the entire command (Option A).
 - If multiple words (e.g., `/warden:allow npx clawhub`): the first word is the command, the second is the sub-command. Ask the user which option they prefer:
 
-  **Option A - Allow all `<command>`**: Adds a rule with `default: allow` for the entire command. First check whether `<command>` has a built-in rule (a `command:` entry in the rules of warden's default config). Rules merge across layers and the most restrictive decision wins, so a plain `default: allow` cannot loosen a built-in rule.
+  **Option A - Allow all `<command>`**.
 
-  If `<command>` has a built-in rule, add `override: true` and the warning comment above the rule:
-  ```yaml
-  rules:
-    # override: true also drops the built-in argument checks for this command.
-    - command: "<command>"
-      default: allow
-      override: true
-  ```
+  **Option B - Allow only `<command> <subcommand>`**.
 
-  If `<command>` has no built-in rule, write `default: allow` with no `override`:
-  ```yaml
-  rules:
-    - command: "<command>"
-      default: allow
-  ```
+If the command is a wrapper (`timeout`, `env`, `nohup`, `xargs`, `uv run`, `find -exec`), the inner command is what answers. Ask the user for the inner command and use it instead of the wrapper.
 
-  **Option B - Allow only `<command> <subcommand>`**: Adds an argPattern rule that only allows the specific sub-command.
+Get the YAML from warden. Do not write it yourself.
 
-  If `<command>` has no built-in rule, keep the default as `ask`:
-  ```yaml
-  rules:
-    - command: "<command>"
-      default: ask
-      argPatterns:
-        - match:
-            argsMatch: ['^<subcommand>( |$)']
-          decision: allow
-          description: Allow <command> <subcommand>
-  ```
+```bash
+# Option A
+node "${CLAUDE_PLUGIN_ROOT}/dist/cli.cjs" snippet '<command>'
+# Option B
+node "${CLAUDE_PLUGIN_ROOT}/dist/cli.cjs" snippet '<command>' '<subcommand>'
+```
 
-  If `<command>` has a built-in rule, leave out `default` entirely. A user `default` is capped against the built-in rule's own argPatterns, so writing `default: ask` here would cap every other built-in allow pattern of that command down to `ask`:
-  ```yaml
-  rules:
-    - command: "<command>"
-      argPatterns:
-        - match:
-            argsMatch: ['^<subcommand>( |$)']
-          decision: allow
-          description: Allow <command> <subcommand>
-  ```
+Pass each word as one single-quoted argument, with each `'` inside it written as `'\''`.
 
-  This has no effect when a built-in `ask` pattern already covers `<subcommand>` (for example `npm publish`, `docker run`, `git push --force`): the built-in `ask` still outranks the generated `allow`. Only `override: true` (Option A) exempts the command from that cap.
+- If Option B exits 1 with the "a built-in rule covers" message, offer the full command only (Option A), and say that it also drops the built-in argument checks.
+- On the usage error (also exit 1), report the message and write nothing.
 
-After the user picks an option, proceed to apply the YAML snippet (see "Applying the config" below).
+After the user picks an option, apply the printed YAML, including its comment lines (see "Applying the config" below).
 
 ## Mode 2: No arguments (e.g., `/warden:allow`)
 
-Look at the most recent warden block or flagged message in the conversation. It should contain either:
-- A YAML snippet showing how to allow the blocked/flagged command, or
-- Option A / Option B suggestions for allowing the command
+Look at the most recent warden block or flagged message in the conversation. It should contain one of:
+- A YAML snippet showing how to allow the blocked/flagged command,
+- Option A / Option B suggestions for allowing the command, or
+- A line that says a rule in the project's `.claude/warden.yaml` stops the command
 
 If the message shows both options (Option A for the full command, Option B for a specific sub-command), ask the user which they prefer. Otherwise, use the snippet provided.
+
+For a project rule line:
+- Long line (it also offers `alwaysAllow` of a `trustedProjects` entry): write a `trustedProjects` entry with `alwaysAllow` for that command and project.
+- Short line (it only says to change the rule in the project): say that no user entry lifts the block, and write nothing.
 
 ## Applying the config
 
@@ -80,8 +60,24 @@ trustedProjects:
       - "<command>"
 ```
 
-If the config file doesn't exist yet, create it with just the snippet content. If it already exists, merge the snippet into the existing config:
-- For `alwaysAllow`: append to the existing array, avoiding duplicates.
-- For `rules`: if a rule for the same command already exists, merge `argPatterns` into it (append new patterns, avoid duplicates by checking the `argsMatch` value). If no rule exists for the command, add the new rule entry.
-
 Ask the user whether this allow should apply everywhere (plain `~/.claude/warden.yaml`) or only to the current project (`trustedProjects` entry) if it's not obvious from context.
+
+The write is provisional in both modes until the active configuration confirms it:
+
+1. Before the edit, keep the previous content of `~/.claude/warden.yaml`, or note that the file did not exist.
+2. Apply the snippet. If the config file doesn't exist yet, create it with just the snippet content. If it already exists, merge the snippet into the existing config:
+   - For `alwaysAllow`: append to the existing array, avoiding duplicates.
+   - For `rules`, if no rule exists for the command: add the new rule entry.
+   - For an Option A snippet, if a rule for the command already exists: set the snippet's `default` and `override` on that rule. Without this, nothing changes after an earlier Option B.
+   - For an Option B snippet, if a rule for the command already exists: only add its `argPatterns` entry (avoid duplicates by checking the `argsMatch` value). Leave the rule's `default`, `override` and other patterns as they are.
+3. Check the result. `eval` only judges the command, it runs nothing.
+   ```bash
+   node "${CLAUDE_PLUGIN_ROOT}/dist/cli.cjs" eval '<invocation>'
+   ```
+   - `<invocation>` is the one command of the blocked line that the snippet is for, not a whole pipeline or chain. In Mode 1 with no such line in the conversation, use `<command> [<subcommand>]`.
+   - Pass it as one single-quoted argument, with each `'` inside it written as `'\''`.
+   - For a `trustedProjects` entry, run it from that project.
+4. Decision `allow`: done.
+5. Any other decision: restore the previous content (or remove the file you created), so that no change that does nothing stays in the config. Report the decision and the reason `eval` gave. Name the entry that still wins and the edit that would allow the command (for example: remove your own `alwaysDeny` entry). Do not make that edit unless the user asks for it.
+
+If the Mode 2 YAML covers several commands, run the check for each command. When any check fails, restore the whole file and report each result.
