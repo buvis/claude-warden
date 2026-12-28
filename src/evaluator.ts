@@ -395,14 +395,18 @@ const tempDirRmLayer: DecisionLayer = ({ cmd, config }) =>
 const chainLocalRmLayer: DecisionLayer = ({ cmd, config, chain, cwd }) =>
   cmd.command === 'rm' && chain?.size ? evaluateRmChainLocal(cmd, chain, config, cwd) : null;
 
+/** Judge the command that a trusted remote or a wrapper runs; null when `cmd` runs none. */
+function judgeInnerCommand({ cmd, config, depth, cwd, pathTampered }: EvalContext): CommandEvalDetail | null {
+  return tryRemoteExec(cmd, config, depth) ?? trySubcommandRunner(cmd, config, depth, cwd, pathTampered);
+}
+
 // Specialized evaluators: trusted remote contexts, subcommand runners (uv/xargs/find/npx),
 // and script-safety scanning (python/node/perl/ruby/php). Real evaluations, not defaults.
-const specializedLayer: DecisionLayer = ({ cmd, config, depth, cwd, pathTampered }) => {
+const specializedLayer: DecisionLayer = (ctx) => {
+  const { cmd, config, cwd, pathTampered } = ctx;
   // A lint input is data. Leave its decision to policy instead of scanning it as executed PHP.
   if (cmd.readOnlyCheck) return null;
-  const result = tryRemoteExec(cmd, config, depth) ??
-    trySubcommandRunner(cmd, config, depth, cwd, pathTampered) ??
-    tryScriptEval(cmd, config, cwd);
+  const result = judgeInnerCommand(ctx) ?? tryScriptEval(cmd, config, cwd);
   if (cmd.command !== 'warden' || !result) return result;
   const policy = configuredRule(cmd, config);
   if (policy && DECISION_RANK[policy.decision] > DECISION_RANK[result.decision]) return applyMark(policy, result.unreadable);
@@ -442,6 +446,19 @@ const PRE_LAYERS: DecisionLayer[] = [persistenceWriteLayer, scopedAlwaysPolicy, 
 // 'deny' this whole group is skipped (see evaluateCommand), so no auto-allow can fire.
 const AUTO_ALLOW_LAYERS: DecisionLayer[] = [chainResolvedBinary, localBinary, signalZero, readOnlyCheckLayer, localRsyncLayer, tempDirRmLayer, chainLocalRmLayer];
 
+/** Layers that answer before specializedLayer looks at the command inside a wrapper. */
+const LAYERS_BEFORE_INNER = new Set([...PRE_LAYERS, ...AUTO_ALLOW_LAYERS]);
+
+/**
+ * Add what the inner command says to an early answer. Its mark always counts. Its deny
+ * beats an ask, but an allow (the user trusts the wrapper) only when it is unreadable.
+ */
+function withInnerResult(early: CommandEvalDetail, inner: CommandEvalDetail | null): CommandEvalDetail {
+  if (!inner) return early;
+  if (inner.decision === 'deny' && (early.decision === 'ask' || (early.decision === 'allow' && inner.unreadable))) return inner;
+  return applyMark(early, inner.unreadable);
+}
+
 // Real evaluations that run regardless of defaultDecision.
 const RESOLVE_LAYERS: DecisionLayer[] = [specializedLayer, commandRulesLayer];
 
@@ -461,7 +478,7 @@ export function evaluateCommand(cmd: ParsedCommand, config: WardenConfig, depth:
   for (const layer of [...PRE_LAYERS, shellRedirectLayer, ...autoAllow, ...RESOLVE_LAYERS, ...postResolveAutoAllow]) {
     const r = layer(ctx);
     if (r) {
-      result = r;
+      result = LAYERS_BEFORE_INNER.has(layer) && !cmd.readOnlyCheck ? withInnerResult(r, judgeInnerCommand(ctx)) : r;
       break;
     }
   }
