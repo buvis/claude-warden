@@ -22,8 +22,31 @@ function shellQuote(arg: string): string {
   return arg;
 }
 
+/** Per evaluation: the config inside each target, and the fly results under each config. */
+let remoteConfigs = new WeakMap<WardenConfig, Map<TrustedTarget | null, WardenConfig>>();
+let flyResults = new WeakMap<WardenConfig, Map<string, CommandEvalDetail>>();
+
+/** Forget the results of the last evaluation. `evaluate` calls it at depth 0. */
+export function resetRemoteCaches(): void {
+  remoteConfigs = new WeakMap();
+  flyResults = new WeakMap();
+}
+
+function cachedIn<K, V>(caches: WeakMap<WardenConfig, Map<K, V>>, config: WardenConfig, key: K, make: () => V): V {
+  let cache = caches.get(config);
+  if (!cache) caches.set(config, cache = new Map());
+  let value = cache.get(key);
+  if (value === undefined) cache.set(key, value = make());
+  return value;
+}
+
+/** The config inside a target: one object per config and target, so that flyResults can find it again. */
+function configWithContextOverrides(config: WardenConfig, target: TrustedTarget | null = null): WardenConfig {
+  return cachedIn(remoteConfigs, config, target, () => buildContextConfig(config, target));
+}
+
 /** Build a config with trustedContextOverrides applied as the highest-priority layer. */
-function configWithContextOverrides(config: WardenConfig, target?: TrustedTarget | null): WardenConfig {
+function buildContextConfig(config: WardenConfig, target: TrustedTarget | null): WardenConfig {
   const overrideLayers = [];
   // Per-target overrides take highest priority
   if (target?.overrides) overrideLayers.push(target.overrides);
@@ -457,11 +480,23 @@ function evaluateFlyCommand(cmd: ParsedCommand, config: WardenConfig, targets: T
   const matched = findMatchingTarget(app, targets);
   if (!matched) return null;
 
+  // Both readings can hold the same nested fly command. Judged once per depth, it
+  // costs the same at each level; judged again, it would double the work per level.
+  return cachedIn(flyResults, config, JSON.stringify([depth, command, args]), () =>
+    judgeFlyReadings(cmd, app, remoteArgs, flyCommand, config, matched, depth));
+}
+
+function judgeFlyReadings(
+  { command, args }: ParsedCommand, app: string, remoteArgs: string[], flyCommand: string | null,
+  config: WardenConfig, matched: TrustedTarget, depth: number,
+): CommandEvalDetail {
   const walked = flyCommand !== null
     ? evaluateFlyRemoteCommand(flyCommand, config, matched, depth)
     : evaluateRemoteCommand(remoteArgs, config, matched, depth);
   const effective = effectiveFlyCommand(args);
-  const judged = effective === null ? walked : evaluateFlyRemoteCommand(effective, config, matched, depth);
+  const judged = effective === null || effective === flyCommand
+    ? walked
+    : evaluateFlyRemoteCommand(effective, config, matched, depth);
   const result = applyMark(
     DECISION_RANK[judged.decision] > DECISION_RANK[walked.decision] ? judged : walked,
     strongerMark(walked.unreadable, judged.unreadable),

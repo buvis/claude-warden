@@ -9,7 +9,7 @@ import { parseCommand } from './parser';
 import { pathGlobToRegex } from './glob';
 import { evaluateTargetPolicies } from './targets';
 import { warn } from './rules';
-import { tryRemoteExec } from './remote-exec';
+import { tryRemoteExec, resetRemoteCaches } from './remote-exec';
 import { matchesDangerousEnv } from './env-danger';
 import { isBareOrSystemCommand, trySubcommandRunner } from './subcommand-runner';
 import { tryScriptEval } from './script-eval';
@@ -88,6 +88,7 @@ export function applyMark(result: EvalResult | CommandEvalDetail, mark: Unreadab
 }
 
 export function evaluate(parsed: ParseResult, config: WardenConfig, depth: number = 0, cwd?: string, inheritedPathTampered: boolean = false): EvalResult {
+  if (depth === 0) resetRemoteCaches();
   if (depth > MAX_RECURSION_DEPTH) {
     return { decision: 'ask', reason: 'too many nested commands', rawReason: 'too many nested commands', details: [], unreadable: 'too-deep' };
   }
@@ -470,6 +471,7 @@ const RESOLVE_LAYERS: DecisionLayer[] = [specializedLayer, commandRulesLayer];
 const POST_RESOLVE_AUTO_ALLOW_LAYERS: DecisionLayer[] = [projectCliLayer];
 
 export function evaluateCommand(cmd: ParsedCommand, config: WardenConfig, depth: number = 0, chainAssignments?: AssignmentLookup, cwd?: string, chainTampered: boolean = false): CommandEvalDetail {
+  if (depth === 0) resetRemoteCaches();
   const pathTampered = chainTampered || cmd.envPrefixes.some(p => /^PATH=/.test(p));
   const ctx: EvalContext = { cmd, config, depth, chain: chainAssignments, cwd, pathTampered };
 
