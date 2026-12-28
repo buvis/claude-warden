@@ -213,7 +213,7 @@ class PythonChecker {
       if (before === '.') this.checkAttribute(i, text);
       else if (text === 'import') i = PY_STATEMENT_STARTS.includes(before) ? this.checkImport(i) : fail('import');
       else if (text === 'from' && PY_STATEMENT_STARTS.includes(before)) i = this.checkFromImport(i);
-      // A class pattern reads attributes by keyword. No pattern starts with `=` or `.`, so there `case` is a variable.
+      // A class pattern reads attributes by keyword. No pattern starts with the token `=` or `.` (`.5` is one token).
       else if (text === 'case' && PY_STATEMENT_STARTS.includes(before) && !['=', '.'].includes(textAt(this.tokens, i + 1))) fail('case');
       else this.checkName(i, text);
     }
