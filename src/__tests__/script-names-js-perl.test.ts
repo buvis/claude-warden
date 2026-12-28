@@ -483,7 +483,9 @@ describe('findUnknownName: Perl code outside strings', () => {
     ['a typeglob behind an equals sign', 'my $y = *$x'],
     ['a typeglob behind a plus sign', 'print 1 + *$x'],
     ['a typeglob behind a product sign', 'print 2 * *$x'],
-    ['a product behind a hash key', 'print $h{"a"} * 2'],
+    ['a typeglob behind another word', 'my $x="ARGV"; print scalar *$x=["id |"]'],
+    ['two asterisks behind another word', 'print uc **$x'],
+    ['a product behind a hash key','print $h{"a"} * 2'],
     ['a power behind a hash key', 'print $h{"a"} ** 2'],
   ]);
 
