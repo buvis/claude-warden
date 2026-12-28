@@ -284,3 +284,103 @@ describe('nesting depth alone never suppresses the unrelated sudo always-deny ru
     expect(at201.parseError).toBe(true);
   });
 });
+
+describe('unreadable command: decision per mode and per mark', () => {
+  type Mode = 'normal' | 'unattended' | 'session yolo' | 'bypassPermissions' | 'WARDEN_YOLO';
+  type Outcome = { decision: string | undefined; exitCode: number };
+
+  const ASK: Outcome = { decision: 'ask', exitCode: 0 };
+  const DENY: Outcome = { decision: 'deny', exitCode: 2 };
+  const NO_ANSWER: Outcome = { decision: undefined, exitCode: 0 };
+
+  const TOO_DEEP = `timeout 5 bash -c "${nestedIfThenFi(2000)}"`;
+  const SYNTAX = 'echo "';
+
+  let sessionId: string | undefined;
+
+  afterEach(() => {
+    if (sessionId) deactivateYolo(sessionId);
+    sessionId = undefined;
+  });
+
+  function runInMode(mode: Mode, command: string): Outcome {
+    if (mode === 'session yolo') {
+      sessionId = `test-unreadable-yolo-${randomUUID()}`;
+      activateYolo(sessionId, null);
+    }
+    const env: Record<string, string> =
+      mode === 'unattended' ? { WARDEN_UNATTENDED: '1' }
+      : mode === 'WARDEN_YOLO' ? { WARDEN_YOLO: '1' }
+      : {};
+    const { decision, exitCode } = runHook(command, env, {
+      sessionId,
+      permissionMode: mode === 'bypassPermissions' ? 'bypassPermissions' : undefined,
+    });
+    return { decision, exitCode };
+  }
+
+  describe('the mark alone', () => {
+    it.each<[Mode, string, Outcome]>([
+      ['normal', 'ask', ASK],
+      ['unattended', 'deny', DENY],
+      ['session yolo', 'deny', DENY],
+      ['bypassPermissions', 'deny', DENY],
+      ['WARDEN_YOLO', 'deny', DENY],
+    ])('too-deep, %s: %s', (mode, _label, expected) => {
+      expect(runInMode(mode, TOO_DEEP)).toEqual(expected);
+    }, 15000);
+
+    it.each<[Mode, string, Outcome]>([
+      ['normal', 'ask', ASK],
+      ['unattended', 'deny', DENY],
+      ['session yolo', 'ask', ASK],
+      ['bypassPermissions', 'no answer', NO_ANSWER],
+      ['WARDEN_YOLO', 'no answer', NO_ANSWER],
+    ])('syntax, %s: %s', (mode, _label, expected) => {
+      expect(runInMode(mode, SYNTAX)).toEqual(expected);
+    }, 15000);
+  });
+
+  describe('the mark next to a denied command', () => {
+    it.each<[Mode, string, Outcome]>([
+      ['normal', 'deny', DENY],
+      ['unattended', 'deny', DENY],
+      ['session yolo', 'deny', DENY],
+      ['bypassPermissions', 'deny', DENY],
+      ['WARDEN_YOLO', 'deny', DENY],
+    ])('sudo plus too-deep, %s: %s', (mode, _label, expected) => {
+      expect(runInMode(mode, `sudo ls; ${TOO_DEEP}`)).toEqual(expected);
+    }, 15000);
+
+    // The whole line does not parse, so there is no sudo to deny: only the mark counts.
+    it.each<[Mode, string, Outcome]>([
+      ['normal', 'ask', ASK],
+      ['unattended', 'deny', DENY],
+      ['session yolo', 'ask', ASK],
+      ['bypassPermissions', 'no answer', NO_ANSWER],
+      ['WARDEN_YOLO', 'no answer', NO_ANSWER],
+    ])('sudo plus an unparseable line, %s: %s',(mode, _label, expected) => {
+      expect(runInMode(mode, `sudo ls; ${SYNTAX}`)).toEqual(expected);
+    }, 15000);
+
+    // Here the outer line parses and only the shell body does not, so sudo is
+    // visible to the evaluator beside the mark.
+    it.each<[Mode]>([['normal'], ['session yolo']])(
+      'sudo plus a shell body with a syntax error, %s: deny',
+      (mode) => {
+        expect(runInMode(mode, `sudo ls; bash -c '${SYNTAX}'`)).toEqual(DENY);
+      },
+      15000,
+    );
+  });
+
+  describe('readable commands under session yolo', () => {
+    it('denies a denied command next to an unknown command substitution', () => {
+      expect(runInMode('session yolo', 'sudo ls; echo $(unknowncmd)')).toEqual(DENY);
+    }, 15000);
+
+    it('allows a safe command', () => {
+      expect(runInMode('session yolo', 'echo hi')).toEqual({ decision: 'allow', exitCode: 0 });
+    }, 15000);
+  });
+});
