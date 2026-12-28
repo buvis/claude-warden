@@ -220,7 +220,7 @@ describe('deny advice chosen by cause (matchedLayer)', () => {
     ];
     const projectSnippet = generateAllowSnippet(projectDetails);
     expect(projectSnippet).not.toContain('alwaysAllow:');
-    expect(projectSnippet).toContain('"git" is blocked by .claude/warden.yaml in this project. Remove that entry to allow it.');
+    expect(projectSnippet).toContain('A rule in .claude/warden.yaml of this project stops "git". Change it there, or add git to alwaysAllow of a trustedProjects entry in ~/.claude/warden.yaml.');
   });
 
   it('built_in_always_deny_advice_still_allows_sudo', () => {
@@ -258,7 +258,7 @@ describe('deny advice chosen by cause (matchedLayer)', () => {
 
   it.each([
     ['user', withLayers(layer({ alwaysDeny: ['git'] })), 'by your own alwaysDeny'],
-    ['project', withLayers(layer({ alwaysDeny: ['git'], fromProject: true }), layer({})), 'in this project'],
+    ['project', withLayers(layer({ alwaysDeny: ['git'], fromProject: true }), layer({})), 'of this project stops "git"'],
   ])('following the %s alwaysDeny advice (remove the entry) unblocks the command', (matchedLayer, config, text) => {
     const { decision, details } = evaluate(parseCommand('git status'), config);
     expect([decision, details[0].matchedLayer]).toEqual(['deny', matchedLayer]);
