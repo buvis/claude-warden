@@ -16612,24 +16612,12 @@ var import_path12 = require("path");
 var import_fs7 = require("fs");
 var import_path11 = require("path");
 
-// src/script-names.ts
+// src/script-lexer.ts
 var setOf = (text) => new Set(text.trim().split(/\s+/));
 var UnknownName = class extends Error {
 };
 function fail(name) {
   throw new UnknownName(name);
-}
-function findUnknownName(code, language) {
-  try {
-    if (code.includes("\0")) fail("null character");
-    if (language === "python") checkPython(code);
-    else if (language === "typescript") checkJavaScript(code);
-    else new PerlChecker(code).check();
-    return null;
-  } catch (err) {
-    if (err instanceof UnknownName) return err.message;
-    throw err;
-  }
 }
 var NUMBER = /0[xXoObB][\da-fA-F_]+n?|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d[\d_]*)?[jJn]?/y;
 var WORD = /[A-Za-z_]\w*/y;
@@ -16686,6 +16674,127 @@ var Lexer2 = class {
     return fail("unterminated string");
   }
 };
+
+// src/script-names-perl.ts
+var PERL_WORDS = setOf("print my join uc lc ucfirst lcfirst length sprintf scalar reverse substr abs int");
+var PERL_USE = /use[ \t\r\n]+(?:strict|warnings|utf8|feature|List::Util)(?:[ \t\r\n]+(?:'[\w:.]*'|"[\w:.]*"|qw\([\w \t\r\n]*\)))?[ \t\r\n]*(?=;|$)/y;
+var PERL_SHEBANG = /^#![\w./]*(?:\/env )?perl[\d.]*(?: -w)?[ \t\r]*(?:\n|$)/;
+function checkPerlSigils(text, inRegex) {
+  const variable = /(?:[A-Za-z_]\w*|\d+)(?!\w|\[|\{|->|'|::)/y;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (char === "\\") {
+      if (text[i + 1] === "c") fail("\\c");
+      i++;
+    } else if (char === "$" || char === "@") {
+      if (inRegex && char === "$" && /^[|)]?$/.test(text.charAt(i + 1))) continue;
+      variable.lastIndex = i + 1;
+      if (!variable.test(text)) fail(text.slice(i, i + 2));
+      i = variable.lastIndex - 1;
+    }
+  }
+}
+var PerlChecker = class extends Lexer2 {
+  atStatementStart = true;
+  hasSlash = false;
+  // a division stands in this statement
+  // What stands before the current character. `maybe`: behind `}`, `++` or `--`.
+  last = "none";
+  isBehindIndex = false;
+  // `]` or `}` is the last token
+  check() {
+    if (this.code.startsWith("#!") && !PERL_SHEBANG.test(this.code)) fail("#!");
+    if (this.code.startsWith("=")) fail("=");
+    this.run();
+  }
+  next() {
+    if (this.take(/[ \t\r\f]+|\n(?!=)/y) !== null) return;
+    if (this.code.startsWith("\n=", this.pos)) fail("=");
+    if (this.hasSlash && this.code[this.pos] === "#") fail("#");
+    if (this.take(/#[^\n]*/y) !== null) return;
+    if (this.atStatementStart && (this.take(PERL_USE) !== null || this.takePrintIf())) return;
+    this.atStatementStart = false;
+    this.takeCode();
+  }
+  takePrintIf() {
+    if (this.take(/print[ \t]+if[ \t]*\//y) === null) return false;
+    const regex = this.takeQuoted("/", false);
+    if (/\(\?[?p]?\{|\(\*/.test(regex)) fail("code in a regex");
+    checkPerlSigils(regex, true);
+    if (this.take(/[msixpodualngc]*[ \t\r\n]*(?=;|$)/y) === null) fail("if");
+    return true;
+  }
+  takeCode() {
+    const char = this.code[this.pos];
+    if (this.isBehindIndex && "[{(".includes(char)) fail(char);
+    this.isBehindIndex = false;
+    if (char === '"' || char === "'") return this.takeString(char);
+    if (char === "$" || char === "@") return this.takeVariable();
+    if (char === "%") return this.takePercent();
+    if (char === "/") return this.takeSlash();
+    const word = this.take(WORD);
+    if (word !== null) {
+      if (!PERL_WORDS.has(word) || this.code[this.pos] === "'") fail(word);
+      this.last = "none";
+      return;
+    }
+    if (this.takeNumber() === null) return this.takeOperator();
+    this.last = "value";
+  }
+  takeString(quote) {
+    if (this.hasSlash) fail("/");
+    this.pos++;
+    const text = this.takeQuoted(quote, true);
+    if (quote === '"') checkPerlSigils(text, false);
+    this.last = "value";
+  }
+  takeVariable() {
+    if (this.take(/[$@](?!ARGV\b)(?:[A-Za-z_]\w*|\d+)(?!\w|'|::)/y) === null) fail(this.code.slice(this.pos, this.pos + 2));
+    this.last = "variable";
+  }
+  takePercent() {
+    const isHash = this.last === "none";
+    if (this.take(isHash ? /%(?!ARGV\b)[A-Za-z_]\w*(?!\w|'|::)/y : /%(?=[ \d])/y) === null) fail("%");
+    this.last = isHash ? "variable" : "none";
+  }
+  takeSlash() {
+    if (this.last === "none" || this.last === "maybe" || this.hasSlash) fail("/");
+    if (this.last === "variable" && !/[ \t]/.test(this.code.charAt(this.pos + 1))) fail("/");
+    this.pos++;
+    this.hasSlash = true;
+    this.last = "none";
+  }
+  takeOperator() {
+    const operator = this.take(/&&(?!&)|\+\+|--|\*\*?(?!\{)|-(?!>)|[()[\]{},.;:?+|^!=>]/y);
+    if (operator === null || operator === "?" && this.last === "none") fail(operator ?? this.code[this.pos]);
+    if (operator.startsWith("*") && (this.last === "none" || this.last === "maybe")) fail(operator);
+    this.isBehindIndex = operator === "]" || operator === "}";
+    if (operator === ")" || operator === "]") this.last = "value";
+    else if (operator === "}" || (operator === "++" || operator === "--") && this.last !== "none") this.last = "maybe";
+    else this.last = "none";
+    if (operator === ";") {
+      this.atStatementStart = true;
+      this.hasSlash = false;
+    }
+  }
+};
+function checkPerl(code) {
+  new PerlChecker(code).check();
+}
+
+// src/script-names.ts
+function findUnknownName(code, language) {
+  try {
+    if (code.includes("\0")) fail("null character");
+    if (language === "python") checkPython(code);
+    else if (language === "typescript") checkJavaScript(code);
+    else checkPerl(code);
+    return null;
+  } catch (err) {
+    if (err instanceof UnknownName) return err.message;
+    throw err;
+  }
+}
 var PY_ATTRIBUTES = setOf(`
   Counter DOTALL DictReader I IGNORECASE JSONDecodeError M MULTILINE OrderedDict Path PurePath S SequenceMatcher VERBOSE X absolute abspath accumulate
   add append argv as_integer_ratio as_posix ascii_letters ascii_lowercase ascii_uppercase b64decode b64encode basename bit_length blake2b blake2s
@@ -16719,6 +16828,7 @@ var PY_CALLS = setOf(`
   isinstance hasattr divmod pow hash format map filter next iter open Path Counter defaultdict OrderedDict deque datetime date timedelta Decimal
   Fraction
 `);
+var PY_STARTS_PROGRAM = setOf("platform processor uuid1");
 var PY_BANNED = setOf("eval exec compile breakpoint input globals locals vars setattr delattr getattr builtins help memoryview");
 var PY_DUNDERS = setOf("__file__ __name__ __version__ __doc__");
 var PY_PATH_WORDS = setOf("Path PurePath pathlib");
@@ -16820,7 +16930,7 @@ function readArguments(tokens) {
   tokens.forEach(({ kind, text }, i) => {
     if (kind !== "op") return;
     const top = stack[stack.length - 1];
-    const argument = () => tokens.slice(top.start, Math.min(i, top.start + 3));
+    const argument = () => tokens.slice(top.start, Math.min(i, top.start + 6));
     if (text in CLOSERS) {
       stack.push({ open: i, start: i + 1, args: [] });
     } else if (text === "," && top) {
@@ -16842,10 +16952,11 @@ function isReadOnlyOpen(args) {
   return args.slice(hasMode ? 2 : 1).every((arg) => isKeywordArgument(arg) && PY_OPEN_KEYWORDS.has(arg[0].text));
 }
 var PythonChecker = class {
-  constructor(tokens, imported, hasPath) {
+  constructor(tokens, imported, hasPath, hasSysPath) {
     this.tokens = tokens;
     this.imported = imported;
     this.hasPath = hasPath;
+    this.hasSysPath = hasSysPath;
     this.args = readArguments(tokens);
   }
   args;
@@ -16861,6 +16972,10 @@ var PythonChecker = class {
     }
   }
   checkAttribute(i, name) {
+    if (PY_STARTS_PROGRAM.has(name)) {
+      const isSys = textAt(this.tokens, i - 2) === "sys" && textAt(this.tokens, i - 3) !== ".";
+      if (name !== "platform" || !isSys) fail(name);
+    }
     if (PY_ATTRIBUTES.has(name)) return;
     const owner = [5, 4, 3, 2].map((back) => textAt(this.tokens, i - back));
     if (name === "write" && owner[0] !== "." && /^sys \. std(?:out|err)$/.test(owner.slice(1).join(" "))) return;
@@ -16872,9 +16987,21 @@ var PythonChecker = class {
   checkName(i, name) {
     if (PY_BANNED.has(name) || name.startsWith("_") && !PY_DUNDERS.has(name)) fail(name);
     const next = textAt(this.tokens, i + 1);
-    if (name === "os" && (next !== "." || this.tokens[i + 2]?.kind !== "name")) fail(name);
+    if ((name === "os" || name === "sys") && (next !== "." || this.tokens[i + 2]?.kind !== "name")) fail(name);
+    if (name === "sys" && textAt(this.tokens, i + 2) === "path") this.checkSysPath(i);
+    if (name === "platform" && (next !== "." || textAt(this.tokens, i + 2) !== "python_version")) fail(name);
+    if (this.hasSysPath && (name === "print" || name === "len")) {
+      if (next !== "(" || ["def", "class"].includes(textAt(this.tokens, i - 1))) fail(name);
+    }
     if (name === "open" && (next !== "(" || !isReadOnlyOpen(this.args.get(i + 1)))) fail(name);
     if (next === "(" && !PY_KEYWORDS.has(name) && !PY_CALLS.has(name) && !this.imported.has(name)) fail(name);
+  }
+  /** After a change of `sys.path`, a listed module name loads a project file, so only reads that keep the list pass. */
+  checkSysPath(i) {
+    const [string, dot, callee, open] = [4, 3, 2, 1].map((back) => this.tokens[i - back]);
+    const isBuiltin = ["print", "len"].includes(callee?.text) && dot?.text !== ".";
+    const isJoin = callee?.text === "join" && dot?.text === "." && string?.kind === "string";
+    if (open?.text !== "(" || textAt(this.tokens, i + 3) !== ")" || !(isBuiltin || isJoin)) fail("sys.path");
   }
   checkStatementEnd(i) {
     const text = textAt(this.tokens, i);
@@ -16894,11 +17021,15 @@ var PythonChecker = class {
     return this.checkStatementEnd(i);
   }
   checkFromImport(i) {
+    const module2 = textAt(this.tokens, i + 1);
     i = this.checkModule(i + 1);
     if (textAt(this.tokens, i) !== "import") fail("from");
     do {
       const name = textAt(this.tokens, i + 1);
-      if (!PY_CALLS.has(name) && !PY_ATTRIBUTES.has(name)) fail(name || "import");
+      const isListed = module2 === "platform" ? name === "python_version" : PY_CALLS.has(name) || PY_ATTRIBUTES.has(name);
+      const isSysPlatform = module2 === "sys" && name === "platform";
+      const isSysPath = module2 === "sys" && name === "path";
+      if (!isListed || isSysPath || PY_STARTS_PROGRAM.has(name) && !isSysPlatform) fail(name || "import");
       this.imported.add(name);
       i += 2;
     } while (textAt(this.tokens, i) === ",");
@@ -16909,20 +17040,24 @@ function checkPython(code) {
   const lexer = new PythonLexer(code);
   const sequences = [lexer.run(), ...lexer.expressions];
   const hasPath = sequences.some((tokens) => tokens.some(({ text }) => PY_PATH_WORDS.has(text)));
+  const hasSysPath = sequences.some(
+    (tokens) => tokens.some(({ text }, i) => text === "sys" && textAt(tokens, i + 1) === "." && textAt(tokens, i + 2) === "path")
+  );
   const imported = /* @__PURE__ */ new Set();
-  for (const tokens of sequences) new PythonChecker(tokens, imported, hasPath).check();
+  for (const tokens of sequences) new PythonChecker(tokens, imported, hasPath, hasSysPath).check();
 }
 var JS_WORDS = setOf(`
   constructor Function eval mainModule getBuiltinModule binding dlopen _load Reflect globalThis global module WebAssembly __proto__ getPrototypeOf
-  setPrototypeOf getOwnPropertyDescriptor getOwnPropertyDescriptors getOwnPropertyNames setEngine
+  setPrototypeOf getOwnPropertyDescriptor getOwnPropertyDescriptors getOwnPropertyNames setEngine prepareStackTrace getThis getFunction
 `);
 var JS_WORD_PATTERN = new RegExp(`\\b(?:${[...JS_WORDS].join("|")})\\b`);
 var JS_BANNED = setOf(`
   this arguments root self window Bun Deno async_hooks cluster dgram diagnostics_channel dns domain http http2 https inspector net perf_hooks repl
   sqlite sys tls trace_events v8 vm wasi worker_threads
 `);
+var JS_BANNED_ATTRIBUTES = setOf("cluster inspector repl sqlite trace_events v8 vm wasi worker_threads");
 var JS_MODULES = setOf("path url util os assert crypto fs buffer events querystring string_decoder");
-var JS_OPERATOR_WORDS = setOf("return typeof instanceof in new delete void throw case do else");
+var JS_OPERATOR_WORDS = setOf("return typeof instanceof in new delete throw case do else");
 var JS_AMBIGUOUS_WORDS = setOf("of yield await default extends break continue debugger");
 var JS_CALL_KEYWORDS = setOf("if for while switch catch function super of yield await return typeof instanceof in new delete void throw case do else");
 var JS_CALLS = setOf(`
@@ -16931,9 +17066,18 @@ var JS_CALLS = setOf(`
 `);
 var JS_FS = setOf("readFileSync readFile existsSync statSync lstatSync readdirSync realpathSync");
 var JS_FS_PROMISES = setOf("readFile stat lstat readdir realpath access");
+var JS_FS_READS = setOf("readFileSync readFile");
+var JS_CALLBACK = /^(?:[\w$]+|\( (?:[\w$]+ (?:, [\w$]+ )?)?\)) =>/;
 var JS_PROCESS = setOf("version versions argv env cwd platform arch memoryUsage uptime pid hrtime");
 var JS_IMPORT_CLAUSE = /^(?:[\w$]+|(?:[\w$]+ , )?(?:\* as [\w$]+|\{(?: [\w$]+(?: as [\w$]+)? ,)*(?: [\w$]+(?: as [\w$]+)?)? \}))$/;
 var isAttribute = (tokens, i) => [".", "?."].includes(textAt(tokens, i - 1));
+function isReadOnlyFsCall(args, takesCallback) {
+  if (!args || args.length === 0 || args.some((arg) => textAt(arg, 0) === "...")) return false;
+  if (args.length === 1) return true;
+  const second = args[1];
+  if (second.length === 1 && second[0].kind === "string") return args.length <= (takesCallback ? 3 : 2);
+  return takesCallback && args.length === 2 && JS_CALLBACK.test(second.map(({ text }) => text).join(" "));
+}
 function endsValue(tokens, i) {
   let last = i;
   while (textAt(tokens, last) === "!") last--;
@@ -16942,6 +17086,7 @@ function endsValue(tokens, i) {
   if (!token) return "no";
   if (token.kind === "name") {
     if (isAttribute(tokens, i)) return "yes";
+    if (token.text === "void") return i === 0 || textAt(tokens, i - 1) === ";" ? "no" : "maybe";
     if (JS_OPERATOR_WORDS.has(token.text)) return "no";
     return JS_AMBIGUOUS_WORDS.has(token.text) ? "maybe" : "yes";
   }
@@ -16951,7 +17096,7 @@ function endsValue(tokens, i) {
     const isName = tokens[callee]?.kind === "name";
     return isName && (isAttribute(tokens, callee) || JS_CALLS.has(tokens[callee].text)) ? "yes" : "maybe";
   }
-  return ["]", "}", "++", "--"].includes(token.text) ? "maybe" : "no";
+  return ["]", "}", "++", "--", ">"].includes(token.text) ? "maybe" : "no";
 }
 var JavaScriptLexer = class extends Lexer2 {
   newline = false;
@@ -17031,6 +17176,9 @@ var JavaScriptLexer = class extends Lexer2 {
   }
   takeLess() {
     const value = this.valueBefore();
+    const last = this.tokens.length - 1;
+    const before = textAt(this.tokens, last);
+    if (before === ">" || before === "void" && !isAttribute(this.tokens, last)) fail("<");
     if (value === "no" || this.code.startsWith("<!--", this.pos)) fail("<");
     const operator = this.take(value === "yes" ? /<<?/y : /<<?(?==?\s*[\d(])/y);
     this.push("op", operator ?? fail("<"));
@@ -17079,7 +17227,9 @@ var JavaScriptLexer = class extends Lexer2 {
 var JavaScriptChecker = class {
   constructor(tokens) {
     this.tokens = tokens;
+    this.args = readArguments(tokens);
   }
+  args;
   check() {
     for (let i = 0; i < this.tokens.length; i++) {
       const { kind, text } = this.tokens[i];
@@ -17087,7 +17237,7 @@ var JavaScriptChecker = class {
       else if (text === "(") this.checkCall(i);
       else if (text === "[") this.checkIndex(i);
       else if (text === "]") this.checkComputedKey(i);
-      else if (text === "`" && (this.isBehindValue(i) || this.at(i - 1) === ">")) fail("tagged template");
+      else if (text === "`" && this.isBehindValue(i)) fail("tagged template");
     }
   }
   at(i) {
@@ -17101,7 +17251,7 @@ var JavaScriptChecker = class {
     if (before?.kind === "name") {
       const { text } = before;
       if (!isAttribute(this.tokens, i - 1) && !JS_CALL_KEYWORDS.has(text) && !JS_CALLS.has(text)) fail(text);
-    } else if (before?.text === ">" || this.isBehindValue(i)) {
+    } else if (this.isBehindValue(i)) {
       fail(`${before?.text}(`);
     }
   }
@@ -17119,7 +17269,8 @@ var JavaScriptChecker = class {
       if (key.kind === "number") return;
       const text = key.text.slice(1, -1);
       const isPlain = key.kind === "string" && !text.includes("\\");
-      if (isPlain && !JS_WORDS.has(text) && !["require", "process", "fs"].includes(text)) return;
+      const isBanned = JS_WORDS.has(text) || JS_BANNED_ATTRIBUTES.has(text) || ["require", "process", "fs"].includes(text);
+      if (isPlain && !isBanned) return;
     }
     fail(`${this.at(i - 1)}[`);
   }
@@ -17138,7 +17289,7 @@ var JavaScriptChecker = class {
       if (name === "let" && !isBinding) fail(name);
       if (name === "import") return this.checkImport(i);
       if (name === "from" && this.tokens[i + 1]?.kind === "string" && this.readModule(i + 1) === "fs") fail("fs");
-    }
+    } else if (JS_BANNED_ATTRIBUTES.has(name)) fail(name);
     return i;
   }
   readModule(i) {
@@ -17174,11 +17325,16 @@ var JavaScriptChecker = class {
     const words = [-1, 0, 1, 2, 3].map((offset) => this.at(i + offset)).join(" ");
     return words === "const fs = require (" && /^['"](?:node:)?fs['"]$/.test(this.at(i + 4));
   }
-  /** Token `i` is the fs module: tells if a listed member follows. */
+  /** Token `i` is the fs module: tells if a listed member follows. A read must be a call that cannot write. */
   isFsMember(i) {
-    if (this.at(i + 1) !== ".") return false;
-    if (this.at(i + 2) !== "promises") return JS_FS.has(this.at(i + 2));
-    return this.at(i + 3) === "." && JS_FS_PROMISES.has(this.at(i + 4));
+    const isPromise = this.at(i + 2) === "promises";
+    const member = isPromise ? i + 4 : i + 2;
+    const name = this.at(member);
+    if (this.at(i + 1) !== "." || this.at(member - 1) !== ".") return false;
+    if (!(isPromise ? JS_FS_PROMISES : JS_FS).has(name)) return false;
+    if (!JS_FS_READS.has(name)) return true;
+    const takesCallback = name === "readFile" && !isPromise;
+    return this.at(member + 1) === "(" && isReadOnlyFsCall(this.args.get(member + 1), takesCallback);
   }
   checkFs(i) {
     if (isAttribute(this.tokens, i) || !(this.isFsMember(i) || this.isFsBinding(i))) fail("fs");
@@ -17195,102 +17351,6 @@ function checkJavaScript(code) {
   if (word) fail(word[0]);
   new JavaScriptChecker(new JavaScriptLexer(code).run()).check();
 }
-var PERL_WORDS = setOf("print my join uc lc ucfirst lcfirst length sprintf scalar reverse substr abs int");
-var PERL_USE = /use[ \t\r\n]+(?:strict|warnings|utf8|feature|List::Util)(?:[ \t\r\n]+(?:'[\w:.]*'|"[\w:.]*"|qw\([\w \t\r\n]*\)))?[ \t\r\n]*(?=;|$)/y;
-var PERL_SHEBANG = /^#![\w./]*(?:\/env )?perl[\d.]*(?: -w)?[ \t\r]*(?:\n|$)/;
-function checkPerlSigils(text, inRegex) {
-  const variable = /(?:[A-Za-z_]\w*|\d+)(?!\w|\[|\{|->|'|::)/y;
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i];
-    if (char === "\\") {
-      if (text[i + 1] === "c") fail("\\c");
-      i++;
-    } else if (char === "$" || char === "@") {
-      if (inRegex && char === "$" && /^[|)]?$/.test(text.charAt(i + 1))) continue;
-      variable.lastIndex = i + 1;
-      if (!variable.test(text)) fail(text.slice(i, i + 2));
-      i = variable.lastIndex - 1;
-    }
-  }
-}
-var PerlChecker = class extends Lexer2 {
-  atStatementStart = true;
-  hasSlash = false;
-  // a division stands in this statement
-  // What stands before the current character. `maybe`: behind `}`, `++` or `--`.
-  last = "none";
-  check() {
-    if (this.code.startsWith("#!") && !PERL_SHEBANG.test(this.code)) fail("#!");
-    if (this.code.startsWith("=")) fail("=");
-    this.run();
-  }
-  next() {
-    if (this.take(/[ \t\r\f]+|\n(?!=)/y) !== null) return;
-    if (this.code.startsWith("\n=", this.pos)) fail("=");
-    if (this.hasSlash && this.code[this.pos] === "#") fail("#");
-    if (this.take(/#[^\n]*/y) !== null) return;
-    if (this.atStatementStart && (this.take(PERL_USE) !== null || this.takePrintIf())) return;
-    this.atStatementStart = false;
-    this.takeCode();
-  }
-  takePrintIf() {
-    if (this.take(/print[ \t]+if[ \t]*\//y) === null) return false;
-    const regex = this.takeQuoted("/", false);
-    if (/\(\?[?p]?\{|\(\*/.test(regex)) fail("code in a regex");
-    checkPerlSigils(regex, true);
-    if (this.take(/[msixpodualngc]*[ \t\r\n]*(?=;|$)/y) === null) fail("if");
-    return true;
-  }
-  takeCode() {
-    const char = this.code[this.pos];
-    if (char === '"' || char === "'") return this.takeString(char);
-    if (char === "$" || char === "@") return this.takeVariable();
-    if (char === "%") return this.takePercent();
-    if (char === "/") return this.takeSlash();
-    const word = this.take(WORD);
-    if (word !== null) {
-      if (!PERL_WORDS.has(word) || this.code[this.pos] === "'") fail(word);
-      this.last = "none";
-      return;
-    }
-    if (this.takeNumber() === null) return this.takeOperator();
-    this.last = "value";
-  }
-  takeString(quote) {
-    if (this.hasSlash) fail("/");
-    this.pos++;
-    const text = this.takeQuoted(quote, true);
-    if (quote === '"') checkPerlSigils(text, false);
-    this.last = "value";
-  }
-  takeVariable() {
-    if (this.take(/[$@](?:[A-Za-z_]\w*|\d+)(?!\w|'|::)/y) === null) fail(this.code.slice(this.pos, this.pos + 2));
-    this.last = "variable";
-  }
-  takePercent() {
-    const isHash = this.last === "none";
-    if (this.take(isHash ? /%[A-Za-z_]\w*(?!\w|'|::)/y : /%(?=[ \d])/y) === null) fail("%");
-    this.last = isHash ? "variable" : "none";
-  }
-  takeSlash() {
-    if (this.last === "none" || this.last === "maybe" || this.hasSlash) fail("/");
-    if (this.last === "variable" && !/[ \t]/.test(this.code.charAt(this.pos + 1))) fail("/");
-    this.pos++;
-    this.hasSlash = true;
-    this.last = "none";
-  }
-  takeOperator() {
-    const operator = this.take(/&&(?!&)|\+\+|--|->(?=[[{])|\*(?!\{)|-(?!>)|[()[\]{},.;:?+|^!=>]/y);
-    if (operator === null || operator === "?" && this.last === "none") fail(operator ?? this.code[this.pos]);
-    if (operator === ")" || operator === "]") this.last = "value";
-    else if (operator === "}" || (operator === "++" || operator === "--") && this.last !== "none") this.last = "maybe";
-    else this.last = "none";
-    if (operator === ";") {
-      this.atStatementStart = true;
-      this.hasSlash = false;
-    }
-  }
-};
 
 // src/script-scanner.ts
 var PYTHON_PATTERNS = [
@@ -17487,6 +17547,12 @@ function scanScriptCode(code, language) {
 function readScriptFile(filePath, cwd) {
   const fullPath = (0, import_path11.isAbsolute)(filePath) ? filePath : (0, import_path11.resolve)(cwd, filePath);
   try {
+    if (filePath.split("/").includes("..")) {
+      const direct = (0, import_path11.isAbsolute)(filePath) ? filePath : `${cwd}/${filePath}`;
+      if (import_fs7.realpathSync.native((0, import_path11.resolve)(cwd, filePath)) !== import_fs7.realpathSync.native(direct)) {
+        return { error: "script path goes through a link" };
+      }
+    }
     const stat = (0, import_fs7.statSync)(fullPath);
     if (stat.size > MAX_SCRIPT_SIZE) {
       return { error: "script too large to scan" };
@@ -17563,7 +17629,7 @@ function readDirs(file, dirs) {
   const must = known(dirs.must);
   const may = known(dirs.may);
   if (must.length < dirs.must.length || may.length < dirs.may.length) return null;
-  return [...must, ...may.filter((dir) => !isMissing((0, import_path12.resolve)(dir, file)))];
+  return [...must, ...may.filter((dir) => !isMissing((0, import_path12.resolve)(dir, file)) || !isMissing(`${dir}/${file}`))];
 }
 function scanScriptFiles(cmd, files, language, rule, config, dirs) {
   for (const file of files) {
@@ -17571,7 +17637,7 @@ function scanScriptFiles(cmd, files, language, rule, config, dirs) {
     if (!from) return askUnlessStricter(cmd, "script directory is unknown", rule, config);
     for (const dir of from) {
       const fileResult = readScriptFile(file, dir);
-      if ("error" in fileResult) return ask(cmd, fileResult.error, rule);
+      if ("error" in fileResult) return askUnlessStricter(cmd, fileResult.error, rule, config);
       const scan = scanWithinBudget(fileResult.content, language);
       if (scan.verdict !== "safe") return mapScanResult(cmd, scan, rule, config);
     }
