@@ -40,7 +40,7 @@ Look at the most recent warden block or flagged message in the conversation. It 
 - Option A / Option B suggestions for allowing the command, or
 - A line that says a rule in the project's `.claude/warden.yaml` stops the command
 
-If the message shows both options (Option A for the full command, Option B for a specific sub-command), ask the user which they prefer. Otherwise, use the snippet provided.
+If the message shows both options (Option A for the full command, Option B for a specific sub-command), ask the user which they prefer. The message holds no YAML for them: after the user picks, get it from the Mode 1 `snippet` command, and follow the Mode 1 rules for wrappers, refusals and usage errors. Otherwise, use the snippet provided.
 
 For a project rule line:
 - Long line (it also offers `alwaysAllow` of a `trustedProjects` entry): write a `trustedProjects` entry with `alwaysAllow` for that command and project.
@@ -60,6 +60,10 @@ trustedProjects:
       - "<command>"
 ```
 
+Set `path` to the directory the blocked command ran in, not to the project root:
+an entry matches that exact directory only. If an entry for that path exists, add
+to it, because only the first matching entry is read.
+
 Ask the user whether this allow should apply everywhere (plain `~/.claude/warden.yaml`) or only to the current project (`trustedProjects` entry) if it's not obvious from context.
 
 The write is provisional in both modes until the active configuration confirms it:
@@ -76,7 +80,7 @@ The write is provisional in both modes until the active configuration confirms i
    ```
    - `<invocation>` is the one command of the blocked line that the snippet is for, not a whole pipeline or chain. In Mode 1 with no such line in the conversation, use `<command> [<subcommand>]`.
    - Pass it as one single-quoted argument, with each `'` inside it written as `'\''`.
-   - For a `trustedProjects` entry, run it from that project.
+   - For a `trustedProjects` entry, run it from the directory in `path`.
 4. Decision `allow`: done.
 5. Any other decision: restore the previous content (or remove the file you created), so that no change that does nothing stays in the config. Report the decision and the reason `eval` gave. Name the entry that still wins and the edit that would allow the command (for example: remove your own `alwaysDeny` entry). Do not make that edit unless the user asks for it.
 
