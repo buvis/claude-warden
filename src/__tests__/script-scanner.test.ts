@@ -1,5 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { scanScriptCode, readScriptFile, MAX_SCAN_LENGTH, type Language } from '../script-scanner';
+import { MAX_TOTAL_SCAN_LENGTH } from '../script-eval';
+import { parseCommand } from '../parser';
+import { evaluate } from '../evaluator';
+import { DEFAULT_CONFIG } from '../defaults';
 import { writeFileSync, mkdirSync, rmSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
@@ -867,6 +871,111 @@ describe('scanScriptCode bounded scan time', () => {
     ];
     for (const [language, code, reason] of cases) {
       expect(scanScriptCode(code, language), `${language}: ${code}`).toEqual({ verdict: 'cautious', reason });
+    }
+  });
+});
+
+// ─── Total scan work of one evaluation ───
+
+describe('total scan work of one evaluation', () => {
+  const SCRIPT_CAP = 32768;
+  const TOTAL_CAP = 262144;
+  const OVER_BUDGET = 'too much script text to scan';
+  const GAP = ' '.repeat(32000);
+
+  // A safe script of an exact length; the marker keeps the scripts of one command line distinct
+  const safePython = (length: number, marker = 'a') => `print("${marker.repeat(length - 9)}")`;
+  const run = (commands: string[]) => evaluate(parseCommand(commands.join('; ')), DEFAULT_CONFIG);
+  // Seven full scripts, then two that bring the total to `total`; the last one is only 10 long
+  const scriptsOfTotal = (total: number) => [
+    ...[...'abcdefg'].map(marker => safePython(SCRIPT_CAP, marker)),
+    safePython(total - 7 * SCRIPT_CAP - 10, 'h'),
+    safePython(10, 'i'),
+  ];
+
+  it.each<[Language, string]>([
+    ['python', 'x='],
+    ['perl', 'my $x='],
+  ])('scans_a_%s_assignment_with_a_long_space_run_in_linear_time', (language, head) => {
+    const start = performance.now();
+    const call = scanScriptCode(`${head}${GAP}(`, language);
+    expect(performance.now() - start).toBeLessThan(50);
+    expect(call.verdict).toBe('unknown');
+
+    // The same shape without a call stays safe, with a call it does not
+    expect(scanScriptCode(`${head}${GAP}1`, language).verdict).toBe('safe');
+    expect(scanScriptCode(`${head}${GAP}foo()`, language).verdict).toBe('unknown');
+  });
+
+  it.each([
+    ['python3 -c', 'x='],
+    ['perl -e', 'my $x='],
+  ])('evaluates_40_slow_shape_scripts_in_under_1500_ms (%s)', (prefix, head) => {
+    const start = performance.now();
+    const result = run(Array(40).fill(`${prefix} '${head}${GAP}('`));
+    expect(performance.now() - start).toBeLessThan(1500);
+    expect(result.decision).toBe('ask');
+  });
+
+  // `uv run` evaluates an inner command, which must share the budget and not reset it
+  it.each(['python3 -c', 'uv run python3 -c'])('scans_exactly_the_total_limit_and_nothing_above_it (%s)', prefix => {
+    expect(MAX_TOTAL_SCAN_LENGTH).toBe(TOTAL_CAP);
+    const evaluateTotal = (total: number) => {
+      const scripts = scriptsOfTotal(total);
+      expect(scripts.join('').length).toBe(total);
+      return run(scripts.map(script => `${prefix} '${script}'`));
+    };
+
+    expect(evaluateTotal(TOTAL_CAP).decision).toBe('allow');
+    const over = evaluateTotal(TOTAL_CAP + 1);
+    expect(over.decision).toBe('ask');
+    expect(over.reason).toContain(OVER_BUDGET);
+  });
+
+  it('counts_inline_scripts_of_all_languages_and_script_files_together', () => {
+    const dir = join(tmpdir(), 'warden-budget-' + Date.now());
+    const text = 'a'.repeat(32000);
+    mkdirSync(dir, { recursive: true });
+    try {
+      writeFileSync(join(dir, 'safe.py'), `print("${text}")`);
+      const python = `python3 -c 'print("${text}")'`;
+      const perl = `perl -e 'print "${text}"'`;
+      const node = `node -e 'console.log("${text}")'`;
+      const mixed = [python, perl, node, `python3 ${join(dir, 'safe.py')}`];
+      // Eight texts of about 32000 fit, the ninth does not; it fits when one kind is not counted
+      expect(run([...mixed, ...mixed]).decision).toBe('allow');
+      const over = run([...mixed, ...mixed, python]);
+      expect(over.decision).toBe('ask');
+      expect(over.reason).toContain(OVER_BUDGET);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('starts_each_evaluate_call_with_a_full_budget', () => {
+    const exact = scriptsOfTotal(TOTAL_CAP).map(script => `python3 -c '${script}'`);
+    const small = `python3 -c 'print(1)'`;
+    expect(run([...exact, small]).reason).toContain(OVER_BUDGET);
+    expect(run([small]).decision).toBe('allow');
+    expect(run(exact).decision).toBe('allow');
+    expect(run(exact).decision).toBe('allow');
+  });
+
+  it('does_not_charge_scripts_above_the_single_script_cap', () => {
+    const last = `python3 -c 'print(1)'`;
+    const nine = (length: number) =>
+      run([...[...'abcdefghi'].map(marker => `python3 -c '${safePython(length, marker)}'`), last]);
+
+    expect(nine(SCRIPT_CAP).reason).toContain(OVER_BUDGET);
+    const tooLarge = nine(SCRIPT_CAP + 1);
+    expect(tooLarge.decision).toBe('ask');
+    expect(tooLarge.reason).toContain('script too large to scan');
+    expect(tooLarge.reason).not.toContain(OVER_BUDGET);
+  });
+
+  it('never_accumulates_direct_scanner_calls', () => {
+    for (const marker of 'abcdefghij') {
+      expect(scanScriptCode(safePython(SCRIPT_CAP, marker), 'python').verdict).toBe('safe');
     }
   });
 });
