@@ -59,6 +59,8 @@ const PY_DUNDERS = setOf('__file__ __name__ __version__ __doc__');
 const PY_PATH_WORDS = setOf('Path PurePath pathlib');
 const PY_READ_MODES = setOf(`'r' 'rb' 'rt' "r" "rb" "rt"`);
 const PY_OPEN_KEYWORDS = setOf('encoding errors newline');
+// The token before a statement. Elsewhere, a soft keyword such as `lazy` can stand in front of an import and hide its module.
+const PY_STATEMENT_STARTS = ['', '\n', ';', ':'];
 
 class PythonLexer extends Lexer {
   readonly expressions: Token[][] = []; // the code of each f-string expression
@@ -209,8 +211,8 @@ class PythonChecker {
       if (kind !== 'name') continue;
       const before = textAt(this.tokens, i - 1);
       if (before === '.') this.checkAttribute(i, text);
-      else if (text === 'import') i = this.checkImport(i);
-      else if (text === 'from' && ['', '\n', ';', ':'].includes(before)) i = this.checkFromImport(i);
+      else if (text === 'import') i = PY_STATEMENT_STARTS.includes(before) ? this.checkImport(i) : fail('import');
+      else if (text === 'from' && PY_STATEMENT_STARTS.includes(before)) i = this.checkFromImport(i);
       else this.checkName(i, text);
     }
   }
