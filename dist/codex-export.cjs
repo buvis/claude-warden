@@ -15615,11 +15615,52 @@ function evaluateFlyRemoteCommand(cmdValue, config, target, depth) {
     return { decision: "allow", reason: "interactive shell", rawReason: "interactive shell", details: [] };
   }
   const remoteParsed = parsed.commands.length === 1 ? { ...parsed, commands: [withoutLocalTrust(first)], chainAssignments: /* @__PURE__ */ new Map() } : parsed;
-  return evaluate(remoteParsed, configWithContextOverrides(config, target), depth + 1);
+  return evaluate(remoteParsed, configWithContextOverrides(config, target), depth + 1, void 0, parsed.chainAssignments.has("PATH"));
 }
 function withoutLocalTrust({ resolvedFrom: _r, readOnlyCheck: _c, originalPath, ...cmd }) {
   const absolute = originalPath?.startsWith("/") || originalPath?.startsWith("~/");
   return absolute ? { ...cmd, originalPath } : cmd;
+}
+var FLY_LONG_WITH_VALUE = /* @__PURE__ */ new Set([
+  "--access-token",
+  "--address",
+  "--app",
+  "--command",
+  "--config",
+  "--container",
+  "--group",
+  "--machine",
+  "--org",
+  "--process-group",
+  "--region",
+  "--user"
+]);
+var FLY_SHORT_WITH_VALUE = /^-[^-=ACacgortu]*([ACacgortu])(.*)$/s;
+function effectiveFlyCommand(args) {
+  let command = null;
+  let sshSeen = false;
+  let consoleSeen = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--") break;
+    if (!arg.startsWith("-")) {
+      consoleSeen ||= sshSeen && (arg === "console" || arg === "sftp");
+      sshSeen ||= arg === "ssh";
+    } else if (arg.startsWith("--")) {
+      const eq = arg.indexOf("=");
+      const flag = eq === -1 ? arg : arg.slice(0, eq);
+      if (eq === -1 && !FLY_LONG_WITH_VALUE.has(flag)) continue;
+      const value = eq === -1 ? args[++i] : arg.slice(eq + 1);
+      if (flag === "--command") command = value ?? null;
+    } else {
+      const [, letter, rest] = FLY_SHORT_WITH_VALUE.exec(arg) ?? [];
+      if (letter === void 0) continue;
+      const attached = rest.length > 1 ? rest.replace(/^=/, "") : rest;
+      const value = attached === "" ? args[++i] : attached;
+      if (letter === "C" && (arg !== "-C" || consoleSeen)) command = value ?? null;
+    }
+  }
+  return command;
 }
 function evaluateFlyCommand(cmd, config, targets, depth = 0) {
   const { command, args } = cmd;
@@ -15628,7 +15669,13 @@ function evaluateFlyCommand(cmd, config, targets, depth = 0) {
   if (!app) return null;
   const matched = findMatchingTarget(app, targets);
   if (!matched) return null;
-  const result = flyCommand !== null ? evaluateFlyRemoteCommand(flyCommand, config, matched, depth) : evaluateRemoteCommand(remoteArgs, config, matched, depth);
+  const walked = flyCommand !== null ? evaluateFlyRemoteCommand(flyCommand, config, matched, depth) : evaluateRemoteCommand(remoteArgs, config, matched, depth);
+  const effective = effectiveFlyCommand(args);
+  const judged = effective === null ? walked : evaluateFlyRemoteCommand(effective, config, matched, depth);
+  const result = applyMark(
+    DECISION_RANK[judged.decision] > DECISION_RANK[walked.decision] ? judged : walked,
+    strongerMark(walked.unreadable, judged.unreadable)
+  );
   return applyMark({
     command,
     args,
