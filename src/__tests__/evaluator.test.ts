@@ -4329,6 +4329,44 @@ describe('a script that hides an effect from the name check asks', () => {
     expect(r.details.some(d => d.reason.includes('unknown name:'))).toBe(true);
   });
 
+  describe('a Python import that does not start a statement', () => {
+    let root: string;
+
+    beforeEach(() => {
+      root = realpathSync(mkdtempSync(join(tmpdir(), 'warden-eval-import-')));
+    });
+
+    afterEach(() => {
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    // The comment makes the import line look like a safe shape, so only the name check can ask.
+    const lazyText = 'lazy from evil import json  # .read(\nprint(json)';
+    const plainText = 'import json  # .read(\nprint(json)';
+
+    function judgeFile(text: string) {
+      writeFileSync(join(root, 'lz.py'), `${text}\n`);
+      return evaluate(parseCommand('python3 lz.py'), structuredClone(DEFAULT_CONFIG), 0, root);
+    }
+
+    const judgeHeredoc = (text: string) => eval_(`python3 <<'EOF'\n${text}\nEOF`);
+
+    const routes: [string, (text: string) => ReturnType<typeof eval_>][] = [
+      ['a script file', judgeFile],
+      ['a quoted heredoc', judgeHeredoc],
+    ];
+
+    it.each(routes)('asks for a lazy from-import in %s', (_route, judge) => {
+      const r = judge(lazyText);
+      expect(r.decision).toBe('ask');
+      expect(r.details.map(d => d.reason).join('\n')).toContain('unknown name:');
+    });
+
+    it.each(routes)('allows a plain import in %s', (_route, judge) => {
+      expect(judge(plainText).decision).toBe('allow');
+    });
+  });
+
   describe('a script path through a link', () => {
     let root: string;
 

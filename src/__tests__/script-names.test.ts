@@ -199,6 +199,13 @@ describe('findUnknownName: Python imports', () => {
     ['a from-imported attribute name that is called', 'from math import sqrt, floor\nprint(floor(sqrt(5)))'],
     ['a from-imported bare-call name', "from collections import Counter\nprint(Counter('aab'))"],
     ['a from-import of a dotted module', "from os.path import join\nprint(join('a', 'b'))"],
+    ['an import behind a semicolon', 'import json; import math'],
+    ['an import behind a colon', 'if json: import math'],
+    ['an import behind a line end', 'import json\nimport math'],
+    ['a from-import that starts the code', 'from json import loads'],
+    ['the soft keyword lazy as a variable', 'lazy = 1\nprint(lazy)'],
+    ['a variable that starts like import', 'important = 1\nprint(important)'],
+    ['a from that belongs to a yield', 'def len(x):\n    yield from x'],
   ]);
 
   expectUnknown('python', [
@@ -221,6 +228,14 @@ describe('findUnknownName: Python imports', () => {
     ['a call of an attribute name that was not imported', 'print(sqrt(4))'],
     ['a parenthesized from-import with as', "from os import (system as len)\nprint(len('id'))"],
     ['an unlisted import behind a colon', "if json.loads('1'): import evil"],
+    ['a lazy from-import of an unlisted module', 'lazy from evil import json'],
+    ['a lazy import of an unlisted module', 'lazy import evil'],
+    ['a lazy import of a listed module', 'lazy import json'],
+    ['a lazy from-import of a listed module', 'lazy from json import loads'],
+    ['a lazy from-import behind a semicolon', 'x = 1; lazy from evil import json'],
+    ['a lazy from-import on a later line', 'import json\nlazy from evil import json'],
+    ['a lazy from-import behind a colon', 'if json: lazy from evil import json'],
+    ['a from-import behind another word', 'eager from evil import json'],
   ]);
 });
 
