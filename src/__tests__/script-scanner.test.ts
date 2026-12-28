@@ -1,9 +1,9 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { scanScriptCode, readScriptFile, MAX_SCAN_LENGTH, type Language } from '../script-scanner';
 import { parseCommand } from '../parser';
 import { evaluate } from '../evaluator';
 import { DEFAULT_CONFIG } from '../defaults';
-import { writeFileSync, mkdirSync, rmSync } from 'fs';
+import { writeFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 
@@ -909,5 +909,69 @@ describe('scan time of assignments with a long whitespace run', () => {
     const result = evaluate(parseCommand(Array(40).fill(command).join('; ')), DEFAULT_CONFIG);
     expect(performance.now() - begin).toBeLessThan(1500);
     expect(result.decision).toBe('ask');
+  });
+});
+
+describe('readScriptFile: a path through a link', () => {
+  const LINK_ERROR = { error: 'script path goes through a link' };
+  const NOT_FOUND = { error: 'script not found' };
+  let root: string;
+  let cwd: string;
+
+  // cwd/link -> other/deep, so `link/..` is cwd as text and cwd/other for the system.
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'warden-script-link-')));
+    cwd = join(root, 'cwd');
+    for (const dir of ['other/deep', 'sub', '..x']) mkdirSync(join(cwd, dir), { recursive: true });
+    symlinkSync('other/deep', join(cwd, 'link'));
+    symlinkSync('cwd', join(root, 'via'));
+    const files: [string, string][] = [
+      ['safe.py', 'print("here")'], ['other/safe.py', 'print("there")'], ['../safe.py', 'print("above")'],
+      ['only-here.py', 'print(1)'], ['other/only-there.py', 'print(2)'], ['other/deep/x.py', 'print("deep")'],
+      ['a..b.py', 'print("dots")'], ['..x/in.py', 'print("dotdir")'], ['shared.py', 'print("shared")'],
+      ['large.py', 'x'.repeat(1024 * 1024 + 1)],
+    ];
+    for (const [name, content] of files) writeFileSync(join(cwd, name), content);
+    symlinkSync('../shared.py', join(cwd, 'other/shared.py'));
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it.each(['link/../safe.py', './link/../safe.py', 'sub/../link/../safe.py', 'link/../../safe.py'])(
+    'rejects a path whose text and system forms name different files: %s', (path) => {
+      expect(readScriptFile(path, cwd)).toEqual(LINK_ERROR);
+    });
+
+  it('rejects an absolute path whose two forms name different files', () => {
+    expect(readScriptFile(`${cwd}/link/../safe.py`, '/')).toEqual(LINK_ERROR);
+  });
+
+  it.each(['link/../only-here.py', 'link/../only-there.py', 'link/../neither.py'])(
+    'reports a file missing in either form as not found: %s', (path) => {
+      expect(readScriptFile(path, cwd)).toEqual(NOT_FOUND);
+      expect(readScriptFile(`${cwd}/${path}`, '/')).toEqual(NOT_FOUND);
+    });
+
+  it.each([
+    ['sub/../safe.py', 'print("here")'],
+    ['link/../shared.py', 'print("shared")'],
+    ['link/x.py', 'print("deep")'],
+    ['a..b.py', 'print("dots")'],
+    ['..x/in.py', 'print("dotdir")'],
+  ])('reads a path that names one file: %s', (path, content) => {
+    expect(readScriptFile(path, cwd)).toEqual({ content });
+    expect(readScriptFile(`${cwd}/${path}`, '/')).toEqual({ content });
+  });
+
+  it('reads through a cwd that is itself reached through a link', () => {
+    const via = join(root, 'via');
+    expect(readScriptFile('sub/../safe.py', via)).toEqual({ content: 'print("here")' });
+    expect(readScriptFile('link/../safe.py', via)).toEqual(LINK_ERROR);
+  });
+
+  it('keeps the text of other errors for a path with a .. segment', () => {
+    expect(readScriptFile('sub/../large.py', cwd)).toEqual({ error: 'script too large to scan' });
   });
 });

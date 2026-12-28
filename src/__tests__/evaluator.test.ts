@@ -1,10 +1,10 @@
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { evaluate } from '../evaluator';
 import { parseCommand } from '../parser';
 import { DEFAULT_CONFIG } from '../defaults';
 import { MAX_SCAN_LENGTH } from '../script-scanner';
 import type { WardenConfig, ConfigLayer, TrustedTarget, TrustedRemote, RemoteContext, ParseResult } from '../types';
-import { writeFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'fs';
+import { writeFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 
@@ -4319,5 +4319,72 @@ describe('a script that hides an effect from the name check asks', () => {
     `python3 -c "import platform; print(platform.python_version())"`,
   ])('allows %s', (cmd) => {
     expect(eval_(cmd).decision).toBe('allow');
+  });
+
+  describe('a script path through a link', () => {
+    let root: string;
+
+    beforeEach(() => {
+      root = realpathSync(mkdtempSync(join(tmpdir(), 'warden-eval-link-')));
+    });
+
+    afterEach(() => {
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    const judge = (cmd: string) => evaluate(parseCommand(cmd), structuredClone(DEFAULT_CONFIG), 0, root);
+
+    function write(name: string, content: string) {
+      mkdirSync(join(root, name, '..'), { recursive: true });
+      writeFileSync(join(root, name), content);
+    }
+
+    function link(dir: string) {
+      mkdirSync(join(root, dir, 'other/deep'), { recursive: true });
+      symlinkSync('other/deep', join(root, dir, 'link'));
+    }
+
+    it.each([
+      ['python3', 'safe.py', 'print("here")\n', 'print("there")\n'],
+      ['perl', 'safe.pl', 'print "here\\n";\n', 'print "there\\n";\n'],
+      ['node', 'safe.js', 'console.log("here")\n', 'console.log("there")\n'],
+    ])('asks when %s may open another file than the text of the path names', (bin, file, here, there) => {
+      link('.');
+      write(file, here);
+      write(`other/${file}`, there);
+      // Both files are safe on their own, so only the link can cause the ask.
+      expect(judge(`${bin} ${file}`).decision).toBe('allow');
+      expect(judge(`${bin} other/${file}`).decision).toBe('allow');
+      const r = judge(`${bin} link/../${file}`);
+      expect(r.decision).toBe('ask');
+      expect(r.details.find(d => d.command === bin)?.decision).toBe('ask');
+    });
+
+    it('allows a .. path that crosses no link', () => {
+      mkdirSync(join(root, 'sub'));
+      write('safe.py', 'print("here")\n');
+      expect(judge('python3 sub/../safe.py').decision).toBe('allow');
+    });
+
+    // The session directory has a real `link` directory, so both forms name its probe.py.
+    // After `cd sub || true` the start directory is a `may` directory: it may lack the script.
+    // `sub` has a real `link` directory, so both forms name its probe.py. Only the start directory holds a link.
+    function mayDirectory(files: string[]) {
+      link('.');
+      mkdirSync(join(root, 'sub/link'), { recursive: true });
+      for (const name of ['sub/probe.py', ...files]) write(name, 'print("hi")\n');
+      return judge('cd sub || true; python3 link/../probe.py');
+    }
+
+    it.each(['probe.py', 'other/probe.py'])(
+      'asks when a may directory holds the file in one form only: %s', (file) => {
+        const r = mayDirectory([file]);
+        expect(r.decision).toBe('ask');
+        expect(r.details.find(d => d.command === 'python3')?.decision).toBe('ask');
+      });
+
+    it('allows when a may directory holds the file in neither form', () => {
+      expect(mayDirectory([]).decision).toBe('allow');
+    });
   });
 });
