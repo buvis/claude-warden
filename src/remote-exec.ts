@@ -4,7 +4,8 @@ import type {
 } from './types';
 import { parseCommand } from './parser';
 import { globToRegex } from './glob';
-import { applyMark, evaluate } from './evaluator';
+import { applyMark, evaluate, strongerMark } from './evaluator';
+import { DECISION_RANK } from './decision-rank';
 import { makeCommand, walkToTarget } from './args';
 import { SHELL_INTERPRETERS } from './shells';
 import { isBareOrSystemCommand, shellBodyMark } from './subcommand-runner';
@@ -396,12 +397,53 @@ function evaluateFlyRemoteCommand(cmdValue: string, config: WardenConfig, target
   const remoteParsed = parsed.commands.length === 1
     ? { ...parsed, commands: [withoutLocalTrust(first)], chainAssignments: new Map() }
     : parsed;
-  return evaluate(remoteParsed, configWithContextOverrides(config, target), depth + 1);
+  return evaluate(remoteParsed, configWithContextOverrides(config, target), depth + 1, undefined, parsed.chainAssignments.has('PATH'));
 }
 
 function withoutLocalTrust({ resolvedFrom: _r, readOnlyCheck: _c, originalPath, ...cmd }: ParsedCommand): ParsedCommand {
   const absolute = originalPath?.startsWith('/') || originalPath?.startsWith('~/');
   return absolute ? { ...cmd, originalPath } : cmd;
+}
+
+/** Long fly ssh flags whose value may be the next argument. */
+const FLY_LONG_WITH_VALUE = new Set([
+  '--access-token', '--address', '--app', '--command', '--config', '--container', '--group',
+  '--machine', '--org', '--process-group', '--region', '--user',
+]);
+
+/** Boolean letters, then the first value-taking letter, then its attached value: `-Cls`, `-sC=ls`. */
+const FLY_SHORT_WITH_VALUE = /^-[^-=ACacgortu]*([ACacgortu])(.*)$/s;
+
+/**
+ * The command that flyctl runs, read as its flag parser (pflag) does: every spelling, each
+ * value used once, the last command wins. The shared walker reads fewer forms, so a caller
+ * takes the stricter of both. `-C ls` before `console` is ignored, as the walker does.
+ */
+function effectiveFlyCommand(args: string[]): string | null {
+  let command: string | null = null;
+  let sshSeen = false;
+  let consoleSeen = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--') break;
+    if (!arg.startsWith('-')) {
+      consoleSeen ||= sshSeen && (arg === 'console' || arg === 'sftp');
+      sshSeen ||= arg === 'ssh';
+    } else if (arg.startsWith('--')) {
+      const eq = arg.indexOf('=');
+      const flag = eq === -1 ? arg : arg.slice(0, eq);
+      if (eq === -1 && !FLY_LONG_WITH_VALUE.has(flag)) continue;
+      const value = eq === -1 ? args[++i] : arg.slice(eq + 1);
+      if (flag === '--command') command = value ?? null;
+    } else {
+      const [, letter, rest] = FLY_SHORT_WITH_VALUE.exec(arg) ?? [];
+      if (letter === undefined) continue;
+      const attached = rest.length > 1 ? rest.replace(/^=/, '') : rest;
+      const value = attached === '' ? args[++i] : attached;
+      if (letter === 'C' && (arg !== '-C' || consoleSeen)) command = value ?? null;
+    }
+  }
+  return command;
 }
 
 function evaluateFlyCommand(cmd: ParsedCommand, config: WardenConfig, targets: TrustedRemote[], depth: number = 0): CommandEvalDetail | null {
@@ -415,9 +457,15 @@ function evaluateFlyCommand(cmd: ParsedCommand, config: WardenConfig, targets: T
   const matched = findMatchingTarget(app, targets);
   if (!matched) return null;
 
-  const result = flyCommand !== null
+  const walked = flyCommand !== null
     ? evaluateFlyRemoteCommand(flyCommand, config, matched, depth)
     : evaluateRemoteCommand(remoteArgs, config, matched, depth);
+  const effective = effectiveFlyCommand(args);
+  const judged = effective === null ? walked : evaluateFlyRemoteCommand(effective, config, matched, depth);
+  const result = applyMark(
+    DECISION_RANK[judged.decision] > DECISION_RANK[walked.decision] ? judged : walked,
+    strongerMark(walked.unreadable, judged.unreadable),
+  );
   return applyMark({
     command, args,
     decision: result.decision,
