@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from 'fs';
+import { readFileSync, realpathSync, statSync } from 'fs';
 import { resolve, isAbsolute } from 'path';
 import { findUnknownName } from './script-names';
 
@@ -247,6 +247,14 @@ export function scanScriptCode(code: string, language: Language): { verdict: Ver
 export function readScriptFile(filePath: string, cwd: string): { content: string } | { error: string } {
   const fullPath = isAbsolute(filePath) ? filePath : resolve(cwd, filePath);
   try {
+    // Python, Perl, Ruby and PHP follow links before `..`; Node resolves the text first.
+    // Only the .native form of realpath leaves `..` for the system to resolve.
+    if (filePath.split('/').includes('..')) {
+      const direct = isAbsolute(filePath) ? filePath : `${cwd}/${filePath}`;
+      if (realpathSync.native(resolve(cwd, filePath)) !== realpathSync.native(direct)) {
+        return { error: 'script path goes through a link' };
+      }
+    }
     const stat = statSync(fullPath);
     if (stat.size > MAX_SCRIPT_SIZE) {
       return { error: 'script too large to scan' };

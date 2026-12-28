@@ -113,7 +113,8 @@ function readDirs(file: string, dirs: ScriptDirs): string[] | null {
   const must = known(dirs.must);
   const may = known(dirs.may);
   if (must.length < dirs.must.length || may.length < dirs.may.length) return null;
-  return [...must, ...may.filter(dir => !isMissing(resolve(dir, file)))];
+  // The text form and the system form of a `..` path can name different files.
+  return [...must, ...may.filter(dir => !isMissing(resolve(dir, file)) || !isMissing(`${dir}/${file}`))];
 }
 
 /** Read and scan every script file, in every directory. The first one that is unreadable or not safe decides. */
