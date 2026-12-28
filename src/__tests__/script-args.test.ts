@@ -37,6 +37,24 @@ const INFO_ROWS = INTERPRETERS.flatMap((interpreter) =>
   INFO_FLAGS[interpreter].map((flag): [Interpreter, string] => [interpreter, flag]),
 );
 
+const INLINE_FLAG: Record<Interpreter, string> = {
+  python: '-c',
+  node: '-e',
+  perl: '-e',
+  ruby: '-e',
+  php: '-r',
+};
+
+const LETTERS = [...'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+// Letters with a rule of their own; every other letter must be an unknown flag.
+const LISTED_LETTERS: Record<Interpreter, string> = {
+  python: 'BbdEIOPqsSuvcmWX',
+  node: 'ep',
+  perl: 'npalwFMeEi',
+  ruby: 'e',
+  php: 'r',
+};
+
 const NODE_SWITCHES = [
   '--no-warnings', '--no-deprecation', '--trace-warnings', '--trace-uncaught',
   '--enable-source-maps', '--expose-gc', '--preserve-symlinks',
@@ -64,6 +82,14 @@ describe('readInterpreterArgs: rules shared by all interpreters', () => {
   it.each(INFO_ROWS)('%s %s before a script file is an unknown flag', (interpreter, flag) => {
     const args = [flag, SCRIPTS[interpreter]];
     expect(readInterpreterArgs(interpreter, args)).toEqual({ kind: 'unknownFlag', flag });
+  });
+
+  it.each(INFO_ROWS)('%s %s followed by any argument is an unknown flag', (interpreter, flag) => {
+    const inline = INLINE_FLAG[interpreter];
+    const tails = [[inline, 'system("id")'], [inline], ['--zz-unlisted'], [flag], ['-'], ['--']];
+    for (const tail of tails) {
+      expect(readInterpreterArgs(interpreter, [flag, ...tail])).toEqual({ kind: 'unknownFlag', flag });
+    }
   });
 
   it.each(INFO_ROWS)('%s %s behind the script file belongs to the script', (interpreter, flag) => {
@@ -133,9 +159,43 @@ describe('readInterpreterArgs: unknown flags', () => {
     ['php', '-a'],
     ['php', '-e'],
     ['php', '--run'],
+    ['node', '-C'],
+    ['node', '--experimental-loader'],
+    ['python', '--zz-unlisted'],
+    ['node', '--zz-unlisted'],
+    ['perl', '--zz-unlisted'],
+    ['ruby', '--zz-unlisted'],
+    ['php', '--zz-unlisted'],
   ])('%s rejects %s and names it', (interpreter, flag) => {
     const args = [flag, SCRIPTS[interpreter]];
     expect(readInterpreterArgs(interpreter, args)).toEqual({ kind: 'unknownFlag', flag });
+  });
+
+  it.each(INTERPRETERS)('%s rejects every one-letter flag that is not listed', (interpreter) => {
+    const unlisted = LETTERS.filter((letter) => !LISTED_LETTERS[interpreter].includes(letter));
+    const results = unlisted.map((letter) =>
+      readInterpreterArgs(interpreter, [`-${letter}`, SCRIPTS[interpreter]]),
+    );
+    expect(results).toEqual(unlisted.map((letter) => ({ kind: 'unknownFlag', flag: `-${letter}` })));
+  });
+
+  it.each<Row>([
+    ['node', ['--experimental-loader=./evil.mjs']],
+    ['node', ['--experimental-loader', './evil.mjs']],
+    ['node', ['--env-file=evil.env']],
+    ['node', ['-r./hook.js']],
+    ['node', ['--zz-unlisted=1']],
+    ['perl', ['-I./evil']],
+    ['perl', ['-nI./evil']],
+    ['perl', ['-mEvil']],
+    ['ruby', ['-r./evil.rb']],
+    ['ruby', ['-I./evil']],
+    ['php', ['-dauto_prepend_file=evil.php']],
+    ['php', ['-c./php.ini']],
+    ['php', ['-zevil.so']],
+  ])('%s %j rejects an unlisted flag with a value', (interpreter, flags) => {
+    const args = [...flags, SCRIPTS[interpreter]];
+    expect(readInterpreterArgs(interpreter, args).kind).toBe('unknownFlag');
   });
 
   it.each<[Interpreter, string[], string]>([
@@ -228,6 +288,12 @@ describe('readInterpreterArgs: python', () => {
     ['-W', 'ignore::pkg.Warn'],
     ['-Wignore::pkg.Warn'],
     ['-W', 'pkg.Warn'],
+    ['-W', 'ignore::evil.Warn'],
+    ['-Werror::a.b.C'],
+    ['-X', 'presite=evil'],
+    ['-Xpresite=evil'],
+    ['-X', 'pycache_prefix=./evil'],
+    ['-X', 'zz-unlisted'],
     ['-X', 'showrefcount'],
     ['-X', 'pycache_prefix=/tmp'],
     ['-X', 'devel'],
@@ -272,6 +338,20 @@ describe('readInterpreterArgs: node', () => {
   });
 
   it.each(rowsFor('node', [
+    ['-p', '--require', './hook.js'],
+    ['--print', '-r', './hook.js'],
+    ['-e', '--import', './hook.mjs'],
+    ['--eval', '--zz-unlisted'],
+    ['-pe', '--require', './hook.js'],
+    ['-e', '1', '-p', '--require', './hook.js'],
+  ]))('%s %j does not run a flag as the inline text', (interpreter, args) => {
+    expect(readInterpreterArgs(interpreter, args).kind).not.toBe('run');
+  });
+
+  it.each(rowsFor('node', [
+    ['--test', '--test-reporter=evil-pkg'],
+    ['--test', '--test-reporter', 'evil-pkg'],
+    ['--test-reporter', '/tmp/r.mjs'],
     ['--test-reporter', './reporter.js'],
     ['--test-reporter=./reporter.js'],
     ['--test-reporter=specs'],
@@ -407,6 +487,15 @@ describe('readInterpreterArgs: perl', () => {
     ['-Mfeature=say;system(1)'],
     ['-MPOSIX=floor'],
     ['-mstrict'],
+    ['-MEvil'],
+    ['-wMEvil'],
+    ['-Mlib=./evil'],
+    ['-M-strict'],
+    ['-MList::Util=sum;system(1)'],
+    ['-Mwarnings;system(1)'],
+    ['-F/${\\system(1)}/'],
+    ['-F/@{[system(1)]}/'],
+    ['-F,;system(1)'],
   ]))('%s rejects %j', (interpreter, flags) => {
     expect(readInterpreterArgs(interpreter, [...flags, 'app.pl']).kind).toBe('unknownFlag');
   });
@@ -425,6 +514,8 @@ describe('readInterpreterArgs: perl operands', () => {
     [['-ne', 'print', 'id|', 'a.txt', 'b.txt'], 'id|'],
     [['-ne', 'print', '--', 'a.txt', 'id|'], 'id|'],
     [['app.pl', 'id|'], 'id|'],
+    [['--', 'app.pl', 'id|'], 'id|'],
+    [['-n', '-', 'id|'], 'id|'],
     [['-w', 'app.pl', 'a.txt', '-x', '>out.txt'], '>out.txt'],
   ])('%j reports the operand that can run a command', (args, operand) => {
     expect(readInterpreterArgs('perl', args)).toEqual({ kind: 'badOperand', operand });
@@ -530,6 +621,16 @@ describe('isHarmlessNodeOptions', () => {
     '--test-reporter=specs',
     '--test-reporter custom',
     '--disable-warning --require ./hook.js',
+    '--experimental-loader=./evil.mjs',
+    '--experimental-loader ./evil.mjs',
+    '--env-file=evil.env',
+    '-r./hook.js',
+    '-C',
+    '--zz-unlisted',
+    '--zz-unlisted=1',
+    '--no-warnings --zz-unlisted',
+    '--test-reporter=evil-pkg',
+    '--test-reporter evil-pkg',
   ])('rejects %j', (value) => {
     expect(isHarmlessNodeOptions(value)).toBe(false);
   });
