@@ -164,6 +164,89 @@ describe('findUnknownName: JavaScript fs and process', () => {
   ]);
 });
 
+const FS_READS = words('readFileSync readFile promises.readFile');
+const FS_READ_CALLS = ['fs', "require('fs')", "require('node:fs')"].flatMap((fs) =>
+  FS_READS.map((member) => `${fs}.${member}`));
+
+describe('findUnknownName: JavaScript fs read arguments', () => {
+  // `~` marks the read.
+  const forEachRead = (rows: Row[]): Row[] => FS_READ_CALLS.flatMap((read) =>
+    rows.map(([rule, code]): Row => [rule, code.replace('~', read)]));
+
+  expectKnown('typescript', forEachRead([
+    ['a quoted path', "console.log(~('f'))"],
+    ['a path from a variable', 'console.log(~(a))'],
+    ['a path and an encoding', "console.log(~('f', 'utf8'))"],
+    ['another path and encoding', 'console.log(~("g", "latin1"))'],
+    ['a comma behind the encoding', "console.log(~('f', 'utf8',))"],
+  ]));
+
+  expectUnknown('typescript', forEachRead([
+    ['no argument', 'console.log(~())'],
+    ['a variable as options', "console.log(~('f', o))"],
+    ['a write flag', "console.log(~('f', {flag:'w'}))"],
+    ['another write flag', "console.log(~('f', {flag:'w+'}))"],
+    ['an encoding in options', "console.log(~('f', {encoding:'utf8'}))"],
+    ['null as options', "console.log(~('f', null))"],
+    ['a spread as the first argument', 'console.log(~(...a))'],
+    ['a spread behind the path', "console.log(~('f', ...a))"],
+    ['a read as a value', 'console.log(~)'],
+    ['a read as a callback', "['a'].map(~)"],
+  ]));
+
+  expectKnown('typescript', [
+    ['a joined path', `fs.readFileSync(a + 'b', "utf8")`],
+    ['a comma in the text of the path', "fs.readFileSync('a,b', 'utf8')"],
+    ['a comma in a call in the path', "fs.readFileSync(String(a, b), 'utf8')"],
+    ['a callback with two parameters', "fs.readFile('a',(e,d)=>console.log(d))"],
+    ['a callback with a bare parameter', "fs.readFile('a',d=>console.log(d))"],
+    ['a callback without parameters', "fs.readFile('a',()=>console.log(1))"],
+    ['a callback with one parameter', "fs.readFile('a',(e)=>console.log(e))"],
+    ['a callback behind an encoding', "fs.readFile('a','utf8',(e,d)=>console.log(d))"],
+    ['a variable behind an encoding', "fs.readFile('a','utf8',b)"],
+    ['a second argument of another member', "fs.statSync('a', o)"],
+    ['a reference to another member', "['a'].map(fs.existsSync)"],
+    ['a read in the path of a read', "fs.readFileSync(fs.readFileSync('a','utf8'),'utf8')"],
+  ]);
+
+  expectUnknown('typescript', [
+    ['a write flag behind a default import', "import fs from 'fs'\nfs.readFileSync('f',{flag:'w'})"],
+    ['a write flag before a callback', "fs.readFile('f',{flag:'w'},String)"],
+    ['options from parsed text', `fs.readFileSync('f', JSON.parse('{"fl'+'ag":"w"}'))`],
+    ['a third argument of readFileSync', "fs.readFileSync('f', 'utf8', o)"],
+    ['a third argument of promises.readFile', "fs.promises.readFile('f', 'utf8', o)"],
+    ['a joined encoding', "fs.readFileSync('f', 'ut' + 'f8')"],
+    ['a variable behind an encoding and an operator', "fs.readFileSync('f', 'utf8' && o)"],
+    ['a template as encoding', "fs.readFileSync('f', `utf8`)"],
+    ['options behind a call with a comma in the path', "fs.readFileSync(String('a', 'utf8'), o)"],
+    ['a spread behind an encoding', "fs.readFile('f', 'utf8', ...a)"],
+    ['a read through call', "fs.readFileSync.call(null,'f',o)"],
+    ['a function callback', "fs.readFile('f', function (e, d) { console.log(d) })"],
+    ['an async callback', "fs.readFile('f', async (e, d) => console.log(d))"],
+    ['an async callback with a bare parameter', "fs.readFile('f', async d => console.log(d))"],
+    ['a callback with three parameters', "fs.readFile('f', (a, b, c) => 1)"],
+    ['a list in parentheses without an arrow', "fs.readFile('f', (a, b))"],
+    ['an argument behind a callback', "fs.readFile('f', (e,d)=>1, 2)"],
+    ['an argument behind an encoding and a callback', "fs.readFile('f', 'utf8', (e,d)=>1, 2)"],
+    ['a callback of readFileSync', "fs.readFileSync('f', d=>1)"],
+    ['a callback of promises.readFile', "fs.promises.readFile('f', d=>1)"],
+    ['options in a read in the path of a read', "fs.readFileSync(fs.readFileSync('a',{flag:'w'}),'utf8')"],
+    ['options in a read in a callback', "fs.readFile('a',(e,d)=>fs.readFileSync('b',{flag:'w'}))"],
+    ['options in the first of two reads', "fs.readFileSync('a', o)\nfs.readFileSync('b')"],
+    ['options in the second of two reads', "fs.readFileSync('a')\nfs.readFileSync('b', o)"],
+  ]);
+
+  it('judges 20000 nested reads in linear time', () => {
+    const nest = (inner: string) => 'fs.readFileSync('.repeat(20000) + inner + ')'.repeat(20000);
+    for (const [inner, known] of [["'a'", true], ["'a', o", false]] as const) {
+      const start = performance.now();
+      const unknown = findUnknownName(nest(inner), 'typescript');
+      expect(performance.now() - start).toBeLessThan(2000);
+      expect(unknown === null).toBe(known);
+    }
+  });
+});
+
 describe('findUnknownName: JavaScript calls and brackets', () => {
   it.each(JS_CALLS)('knows a call of %s', (name) => {
     expect(findUnknownName(`console.log(${name}(a))`, 'typescript')).toBeNull();

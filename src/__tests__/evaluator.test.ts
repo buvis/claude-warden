@@ -4296,6 +4296,8 @@ describe('a script that hides an effect from the name check asks', () => {
     `perl -ne 'print @ARGV=">important.txt"' a.txt`,
     `perl -ane 'print @ARGV = @F' a.txt`,
     `perl -ne 'my $x="ARGV"; print $x->[0]="id |"' a.txt`,
+    `node -e "console.log(require('fs').readFileSync('important.txt', {flag:'w+'}))"`,
+    `node -e "console.log(require('fs').promises.readFile('important.txt',{flag:'w'}))"`,
   ])('asks for %s', (cmd) => {
     expect(eval_(cmd).decision).toBe('ask');
   });
@@ -4304,6 +4306,7 @@ describe('a script that hides an effect from the name check asks', () => {
     `tsx -e 'console.log(3 > 2)'`,
     `perl -ane 'print $F[0]' a.txt`,
     `perl -ne 'print "$ARGV: $_"' a.txt`,
+    `node -e "console.log(require('fs').readFileSync('a.txt', 'utf8'))"`,
   ])('allows %s', (cmd) => {
     expect(eval_(cmd).decision).toBe('allow');
   });
