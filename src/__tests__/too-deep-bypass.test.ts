@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { execFileSync } from 'child_process';
-import { mkdtempSync, rmSync } from 'fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
 import { randomUUID } from 'crypto';
@@ -304,6 +304,7 @@ describe('unreadable command: decision per mode and per mark', () => {
   const ALLOW: Outcome = { decision: 'allow', exitCode: 0 };
 
   const TOO_DEEP = `timeout 5 bash -c "${nestedIfThenFi(2000)}"`;
+  const TOO_DEEP_SHELL = `bash -c "${nestedIfThenFi(2000)}"`;
   const TOO_DEEP_NOHUP = `nohup bash -c "${nestedIfThenFi(2000)}"`;
   const TOO_DEEP_ENV_CHAIN = `${'env '.repeat(12)}ls`;
   const SYNTAX = 'echo "';
@@ -439,6 +440,72 @@ describe('unreadable command: decision per mode and per mark', () => {
       ['bypassDeny yolo', 'allow', ALLOW],
     ])('sudo, %s: %s', (mode, _label, expected) => {
       expect(runInMode(mode, 'sudo ls')).toEqual(expected);
+    }, 15000);
+  });
+
+  describe('the mark behind an early answer for the wrapper', () => {
+    type Row = { config?: string; name: string; command: string; expected: Partial<Record<Mode, Outcome>> };
+
+    const ALLOW_TIMEOUT = 'alwaysAllow:\n  - timeout\n';
+    const DENY_TIMEOUT = 'alwaysDeny:\n  - timeout\n';
+    const DENY_SH = 'alwaysDeny:\n  - sh\n';
+    const BAD_SH = `sh -c '${SYNTAX}'`;
+    const NO_ANSWER_ON_BYPASS = { bypassPermissions: NO_ANSWER, WARDEN_YOLO: NO_ANSWER };
+    const DENY_UNLESS_ATTENDED = {
+      normal: ASK, unattended: DENY, 'session yolo': DENY, bypassPermissions: DENY, WARDEN_YOLO: DENY,
+    };
+
+    const rows: Row[] = [
+      { name: 'too-deep >> ~/.bashrc', command: `${TOO_DEEP} >> ~/.bashrc`, expected: DENY_UNLESS_ATTENDED },
+      {
+        name: 'syntax >> ~/.bashrc', command: `xargs ${BAD_SH} >> ~/.bashrc`,
+        expected: { normal: ASK, 'session yolo': ASK, ...NO_ANSWER_ON_BYPASS },
+      },
+      { config: ALLOW_TIMEOUT, name: 'too-deep, timeout allowed', command: TOO_DEEP, expected: DENY_UNLESS_ATTENDED },
+      {
+        config: ALLOW_TIMEOUT, name: 'syntax, timeout allowed', command: `timeout 5 ${SYNTAX_IN_SHELL}`,
+        expected: { normal: ASK, unattended: DENY, 'session yolo': ASK },
+      },
+      {
+        config: DENY_TIMEOUT, name: 'too-deep, timeout denied', command: TOO_DEEP,
+        expected: { ...DENY_UNLESS_ATTENDED, normal: DENY, 'bypassDeny yolo': DENY },
+      },
+      {
+        config: DENY_SH, name: 'syntax >> ~/.bashrc, sh denied', command: `xargs ${BAD_SH} >> ~/.bashrc`,
+        expected: { normal: DENY, 'session yolo': DENY, ...NO_ANSWER_ON_BYPASS },
+      },
+      {
+        config: ALLOW_TIMEOUT + DENY_SH, name: 'syntax, timeout allowed, sh denied', command: `timeout 5 ${BAD_SH}`,
+        expected: { normal: DENY, 'session yolo': DENY, ...NO_ANSWER_ON_BYPASS },
+      },
+      {
+        name: 'sudo >> ~/.bashrc', command: 'timeout 5 sudo ls >> ~/.bashrc',
+        expected: { normal: DENY, 'session yolo': DENY, ...NO_ANSWER_ON_BYPASS },
+      },
+      { name: 'too-deep in ./fd', command: `./fd -x ${TOO_DEEP_SHELL}`, expected: DENY_UNLESS_ATTENDED },
+      { name: 'too-deep in $T', command: `T=fd; $T -x ${TOO_DEEP_SHELL}`, expected: DENY_UNLESS_ATTENDED },
+      { config: ALLOW_TIMEOUT, name: 'ls, timeout allowed', command: 'timeout 5 ls', expected: { normal: ALLOW } },
+      { config: ALLOW_TIMEOUT, name: 'sudo, timeout allowed', command: 'timeout 5 sudo ls', expected: { normal: ALLOW } },
+      {
+        name: 'readable body >> ~/.bashrc', command: 'timeout 5 bash -c "ls" >> ~/.bashrc',
+        expected: { normal: ASK, 'session yolo': ALLOW },
+      },
+      {
+        name: 'echo >> ~/.bashrc', command: 'echo x >> ~/.bashrc',
+        expected: { normal: ASK, 'session yolo': ALLOW },
+      },
+    ];
+    const cases = rows.flatMap(({ expected, ...row }) =>
+      (Object.entries(expected) as [Mode, Outcome][]).map(([mode, outcome]) => ({
+        ...row, mode, outcome, label: outcome.decision ?? 'no answer',
+      })));
+
+    it.each(cases)('$name, $mode: $label', ({ config, command, mode, outcome }) => {
+      if (config) {
+        mkdirSync(join(sandboxHome, '.claude'));
+        writeFileSync(join(sandboxHome, '.claude', 'warden.yaml'), config);
+      }
+      expect(runInMode(mode, command)).toEqual(outcome);
     }, 15000);
   });
 

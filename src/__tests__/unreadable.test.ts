@@ -20,6 +20,15 @@ function evalBashAllowed(cmd: string) {
   return evaluate(parseCommand(cmd), config);
 }
 
+/** Evaluates with the given alwaysAllow/alwaysDeny lists in the user layer. */
+function evalUser(cmd: string, user: { alwaysAllow?: string[]; alwaysDeny?: string[] }) {
+  const config: WardenConfig = {
+    ...structuredClone(DEFAULT_CONFIG),
+    layers: [{ alwaysAllow: [], alwaysDeny: [], rules: [], ...user }, DEFAULT_CONFIG.layers[0]],
+  };
+  return evaluate(parseCommand(cmd), config);
+}
+
 function nestedIf(depth: number) {
   return `${'if true; then '.repeat(depth)}ls${'; fi'.repeat(depth)}`;
 }
@@ -288,6 +297,123 @@ describe('unreadable commands and deny', () => {
       vi.unstubAllEnvs();
       rmSync(base, { recursive: true, force: true });
     }
+  });
+});
+
+describe('an early answer for a wrapper around an unreadable or denied command', () => {
+  const STARTUP = 'writes to a shell startup/auth file';
+  const NESTED = 'nested too deep to check';
+  const UNPARSED = 'unparseable command';
+  const POLICY = 'blocked by policy';
+  const DEEP_BODY = `bash -c '${DEEP}'`;
+  const BAD_SH = `sh -c 'echo "'`;
+  const allowTimeout = { alwaysAllow: ['timeout'] };
+  const denySh = { alwaysDeny: ['sh'] };
+
+  it.each([
+    ['too-deep, startup file write', {}, `timeout 5 ${DEEP_BODY} >> ~/.bashrc`, 'ask', 'too-deep', STARTUP],
+    ['syntax, startup file write', {}, `xargs ${BAD_SH} >> ~/.bashrc`, 'ask', 'syntax', STARTUP],
+    ['too-deep, allowed wrapper', allowTimeout, `timeout 5 ${DEEP_BODY}`, 'ask', 'too-deep', NESTED],
+    ['too-deep, two wrappers', allowTimeout, `timeout 5 nohup ${DEEP_BODY}`, 'ask', 'too-deep', NESTED],
+    ['syntax, allowed wrapper', allowTimeout, `timeout 5 ${BAD_BODY}`, 'ask', 'syntax', UNPARSED],
+    ['too-deep, relative-path binary', {}, `./fd -x ${DEEP_BODY}`, 'ask', 'too-deep', NESTED],
+    ['syntax, relative-path binary', {}, `./fd -x ${BAD_BODY}`, 'ask', 'syntax', UNPARSED],
+    ['too-deep, chain-resolved binary', {}, `T=fd; $T -x ${DEEP_BODY}`, 'ask', 'too-deep', NESTED],
+    ['denied shell, startup file write', denySh, `xargs ${BAD_SH} >> ~/.bashrc`, 'deny', 'syntax', POLICY],
+    ['denied shell, allowed wrapper', { ...allowTimeout, ...denySh }, `timeout 5 ${BAD_SH}`, 'deny', 'syntax', POLICY],
+  ])('keeps the mark and the stricter decision: %s', (_name, user, cmd, decision, mark, reason) => {
+    const r = evalUser(cmd, user);
+    expect(r.decision).toBe(decision);
+    expect(r.unreadable).toBe(mark);
+    expect(r.reason).toContain(reason);
+  });
+
+  it('a readable inner deny beats the ask for a startup file write, with its own reason', () => {
+    const inner = eval_('timeout 5 sudo ls');
+    expect(inner.decision).toBe('deny');
+
+    const r = eval_('timeout 5 sudo ls >> ~/.bashrc');
+    expect(r.decision).toBe('deny');
+    expect(r.reason).toContain(inner.reason);
+    expect(r).not.toHaveProperty('unreadable');
+  });
+
+  it.each([
+    ['too-deep', `timeout 5 ${DEEP_BODY}`, 'too-deep'],
+    ['syntax', `timeout 5 ${BAD_BODY}`, 'syntax'],
+    ['a readable denied command', 'timeout 5 sudo ls', undefined],
+  ])('an outer deny keeps its own reason and carries the inner mark: %s', (_name, cmd, mark) => {
+    const plain = evalUser('timeout 5 ls', { alwaysDeny: ['timeout'] });
+    expect(plain.decision).toBe('deny');
+    expect(plain).not.toHaveProperty('unreadable');
+
+    const r = evalUser(cmd, { alwaysDeny: ['timeout'] });
+    expect(r.decision).toBe('deny');
+    expect(r.reason).toContain(plain.reason);
+    expect(r.unreadable).toBe(mark);
+  });
+
+  it.each([
+    ['timeout 5 ls', allowTimeout],
+    ['timeout 5 sudo ls', allowTimeout],
+    ['timeout', allowTimeout],
+    ['./timeout 5 ls', {}],
+  ])('keeps an early allow for a readable or absent inner command: %s', (cmd, user) => {
+    const r = evalUser(cmd, user);
+    expect(r.decision).toBe('allow');
+    expect(r).not.toHaveProperty('unreadable');
+  });
+
+  it.each([
+    ['timeout 5 bash -c "ls" >> ~/.bashrc'],
+    ['echo x >> ~/.bashrc'],
+  ])('keeps the ask for a startup file write by a readable or absent inner command: %s', (cmd) => {
+    const r = eval_(cmd);
+    expect(r.decision).toBe('ask');
+    expect(r.reason).toContain(STARTUP);
+    expect(r).not.toHaveProperty('unreadable');
+  });
+
+  describe('behind a target policy ask', () => {
+    const OWN = 'my own reason';
+    const config: WardenConfig = {
+      ...structuredClone(DEFAULT_CONFIG),
+      targetPolicies: [
+        { type: 'path', path: '/some/dir', decision: 'ask', reason: OWN, commands: ['timeout'], recursive: true },
+      ],
+    };
+    const judge = (cmd: string, cwd = '/elsewhere') => evaluate(parseCommand(cmd), config, 0, cwd);
+
+    it('gives the policy reason for a readable command, only under the policy path', () => {
+      const r = judge('timeout 5 ls /some/dir/x');
+      expect(r.decision).toBe('ask');
+      expect(r.reason).toContain(OWN);
+      expect(r).not.toHaveProperty('unreadable');
+
+      expect(judge('timeout 5 ls /some/dir-other/x').decision).toBe('allow');
+    });
+
+    it.each([
+      ['too-deep', 'absolute path', `timeout 5 ${DEEP_BODY} /some/dir/x`, '/elsewhere'],
+      ['syntax', 'absolute path', `timeout 5 ${BAD_BODY} /some/dir/x`, '/elsewhere'],
+      ['syntax', 'path relative to cwd', `timeout 5 ${BAD_BODY} ./x`, '/some/dir'],
+    ])('keeps the ask and the policy reason and carries the mark %s: %s', (mark, _name, cmd, cwd) => {
+      const r = judge(cmd, cwd);
+      expect(r.decision).toBe('ask');
+      expect(r.reason).toContain(OWN);
+      expect(r.unreadable).toBe(mark);
+    });
+
+    it('an inner deny beats the policy ask, with its own reason', () => {
+      const inner = judge('timeout 5 sudo ls');
+      expect(inner.decision).toBe('deny');
+
+      const r = judge('timeout 5 sudo ls /some/dir/x');
+      expect(r.decision).toBe('deny');
+      expect(r.reason).toContain(inner.reason);
+      expect(r.reason).not.toContain(OWN);
+      expect(r).not.toHaveProperty('unreadable');
+    });
   });
 });
 
