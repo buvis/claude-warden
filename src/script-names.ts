@@ -1,97 +1,19 @@
 // Allow-list of names for scripts that match a safe shape. One linear lexer per language.
 // Every construct that a lexer does not positively understand is unknown.
 
-const setOf = (text: string): ReadonlySet<string> => new Set(text.trim().split(/\s+/));
-
-class UnknownName extends Error {}
-
-function fail(name: string): never {
-  throw new UnknownName(name);
-}
+import { CLOSERS, fail, Lexer, LINE_ENDS, setOf, textAt, UnknownName, WORD, type Token } from './script-lexer';
+import { checkPerl } from './script-names-perl';
 
 export function findUnknownName(code: string, language: 'python' | 'typescript' | 'perl'): string | null {
   try {
     if (code.includes('\0')) fail('null character');
     if (language === 'python') checkPython(code);
     else if (language === 'typescript') checkJavaScript(code);
-    else new PerlChecker(code).check();
+    else checkPerl(code);
     return null;
   } catch (err: unknown) {
     if (err instanceof UnknownName) return err.message;
     throw err;
-  }
-}
-
-// ─── Shared lexer parts ───
-
-interface Token {
-  kind: 'name' | 'number' | 'string' | 'template' | 'regex' | 'op' | 'newline';
-  text: string; // strings keep their quotes, so no string equals a name or an operator
-  open?: number; // closing bracket: index of its opening bracket
-  newline?: boolean; // JavaScript: a line end stands before the token
-}
-
-const NUMBER = /0[xXoObB][\da-fA-F_]+n?|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d[\d_]*)?[jJn]?/y;
-const WORD = /[A-Za-z_]\w*/y;
-const LINE_ENDS = '\n\r\u2028\u2029';
-const CLOSERS: Record<string, string> = { '(': ')', '[': ']', '{': '}', '${': '}' };
-
-const textAt = (tokens: Token[], i: number): string => tokens[i]?.text ?? '';
-
-abstract class Lexer {
-  pos = 0;
-  tokens: Token[] = [];
-  stack: number[] = []; // indexes of the open brackets
-
-  constructor(readonly code: string) {}
-
-  protected abstract next(): void;
-
-  run(): Token[] {
-    while (this.pos < this.code.length) this.next();
-    if (this.stack.length > 0) fail('open bracket');
-    return this.tokens;
-  }
-
-  take(regex: RegExp): string | null {
-    regex.lastIndex = this.pos;
-    const match = regex.exec(this.code);
-    if (!match) return null;
-    this.pos = regex.lastIndex;
-    return match[0];
-  }
-
-  takeNumber(): string | null {
-    const number = this.take(NUMBER);
-    if (number !== null && /[\w$]/.test(this.code.charAt(this.pos))) fail(number + this.code[this.pos]);
-    return number;
-  }
-
-  push(kind: Token['kind'], text: string): void {
-    this.tokens.push({ kind, text });
-  }
-
-  pushBracket(text: string): void {
-    this.push('op', text);
-    const i = this.tokens.length - 1;
-    if (text in CLOSERS) this.stack.push(i);
-    else if (CLOSERS[textAt(this.tokens, this.stack[this.stack.length - 1])] !== text) fail(text);
-    else this.tokens[i].open = this.stack.pop();
-  }
-
-  /** Reads to the closing quote and returns the text between the quotes. */
-  takeQuoted(quote: string, multiline: boolean): string {
-    const start = this.pos;
-    while (this.pos < this.code.length) {
-      if (this.code.startsWith(quote, this.pos)) {
-        this.pos += quote.length;
-        return this.code.slice(start, this.pos - quote.length);
-      }
-      const char = this.code[this.pos];
-      if (!multiline && LINE_ENDS.includes(char)) break;
-      this.pos += char === '\\' ? 2 : 1;
-    }
-    return fail('unterminated string');
   }
 }
 
@@ -678,118 +600,4 @@ function checkJavaScript(code: string): void {
   const word = JS_WORD_PATTERN.exec(code);
   if (word) fail(word[0]);
   new JavaScriptChecker(new JavaScriptLexer(code).run()).check();
-}
-
-// ─── Perl ───
-
-const PERL_WORDS = setOf('print my join uc lc ucfirst lcfirst length sprintf scalar reverse substr abs int');
-const PERL_USE =
-  /use[ \t\r\n]+(?:strict|warnings|utf8|feature|List::Util)(?:[ \t\r\n]+(?:'[\w:.]*'|"[\w:.]*"|qw\([\w \t\r\n]*\)))?[ \t\r\n]*(?=;|$)/y;
-const PERL_SHEBANG = /^#![\w./]*(?:\/env )?perl[\d.]*(?: -w)?[ \t\r]*(?:\n|$)/;
-
-/** In a string and in a regex, a variable stands alone: an index or a block can hold code. */
-function checkPerlSigils(text: string, inRegex: boolean): void {
-  const variable = /(?:[A-Za-z_]\w*|\d+)(?!\w|\[|\{|->|'|::)/y;
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i];
-    if (char === '\\') {
-      if (text[i + 1] === 'c') fail('\\c'); // takes the next character, also a backslash
-      i++;
-    } else if (char === '$' || char === '@') {
-      if (inRegex && char === '$' && /^[|)]?$/.test(text.charAt(i + 1))) continue;
-      variable.lastIndex = i + 1;
-      if (!variable.test(text)) fail(text.slice(i, i + 2));
-      i = variable.lastIndex - 1;
-    }
-  }
-}
-
-class PerlChecker extends Lexer {
-  private atStatementStart = true;
-  private hasSlash = false; // a division stands in this statement
-  // What stands before the current character. `maybe`: behind `}`, `++` or `--`.
-  private last: 'none' | 'variable' | 'value' | 'maybe' = 'none';
-
-  check(): void {
-    if (this.code.startsWith('#!') && !PERL_SHEBANG.test(this.code)) fail('#!'); // perl runs what it names
-    if (this.code.startsWith('=')) fail('='); // a line that starts with it starts POD
-    this.run();
-  }
-
-  protected next(): void {
-    if (this.take(/[ \t\r\f]+|\n(?!=)/y) !== null) return;
-    if (this.code.startsWith('\n=', this.pos)) fail('=');
-    if (this.hasSlash && this.code[this.pos] === '#') fail('#');
-    if (this.take(/#[^\n]*/y) !== null) return;
-    if (this.atStatementStart && (this.take(PERL_USE) !== null || this.takePrintIf())) return;
-    this.atStatementStart = false;
-    this.takeCode();
-  }
-
-  private takePrintIf(): boolean {
-    if (this.take(/print[ \t]+if[ \t]*\//y) === null) return false;
-    const regex = this.takeQuoted('/', false);
-    if (/\(\?[?p]?\{|\(\*/.test(regex)) fail('code in a regex');
-    checkPerlSigils(regex, true);
-    if (this.take(/[msixpodualngc]*[ \t\r\n]*(?=;|$)/y) === null) fail('if');
-    return true;
-  }
-
-  private takeCode(): void {
-    const char = this.code[this.pos];
-    if (char === '"' || char === "'") return this.takeString(char);
-    if (char === '$' || char === '@') return this.takeVariable();
-    if (char === '%') return this.takePercent();
-    if (char === '/') return this.takeSlash();
-    const word = this.take(WORD);
-    if (word !== null) {
-      if (!PERL_WORDS.has(word) || this.code[this.pos] === "'") fail(word);
-      this.last = 'none';
-      return;
-    }
-    if (this.takeNumber() === null) return this.takeOperator();
-    this.last = 'value';
-  }
-
-  private takeString(quote: string): void {
-    if (this.hasSlash) fail('/');
-    this.pos++;
-    const text = this.takeQuoted(quote, true);
-    if (quote === '"') checkPerlSigils(text, false);
-    this.last = 'value';
-  }
-
-  private takeVariable(): void {
-    if (this.take(/[$@](?:[A-Za-z_]\w*|\d+)(?!\w|'|::)/y) === null) fail(this.code.slice(this.pos, this.pos + 2));
-    this.last = 'variable';
-  }
-
-  private takePercent(): void {
-    // Behind a value it is a modulo, and a name directly behind it can be a call.
-    const isHash = this.last === 'none';
-    if (this.take(isHash ? /%[A-Za-z_]\w*(?!\w|'|::)/y : /%(?=[ \d])/y) === null) fail('%');
-    this.last = isHash ? 'variable' : 'none';
-  }
-
-  private takeSlash(): void {
-    // Where a value can start it is a regex. `print $fh /x/` is one too, without the space.
-    if (this.last === 'none' || this.last === 'maybe' || this.hasSlash) fail('/');
-    if (this.last === 'variable' && !/[ \t]/.test(this.code.charAt(this.pos + 1))) fail('/');
-    this.pos++;
-    this.hasSlash = true;
-    this.last = 'none';
-  }
-
-  private takeOperator(): void {
-    // Not here: `&name` and `->name` call, `*{` and `\` reach symbols, `~` can take a regex as text.
-    const operator = this.take(/&&(?!&)|\+\+|--|->(?=[[{])|\*(?!\{)|-(?!>)|[()[\]{},.;:?+|^!=>]/y);
-    if (operator === null || (operator === '?' && this.last === 'none')) fail(operator ?? this.code[this.pos]);
-    if (operator === ')' || operator === ']') this.last = 'value';
-    else if (operator === '}' || ((operator === '++' || operator === '--') && this.last !== 'none')) this.last = 'maybe';
-    else this.last = 'none';
-    if (operator === ';') {
-      this.atStatementStart = true;
-      this.hasSlash = false;
-    }
-  }
 }
