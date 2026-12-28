@@ -17,10 +17,10 @@
 
 ### Fixed
 
-- **evaluator**: deny a command line that contains a denied command even when an earlier part only needs a question, as in `echo $(unknowncmd); sudo ls`; the question no longer hides the denied command
+- **evaluator**: deny a command line that contains a denied command even when an earlier part only needs a question, as in `echo $(unknowncmd); sudo ls`, or when it also touches a private root, as in `sudo ls ~/vault`; neither question hides the deny any more
 - **evaluator**: ask when the body of `<shell> -c "..."` cannot be parsed or is nested too deep to check, also when the shell is in `alwaysAllow`
 - **evaluator**: apply the same check to a `<shell> -c "..."` body behind `find -exec`, `fd -x`, `uv run`, `docker exec` or a shell with an unknown path, and deny an unreadable body behind xargs, env, timeout and similar wrappers when your config denies the shell
-- **remote-exec**: judge the whole `fly ssh console -C "..."` string for a trusted app, so a denied command in a substitution is denied, and a redirect into a shell startup file, a dangerous environment variable or a string that cannot be parsed asks instead of being allowed; a script or relative path in the string now asks, because the local file system says nothing about the app
+- **remote-exec**: judge the whole `fly ssh console -C "..."` string for a trusted app, so a denied command in a substitution is denied, and a redirect into a shell startup file, a dangerous environment variable or a string that cannot be parsed asks instead of being allowed; when the string is one command, a relative path is judged by its file name (`./ls` as `ls`, so an unknown `./deploy.sh` asks) and is no longer allowed as a local binary, because the local file system says nothing about the app
 - **processes**: ask when probe arguments are unresolved, check shell access inside probes, and warn about broad and wrapped signal targets
 - **private-paths**: use one limit per call (64 distinct directories, 16384 checks), so a large command or one with many paths through symlinks is answered before the hook times out, with the reason "too many paths to check against the private roots"; a command substitution, also one in the redirect of a compound command, is judged from the directories passed before it, and a long argument list with no `cd` no longer asks early
 - **cli**: eval, validate and diagnose now reject --cwd without a value, as suggest does
@@ -33,8 +33,7 @@
 - **review-decisions**: include yolo runs and ignore nested allow details when looking for dangerous allows
 - **package**: ship the slash commands in the npm package
 - **parser**: refuse command nesting deeper than 200 levels before parsing, and deny fatal errors when running unattended
-- **parser**: a too-deep command is now denied, not allowed or passed through, under session yolo, `bypassPermissions`, and `WARDEN_YOLO`; the depth cap now survives a nested `<shell> -c "..."` body and a wrapped-runner (xargs, timeout, and similar) shell body, and an unquoted `#` comment's brackets no longer count toward the depth cap
-- **yolo**: session yolo no longer allows a command that cannot be parsed, also when only the body of `<shell> -c "..."` cannot be parsed; it asks, or denies when unattended, and a body nested too deep behind `timeout`, `nohup`, `env` and similar wrappers is denied under session yolo, `bypassPermissions` and `WARDEN_YOLO`
+- **parser**: a too-deep command is now denied, not allowed or passed through, under session yolo, `bypassPermissions` and `WARDEN_YOLO`; a command that cannot be parsed now asks under session yolo instead of being allowed (denied when unattended), and still gets no answer from warden under `bypassPermissions` and `WARDEN_YOLO`; in normal mode both ask, or are denied when unattended; the depth cap and the parse check also cover a nested `<shell> -c "..."` body, a shell body behind a wrapper (`xargs`, `timeout`, `nohup`, `env` and similar) and a command substitution, and an unquoted `#` comment's brackets no longer count toward the depth cap
 - **parser**: a command whose outer redirects or variable prefixes would be copied onto inner commands more than 16384 times is refused instead of crashing the hook, and a redirect on `sh -c "..."` is now checked
 - **parser**: a command substitution inside an env-prefixed `sh -c` body with no command of its own is now evaluated
 - **private-paths**: after a directory change warden cannot follow, a bare file name given to a file-reading command (cat, head, grep and others) now asks
@@ -44,7 +43,6 @@
 - **hooks**: an unattended run now denies hook input over the size limit instead of asking
 - **yolo**: reject a zero, negative, fractional, unknown-unit, over-one-day, or omitted duration instead of enabling a full session or failing silently; use `:session` to request an unlimited session explicitly
 - **config**: find the project warden.yaml from a subdirectory of the project, up to the repository root
-- **private-paths**: a command that the rules deny is now denied when it also touches a private root, as in `sudo ls ~/vault`; the private-path question no longer hides the deny
 - **private-paths**: treat a name longer than the file system limit as a missing path instead of denying the command
 - **rules**: a user or project rule for a built-in always-allowed command (cat, ls) now takes effect
 - **suggest**: the "allow only <cmd> <sub>" snippet now matches the subcommand in first position only

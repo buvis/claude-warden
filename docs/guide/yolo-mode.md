@@ -24,13 +24,13 @@ WARDEN_YOLO=1 claude < prompts.txt
 ```
 
 !!! warning
-    `WARDEN_YOLO` env var bypasses **all** checks including always-deny. The slash command is safer.
+    `WARDEN_YOLO` env var bypasses **all** command rules including always-deny. It still denies a command that is nested too deep to check. The slash command is safer.
 
 ## How it works
 
 - **Session-scoped** - state stored in `/tmp`, keyed by session ID
-- **Slash command** - always-deny commands still blocked
-- **Env var** - bypasses everything (like `--dangerously-skip-permissions`)
+- **Slash command** - always-deny commands still blocked; a command that Warden cannot parse asks (denied in an unattended run), and a command that is nested too deep is denied
+- **Env var** - bypasses all command rules (like `--dangerously-skip-permissions`); a command that is nested too deep is still denied, and Warden gives no answer for one that it cannot parse
 - **Expired states** auto-cleaned
 
 ## Discovery
