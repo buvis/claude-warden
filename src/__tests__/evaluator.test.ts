@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { evaluate } from '../evaluator';
 import { parseCommand } from '../parser';
 import { DEFAULT_CONFIG } from '../defaults';
+import { MAX_SCAN_LENGTH } from '../script-scanner';
 import type { WardenConfig, ConfigLayer, TrustedTarget, TrustedRemote, RemoteContext, ParseResult } from '../types';
 import { writeFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'fs';
 import { join } from 'path';
@@ -4013,9 +4014,15 @@ describe('a script file is judged in every directory the interpreter may run in'
   const CP = 'child' + '_process';
   const SAFE = { py: 'print("hi")\n', js: 'console.log("hi")\n' };
   const EVIL = { py: `import ${SUB}\n${SUB}.run(["ls"])\n`, js: `require("${CP}").execSync("ls")\n` };
+  // Safe statements only, but more of them than the scanner reads.
+  const repeats = Math.ceil(MAX_SCAN_LENGTH / SAFE.py.length) + 1;
+  const TOO_LARGE = { py: SAFE.py.repeat(repeats), js: SAFE.js.repeat(repeats) };
+  // A safe script that the session directory holds and the real home directory does not.
+  const HOME_PROBE = 'warden-script-dirs-probe.py';
   // Each session directory holds a `sub` directory. The name tells where safe.py and safe.js are, and which are unsafe.
   const SESSIONS = {
-    bothSafe: { '.': SAFE, sub: SAFE },
+    nested: { '.': SAFE, n: SAFE, sub: EVIL, 'sub/deep': EVIL, 'n/n': EVIL, 'alt/n': EVIL, big: TOO_LARGE },
+    bothSafe: { '.': SAFE, sub: SAFE, n: SAFE },
     evilSub: { '.': SAFE, sub: EVIL, other: SAFE },
     evilHere: { '.': EVIL, sub: SAFE },
     onlySub: { sub: SAFE },
@@ -4035,6 +4042,11 @@ describe('a script file is judged in every directory the interpreter may run in'
     for (const [session, dirs] of Object.entries(SESSIONS)) {
       mkdirSync(join(root, session, 'sub'), { recursive: true });
       for (const [name, content] of Object.entries(dirs)) writeScripts(join(root, session, name), content);
+    }
+    // The directory named `~` catches a reader that does not expand the tilde.
+    for (const dir of ['.', '~/deep']) {
+      mkdirSync(join(root, 'nested', dir), { recursive: true });
+      writeFileSync(join(root, 'nested', dir, HOME_PROBE), SAFE.py);
     }
   });
 
@@ -4058,16 +4070,24 @@ describe('a script file is judged in every directory the interpreter may run in'
     expect(r.reason, `${session}: ${cmd}`).toContain('dangerous');
   }
 
-  function expectUnknown(cmd: string) {
-    const r = judge(cmd, 'bothSafe');
+  function expectUnknown(cmd: string, session: Session = 'bothSafe') {
+    const r = judge(cmd, session);
     expect(r.decision, cmd).toBe('ask');
     expect(r.details.map(d => d.reason).join('\n'), cmd).toContain(UNKNOWN);
+  }
+
+  // The script itself must ask: an ask for another part of the command line proves nothing.
+  function expectScriptAsks(cmd: string) {
+    const r = judge(cmd, 'nested');
+    expect(r.decision, cmd).toBe('ask');
+    expect(r.details.find(d => d.command === 'python3')?.decision, cmd).toBe('ask');
   }
 
   describe('a cd that runs', () => {
     it.each([
       'cd sub && python3 safe.py', 'cd sub && timeout 5 python3 safe.py', 'echo $(cd sub && python3 safe.py)',
       'command cd sub && python3 safe.py', 'cd sub && node safe.js',
+      'cd sub && echo $(python3 safe.py)', 'cd sub && cat <(python3 safe.py)',
     ])('reads the file in the new directory: %s', (cmd) => {
       expect(judge(cmd, 'bothSafe').decision).toBe('allow');
       expectDangerous(cmd, 'evilSub');
@@ -4085,6 +4105,35 @@ describe('a script file is judged in every directory the interpreter may run in'
     it('asks when the directory the file must be in does not hold it', () => {
       expect(judge('cd sub && python3 safe.py', 'onlyHere').decision).toBe('ask');
       expect(judge('python3 safe.py', 'onlySub').decision).toBe('ask');
+    });
+
+    it('reads the file in the directory that pushd enters', () => {
+      expectDangerous('pushd sub && python3 safe.py', 'nested');
+    });
+
+    it.each([
+      'cd -P sub && python3 safe.py', 'cd -- sub && python3 safe.py',
+      'command -p cd sub && python3 safe.py', 'command -- cd sub && python3 safe.py',
+    ])('asks for an unsafe file behind options of cd or command: %s', (cmd) => {
+      expectScriptAsks(cmd);
+    });
+
+    it.each([
+      'D=deep; cd "sub/$D" && python3 safe.py', 'cd "$(echo sub)" && python3 safe.py', 'cd su? && python3 safe.py',
+      'D=sub; cd $D && D=n && python3 safe.py', 'D=sub; false && D=n; cd $D; python3 safe.py',
+      'D=n; export D=sub; cd $D && python3 safe.py', 'D=n; for D in sub; do echo; done; cd $D && python3 safe.py',
+    ])('asks for an unsafe file in a directory that the shell expands: %s', (cmd) => {
+      expectScriptAsks(cmd);
+    });
+
+    it.each([`cd && python3 ${HOME_PROBE}`, `cd ~/deep && python3 ${HOME_PROBE}`])(
+      'asks when the home directory does not hold the file: %s', (cmd) => {
+        expect(judge(`python3 ${HOME_PROBE}`, 'nested').decision).toBe('allow');
+        expectScriptAsks(cmd);
+      });
+
+    it('asks when the new directory does not exist yet', () => {
+      expectScriptAsks('mkdir -p new; cd new && python3 safe.py');
     });
   });
 
@@ -4109,6 +4158,10 @@ describe('a script file is judged in every directory the interpreter may run in'
       for (const place of places) writeScripts(join(session, place), SAFE);
       expect(run().decision).toBe('allow');
     });
+
+    it('asks for a file that is too large to scan in one of the directories', () => {
+      expectScriptAsks('cd big && false && cd ../n; python3 safe.py');
+    });
   });
 
   describe('an unknown directory', () => {
@@ -4116,9 +4169,16 @@ describe('a script file is judged in every directory the interpreter may run in'
       'popd; python3 safe.py', 'cd - && python3 safe.py', 'popd; timeout 5 python3 safe.py',
       'for d in sub; do cd $d; done; python3 safe.py', 'for d in sub; do cd $d; python3 safe.py; done',
       'while true; do cd sub; done; python3 safe.py', 'f() { cd sub; }; f; python3 safe.py',
+      'for i in 1 2; do python3 safe.py; cd sub; done', 'while true; do python3 safe.py; cd sub || break; done',
+      'ls() { python3 safe.py; }; cd sub; ls', 'for ((i=0;i<2;i++)); do cd n; python3 safe.py; done',
     ])('asks: %s', (cmd) => {
       expectUnknown(cmd);
     });
+
+    it.each(['CDPATH=alt; cd n && python3 safe.py', 'export CDPATH=alt; cd n && python3 safe.py'])(
+      'asks when CDPATH may send cd elsewhere: %s', (cmd) => {
+        expectUnknown(cmd, 'nested');
+      });
 
     it('allows a loop without a cd', () => {
       expect(judge('for i in 1 2; do echo $i; done; python3 safe.py', 'bothSafe').decision).toBe('allow');
@@ -4166,7 +4226,7 @@ describe('a script file is judged in every directory the interpreter may run in'
       'fd -C sub -x python3 safe.py', 'fd -Csub -x python3 safe.py', 'fd --base-directory sub -x python3 safe.py',
       'fd --base-directory=sub -x python3 safe.py', 'fd -HC sub -x python3 safe.py', 'fd -HCsub -x python3 safe.py',
       'find . -execdir python3 safe.py {} \\;', 'find . -name "*.txt" -execdir python3 safe.py {} \\;',
-      'npx --workspace=x node safe.js',
+      'npx --workspace=x node safe.js', 'npx -w=x node safe.js', 'npx --workspaces node safe.js', 'npx -ws node safe.js',
     ])('ask when they change the directory themselves: %s', (cmd) => {
       expectUnknown(cmd);
     });
