@@ -164,13 +164,19 @@ async function main() {
   const startTime = Date.now();
   const stdin = await readStdin(MAX_STDIN_SIZE);
   if ('tooLarge' in stdin) {
-    const output = {
+    const sizeReason = '[warden] Input exceeds size limit';
+    const result = finalizeDecision(
+      { decision: 'ask', reason: sizeReason, rawReason: sizeReason, details: [] },
+      process.env,
+    );
+    const output: HookOutput = {
       hookSpecificOutput: {
         hookEventName: 'PreToolUse',
-        permissionDecision: 'ask',
-        permissionDecisionReason: '[warden] Input exceeds size limit',
+        permissionDecision: result.decision,
+        permissionDecisionReason: result.reason,
       },
     };
+    if (result.decision === 'deny') emitDeny(result.reason, output);
     writeStdout(JSON.stringify(output));
     process.exit(0);
   }
