@@ -13775,12 +13775,33 @@ function assignmentsBefore(assignments, index) {
   }
   return inForce;
 }
+var histories = /* @__PURE__ */ new WeakMap();
+function historyOf(last) {
+  let history = histories.get(last);
+  if (!history) {
+    history = [];
+    let lowest = Infinity;
+    for (let a = last; a; a = a.earlier) {
+      lowest = Math.min(lowest, a.from ?? 0);
+      history.push({ assignment: a, lowest });
+    }
+    histories.set(last, history);
+  }
+  return history;
+}
 function assignmentLookup(assignments, index) {
   return {
     get(name) {
-      let a = assignments.get(name);
-      while (a && (a.from ?? 0) > index) a = a.earlier;
-      return a;
+      const last = assignments.get(name);
+      if (!last || (last.from ?? 0) <= index) return last;
+      const history = historyOf(last);
+      let [low, high] = [0, history.length];
+      while (low < high) {
+        const mid = low + high >> 1;
+        if (history[mid].lowest <= index) high = mid;
+        else low = mid + 1;
+      }
+      return history[low]?.assignment;
     }
   };
 }
@@ -15839,7 +15860,23 @@ function shellQuote(arg) {
   }
   return arg;
 }
-function configWithContextOverrides(config, target) {
+var remoteConfigs = /* @__PURE__ */ new WeakMap();
+var flyResults = /* @__PURE__ */ new WeakMap();
+function resetRemoteCaches() {
+  remoteConfigs = /* @__PURE__ */ new WeakMap();
+  flyResults = /* @__PURE__ */ new WeakMap();
+}
+function cachedIn(caches, config, key, make) {
+  let cache = caches.get(config);
+  if (!cache) caches.set(config, cache = /* @__PURE__ */ new Map());
+  let value = cache.get(key);
+  if (value === void 0) cache.set(key, value = make());
+  return value;
+}
+function configWithContextOverrides(config, target = null) {
+  return cachedIn(remoteConfigs, config, target, () => buildContextConfig(config, target));
+}
+function buildContextConfig(config, target) {
   const overrideLayers = [];
   if (target?.overrides) overrideLayers.push(target.overrides);
   if (config.trustedContextOverrides) overrideLayers.push(config.trustedContextOverrides);
@@ -16225,9 +16262,12 @@ function evaluateFlyCommand(cmd, config, targets, depth = 0) {
   if (!app) return null;
   const matched = findMatchingTarget(app, targets);
   if (!matched) return null;
+  return cachedIn(flyResults, config, JSON.stringify([depth, command, args]), () => judgeFlyReadings(cmd, app, remoteArgs, flyCommand, config, matched, depth));
+}
+function judgeFlyReadings({ command, args }, app, remoteArgs, flyCommand, config, matched, depth) {
   const walked = flyCommand !== null ? evaluateFlyRemoteCommand(flyCommand, config, matched, depth) : evaluateRemoteCommand(remoteArgs, config, matched, depth);
   const effective = effectiveFlyCommand(args);
-  const judged = effective === null ? walked : evaluateFlyRemoteCommand(effective, config, matched, depth);
+  const judged = effective === null || effective === flyCommand ? walked : evaluateFlyRemoteCommand(effective, config, matched, depth);
   const result = applyMark(
     DECISION_RANK[judged.decision] > DECISION_RANK[walked.decision] ? judged : walked,
     strongerMark(walked.unreadable, judged.unreadable)
@@ -16884,6 +16924,7 @@ function applyMark(result, mark) {
   return marked;
 }
 function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false) {
+  if (depth === 0) resetRemoteCaches();
   if (depth > MAX_RECURSION_DEPTH) {
     return { decision: "ask", reason: "too many nested commands", rawReason: "too many nested commands", details: [], unreadable: "too-deep" };
   }
@@ -16901,9 +16942,10 @@ function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false)
   const scope = writeScopeState(sessionCwd);
   const breach = scope.armed ? writeScopeBreach(parsed.commands, scope.roots, sessionCwd, process.env, parsed.chainAssignments) : null;
   const pathTampered = inheritedPathTampered || chainPathTampered(parsed.commands, parsed.chainAssignments);
+  const quotedBackticks = new Set(parsed.quotedBacktickCommands);
   const subResults = parsed.hasSubshell ? parsed.subshellCommands.map((subCmd) => {
     const subResult = evaluate(parseCommand(subCmd), config, depth + 1, cwd, pathTampered);
-    const quotedBacktick = subResult.quotedBacktick || parsed.quotedBacktickCommands?.includes(subCmd);
+    const quotedBacktick = subResult.quotedBacktick || quotedBackticks.has(subCmd);
     return {
       decision: subResult.decision,
       reason: `Subshell command: ${subResult.reason}`,
@@ -16916,7 +16958,7 @@ function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false)
   }) : [];
   const details = [];
   for (const [i, cmd] of parsed.commands.entries()) {
-    details.push(evaluateCommand(cmd, config, depth, assignmentsBefore(parsed.chainAssignments, i), cwd, pathTampered));
+    details.push(evaluateCommand(cmd, config, depth, assignmentLookup(parsed.chainAssignments, i), cwd, pathTampered));
   }
   const mark = [...subResults, ...details].reduce(
     (strongest, r) => strongerMark(strongest, r.unreadable),
@@ -16976,16 +17018,16 @@ function chainPathTampered(commands, chainAssignments) {
   });
 }
 function unwrapCommandBuiltin(name, args) {
+  let i = 0;
   while (name === "command") {
-    let i = 0;
     for (; i < args.length && args[i].startsWith("-") && args[i] !== "--"; i++) {
       if (/[vV]/.test(args[i])) return ["", []];
     }
     if (args[i] === "--") i++;
     if (i >= args.length) return ["", []];
-    [name, args] = [args[i], args.slice(i + 1)];
+    name = args[i++];
   }
-  return [name, args];
+  return [name, args.slice(i)];
 }
 var scopedAlwaysPolicy = ({ cmd, config }) => {
   const lastIndex = config.layers.length - 1;
@@ -17084,7 +17126,7 @@ var readOnlyCheckLayer = ({ cmd, config, pathTampered }) => {
   return { command: cmd.command, args: cmd.args, decision: "allow", reason: CHECK_REASONS[matchedRule], matchedRule };
 };
 var tempDirRmLayer = ({ cmd, config }) => cmd.command === "rm" && cmd.effectiveCwd ? evaluateRmTempDir(cmd, config) : null;
-var chainLocalRmLayer = ({ cmd, config, chain, cwd }) => cmd.command === "rm" && chain?.size ? evaluateRmChainLocal(cmd, chain, config, cwd) : null;
+var chainLocalRmLayer = ({ cmd, config, chain, cwd }) => cmd.command === "rm" && chain ? evaluateRmChainLocal(cmd, chain, config, cwd) : null;
 function judgeInnerCommand({ cmd, config, depth, cwd, pathTampered }) {
   return tryRemoteExec(cmd, config, depth) ?? trySubcommandRunner(cmd, config, depth, cwd, pathTampered);
 }
@@ -17125,6 +17167,7 @@ function withInnerResult(early, inner) {
 var RESOLVE_LAYERS = [specializedLayer, commandRulesLayer];
 var POST_RESOLVE_AUTO_ALLOW_LAYERS = [projectCliLayer];
 function evaluateCommand(cmd, config, depth = 0, chainAssignments, cwd, chainTampered = false) {
+  if (depth === 0) resetRemoteCaches();
   const pathTampered = chainTampered || cmd.envPrefixes.some((p) => /^PATH=/.test(p));
   const ctx = { cmd, config, depth, chain: chainAssignments, cwd, pathTampered };
   const autoAllowGated = config.defaultDecision === "deny";
@@ -17204,7 +17247,7 @@ function evaluateRmChainLocal(cmd, chainAssignments, config, cwd) {
   for (const target of targets) {
     const varName = extractVarName(target);
     if (!varName) return null;
-    if (!chainAssignments.has(varName)) return null;
+    if (!chainAssignments.get(varName)) return null;
   }
   if (anyRuleDenies(cmd, config)) return null;
   if (cwd && config.targetPolicies?.length) {
@@ -17734,6 +17777,22 @@ function tooDeepDenyReason(command) {
   const truncated = command.length > 80 ? command.slice(0, 77) + "..." : command;
   return `BLOCKED: '${truncated}' nests deeper than the parser's depth cap; it cannot be evaluated, so yolo and skip-permissions cannot allow it.`;
 }
+function denyUnread(reason) {
+  emitDeny(reason, {
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: reason
+    }
+  });
+}
+function privateHitDenies(input, host) {
+  try {
+    return privateDecision(host, process.env, input.permission_mode === "bypassPermissions") === "deny";
+  } catch {
+    return true;
+  }
+}
 function emitPrivateDecision(config, input, host, forcedReason, limit) {
   const toolName = input.tool_name ?? "";
   const command = input.tool_input?.command;
@@ -17859,30 +17918,24 @@ async function main() {
       emitDeny(breach, output2);
     }
     const parsed = parseCommand(command);
-    if (input.permission_mode === "bypassPermissions" || process.env.WARDEN_YOLO === "true" || process.env.WARDEN_YOLO === "1" || getYoloState(input.session_id) !== null) {
-      let tooDeep;
-      try {
-        tooDeep = wardenEvalWithConfig(command, config, input.cwd).unreadable === "too-deep";
-      } catch {
-        tooDeep = parsed.tooDeep === true;
-      }
-      if (tooDeep) {
-        const reason2 = tooDeepDenyReason(command);
-        emitDeny(reason2, {
-          hookSpecificOutput: {
-            hookEventName: "PreToolUse",
-            permissionDecision: "deny",
-            permissionDecisionReason: reason2
-          }
-        });
-      }
-    }
+    const skipsRules = input.permission_mode === "bypassPermissions" || process.env.WARDEN_YOLO === "true" || process.env.WARDEN_YOLO === "1" || getYoloState(input.session_id) !== null;
+    if (skipsRules && parsed.tooDeep) denyUnread(tooDeepDenyReason(command));
     try {
       const kind = privateHitKind(parsed, input.cwd, config.privatePaths ?? EMPTY_PRIVATE_PATHS, process.env);
       privateHit = kind !== "none";
       limitHit = kind === "limit";
     } catch (err) {
       failPrivateCheck(config, input, host, err);
+    }
+    if (privateHit && privateHitDenies(input, host)) emitPrivateDecision(config, input, host, void 0, limitHit);
+    if (skipsRules) {
+      let mark;
+      try {
+        mark = wardenEvalWithConfig(command, config).unreadable;
+      } catch {
+        denyUnread("BLOCKED: warden failed to check this command, so yolo and skip-permissions cannot allow it.");
+      }
+      if (mark === "too-deep") denyUnread(tooDeepDenyReason(command));
     }
   } else if (input.tool_name !== "Bash" && input.tool_name) {
     try {
