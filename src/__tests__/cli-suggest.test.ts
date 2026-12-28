@@ -418,6 +418,8 @@ describe('CLI: warden snippet', () => {
     { why: 'a shell separator in the subcommand', words: ['npx', 'clawhub;ls'] },
     { why: 'a regex wildcard in the subcommand', words: ['npx', 'claw*'] },
     { why: 'a command that ends in a colon', words: ['npx:'] },
+    { why: 'a path whose name ends in a colon', words: ['/tmp/foo:/'] },
+    { why: 'a path whose name ends in a colon, with a subcommand', words: ['/tmp/foo:/', 'bar'] },
     { why: 'a subcommand that ends in a colon', words: ['npx', 'clawhub:'] },
     { why: 'a command path without a name', words: ['/'] },
     { why: 'an assignment as the command', words: ['MODE=fast'] },

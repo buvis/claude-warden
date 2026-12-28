@@ -304,12 +304,13 @@ function runSnippet(argv: string[]): void {
   }
 
   const validWords = argv.every(word => /^[A-Za-z0-9_.@:\/+=,~-]+$/.test(word) && !word.endsWith(':'));
-  if (argv.length < 1 || argv.length > 2 || !validWords || argv[0].includes('=') || basename(argv[0]) === '') {
+  const command = basename(argv[0] ?? '');
+  // basename drops trailing slashes, which can leave a colon at the end
+  if (argv.length < 1 || argv.length > 2 || !validWords || argv[0].includes('=') || command === '' || command.endsWith(':')) {
     process.stderr.write('Usage: warden snippet <command> [<subcommand>]\n');
     process.exit(1);
   }
 
-  const command = basename(argv[0]);
   const subcommand: string | undefined = argv[1];
   const snippet = buildCommandSnippet(command, subcommand);
   if (snippet === null) {
