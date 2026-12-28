@@ -1,0 +1,290 @@
+import { describe, it, expect, vi } from 'vitest';
+import { applyMark, evaluate, strongerMark } from '../evaluator';
+import { parseCommand } from '../parser';
+import { DEFAULT_CONFIG } from '../defaults';
+import type { CommandEvalDetail, EvalResult, WardenConfig } from '../types';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'fs';
+import { join } from 'path';
+import { tmpdir } from 'os';
+
+function eval_(cmd: string) {
+  return evaluate(parseCommand(cmd), DEFAULT_CONFIG);
+}
+
+/** Evaluates with `alwaysAllow: ['bash']` in the user layer. */
+function evalBashAllowed(cmd: string) {
+  const config: WardenConfig = {
+    ...structuredClone(DEFAULT_CONFIG),
+    layers: [{ alwaysAllow: ['bash'], alwaysDeny: [], rules: [] }, DEFAULT_CONFIG.layers[0]],
+  };
+  return evaluate(parseCommand(cmd), config);
+}
+
+function nestedIf(depth: number) {
+  return `${'if true; then '.repeat(depth)}ls${'; fi'.repeat(depth)}`;
+}
+
+/** One group with `commands` commands that share `redirects` redirects. */
+function sharedRedirects(commands: number, redirects: number) {
+  return `sudo ls; { ${'a; '.repeat(commands)}} ${'>g '.repeat(redirects)}`;
+}
+
+// 2000 levels still fit into the larger stack of the test process.
+const DEEP = nestedIf(10000);
+const BAD_BODY = `bash -c 'echo "'`;
+
+describe('strongerMark', () => {
+  it('ranks too-deep over syntax over no mark, in any order', () => {
+    expect(strongerMark('too-deep', 'syntax')).toBe('too-deep');
+    expect(strongerMark('syntax', 'too-deep')).toBe('too-deep');
+    expect(strongerMark(undefined, 'syntax', undefined)).toBe('syntax');
+    expect(strongerMark('syntax', undefined, 'too-deep', 'syntax')).toBe('too-deep');
+  });
+
+  it('gives no mark when there is none', () => {
+    expect(strongerMark()).toBeUndefined();
+    expect(strongerMark(undefined, undefined)).toBeUndefined();
+  });
+});
+
+describe('applyMark', () => {
+  const detail: CommandEvalDetail = {
+    command: 'foo', args: ['x'], decision: 'allow', reason: 'fine',
+    displayReason: 'shown', fromProjectConfig: true,
+  };
+  const result: EvalResult = {
+    decision: 'allow', reason: 'fine', rawReason: 'raw fine', details: [detail], fromProjectConfig: true,
+  };
+
+  it('returns the same object when there is no mark at all', () => {
+    expect(applyMark(result, undefined)).toBe(result);
+    expect(applyMark(detail, undefined)).toBe(detail);
+  });
+
+  it.each([
+    ['too-deep', 'nested too deep to check'],
+    ['syntax', 'unparseable command'],
+  ] as const)('turns an allow marked %s into an ask with a fixed reason', (mark, reason) => {
+    const before = structuredClone(result);
+    expect(applyMark(result, mark)).toEqual({
+      decision: 'ask', reason, rawReason: reason, details: [detail], unreadable: mark,
+    });
+    expect(result).toEqual(before);
+
+    const marked = applyMark(detail, mark);
+    expect(marked).toEqual({ command: 'foo', args: ['x'], decision: 'ask', reason, unreadable: mark });
+    expect(marked).not.toHaveProperty('rawReason');
+    expect(detail).toMatchObject({ decision: 'allow', reason: 'fine', displayReason: 'shown' });
+    expect(detail).not.toHaveProperty('unreadable');
+  });
+
+  it.each(['deny', 'ask'] as const)('keeps the decision and the reasons of a marked %s', (decision) => {
+    const input: EvalResult = { decision, reason: `why ${decision}`, rawReason: `raw ${decision}`, details: [] };
+    const marked = applyMark(input, 'too-deep');
+    expect(marked).toEqual({ ...input, unreadable: 'too-deep' });
+    expect(input).not.toHaveProperty('unreadable');
+  });
+
+  it('keeps the stronger of the mark on the result and the given mark', () => {
+    expect(applyMark({ ...result, unreadable: 'syntax' }, 'too-deep').unreadable).toBe('too-deep');
+    expect(applyMark({ ...result, unreadable: 'too-deep' }, 'syntax').unreadable).toBe('too-deep');
+    expect(applyMark({ ...result, unreadable: 'syntax' }, undefined)).toMatchObject({
+      decision: 'ask', reason: 'unparseable command', unreadable: 'syntax',
+    });
+  });
+});
+
+describe('unreadable commands', () => {
+  it.each([
+    ['as the whole command', DEEP],
+    ['in bash -c', `bash -c '${DEEP}'`],
+    ['in bash -c in bash -c', `bash -c 'bash -c "${DEEP}"'`],
+    ['in bash -c in a substitution', `echo $(bash -c '${DEEP}')`],
+    ['in bash -c behind a wrapper', `timeout 5 bash -c '${DEEP}'`],
+  ])('asks and marks too-deep: nested ifs %s', (_name, cmd) => {
+    const r = eval_(cmd);
+    expect(r.decision).toBe('ask');
+    expect(r.unreadable).toBe('too-deep');
+  });
+
+  it('marks 12 nested env too-deep, but not 2', () => {
+    const deep = eval_(`${'env '.repeat(12)}ls`);
+    expect(deep.decision).toBe('ask');
+    expect(deep.unreadable).toBe('too-deep');
+
+    const shallow = eval_(`${'env '.repeat(2)}ls`);
+    expect(shallow.decision).toBe('allow');
+    expect(shallow).not.toHaveProperty('unreadable');
+  });
+
+  it('marks an evaluation past the depth limit too-deep, but not one within it', () => {
+    const past = evaluate(parseCommand('echo hello'), DEFAULT_CONFIG, 11);
+    expect(past.decision).toBe('ask');
+    expect(past.reason).toContain('too many nested commands');
+    expect(past.unreadable).toBe('too-deep');
+
+    const within = evaluate(parseCommand('echo hello'), DEFAULT_CONFIG, 5);
+    expect(within.decision).toBe('allow');
+    expect(within).not.toHaveProperty('unreadable');
+  });
+
+  it.each([
+    ['too-deep', DEEP],
+    ['syntax', 'echo "'],
+  ])('asks with "unparseable command" when the whole command fails to parse: %s', (mark, cmd) => {
+    const r = eval_(cmd);
+    expect(r.decision).toBe('ask');
+    expect(r.reason).toContain('unparseable command');
+    expect(r.unreadable).toBe(mark);
+  });
+
+  it.each([
+    ['a -c body', BAD_BODY],
+    ['a -c body in a substitution', `echo $(${BAD_BODY})`],
+    ['a -c body behind a wrapper', `timeout 5 ${BAD_BODY}`],
+    ['a node the parser cannot extract', 'echo $(( $(ls) ))'],
+  ])('asks and marks syntax: %s', (_name, cmd) => {
+    const r = eval_(cmd);
+    expect(r.decision).toBe('ask');
+    expect(r.unreadable).toBe('syntax');
+  });
+
+  it.each([
+    ['syntax first', `${BAD_BODY}; bash -c '${DEEP}'`],
+    ['too-deep first', `bash -c '${DEEP}'; ${BAD_BODY}`],
+    ['too-deep in a substitution', `echo $(bash -c '${DEEP}'); ${BAD_BODY}`],
+  ])('reports too-deep when both marks occur: %s', (_name, cmd) => {
+    expect(eval_(cmd).unreadable).toBe('too-deep');
+  });
+
+  it.each([
+    ['ls -la'],
+    [`bash -c 'ls'`],
+    ['echo $(date)'],
+    ['timeout 5 ls'],
+    [nestedIf(3)],
+    [''],
+  ])('leaves a readable command unmarked: %s', (cmd) => {
+    expect(eval_(cmd)).not.toHaveProperty('unreadable');
+  });
+});
+
+describe('unreadable commands and alwaysAllow bash', () => {
+  it('asks for a body that is nested too deep', () => {
+    const r = evalBashAllowed(`bash -c '${DEEP}'`);
+    expect(r.decision).toBe('ask');
+    expect(r.unreadable).toBe('too-deep');
+  });
+
+  it('asks for a body that does not parse', () => {
+    const r = evalBashAllowed(BAD_BODY);
+    expect(r.decision).toBe('ask');
+    expect(r.unreadable).toBe('syntax');
+  });
+
+  it('asks for a body that copies more than 16384 redirects', () => {
+    const body = sharedRedirects(129, 128);
+    // Sanity: the parser refuses this body, and accepts one at the limit.
+    expect(parseCommand(body).tooDeep).toBe(true);
+    expect(parseCommand(sharedRedirects(128, 128)).tooDeep).toBeFalsy();
+
+    const r = evalBashAllowed(`bash -c "${body}"`);
+    expect(r.decision).toBe('ask');
+    expect(r.unreadable).toBe('too-deep');
+  });
+
+  it('still allows a readable body, unmarked', () => {
+    const r = evalBashAllowed(`bash -c 'ls'`);
+    expect(r.decision).toBe('allow');
+    expect(r).not.toHaveProperty('unreadable');
+  });
+});
+
+describe('unreadable commands and deny', () => {
+  it.each([
+    ['too-deep', `sudo ls; bash -c '${DEEP}'`],
+    ['syntax', `${BAD_BODY}; sudo ls`],
+  ])('a deny stays a deny with its reason and carries the mark %s', (mark, cmd) => {
+    const plain = eval_('sudo ls');
+    expect(plain.decision).toBe('deny');
+    expect(plain).not.toHaveProperty('unreadable');
+
+    const r = eval_(cmd);
+    expect(r.decision).toBe('deny');
+    expect(r.reason).toBe(plain.reason);
+    expect(r.unreadable).toBe(mark);
+  });
+
+  it('a write-scope fence deny carries the mark', () => {
+    // Outside /tmp, which the fence allows (see write-scope.test.ts).
+    const realTmp = realpathSync('/tmp');
+    const parent = `${realpathSync(tmpdir())}/`.startsWith(`${realTmp}/`) ? '/var/tmp' : tmpdir();
+    const base = realpathSync(mkdtempSync(join(parent, 'warden-unreadable-')));
+    const [repo, tmp, home, outside] = ['repo', 'tmproot', 'home', 'other-repo'].map(d => join(base, d));
+    try {
+      for (const dir of [join(repo, 'docs', 'dev', 'project-management', 'autopilot'), tmp, home, outside]) {
+        mkdirSync(dir, { recursive: true });
+      }
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('TMPDIR', tmp);
+      vi.stubEnv('CLAUDE_UNATTENDED', '1');
+      vi.stubEnv('_AUTOPILOT_WRITE_SCOPE', '');
+      vi.stubEnv('_AUTOPILOT_WRITE_SCOPE_EXTRA', '');
+      vi.stubEnv('WARDEN_YOLO', '');
+      const judge = (cmd: string) => evaluate(parseCommand(cmd), DEFAULT_CONFIG, 0, repo);
+      const target = join(outside, 'x');
+
+      for (const [cmd, mark] of [
+        [`bash -c '${DEEP}'`, 'too-deep'],
+        [`timeout 5 bash -c '${DEEP}'`, 'too-deep'],
+        [`timeout 5 ${BAD_BODY}`, 'syntax'],
+      ]) {
+        const label = cmd.slice(0, 30);
+        const denied = judge(`${cmd}; echo hi > ${target}`);
+        expect(denied.decision, label).toBe('deny');
+        expect(denied.reason, label).toContain('BLOCKED: autopilot write-scope fence:');
+        expect(denied.unreadable, label).toBe(mark);
+        const inScope = judge(`${cmd}; echo hi > in-scope.txt`);
+        expect(inScope.decision, label).toBe('ask');
+        expect(inScope.unreadable, label).toBe(mark);
+      }
+
+      const readable = judge(`timeout 5 bash -c 'ls'; echo hi > ${target}`);
+      expect(readable.decision).toBe('deny');
+      expect(readable).not.toHaveProperty('unreadable');
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('parseCommand on an unreadable shell -c body', () => {
+  const bodyMarks = (cmd: string) =>
+    (parseCommand(cmd).incompleteNodeTypes ?? []).filter(t => t === 'shell -c body');
+
+  it.each([
+    ['one body', BAD_BODY],
+    ['another shell', `sh -c 'ls "'`],
+    ['two bodies', `${BAD_BODY}; sh -c 'ls "'`],
+  ])('is incomplete and names the body once when it does not parse: %s', (_name, cmd) => {
+    const parsed = parseCommand(cmd);
+    expect(parsed.parseError).toBe(false);
+    expect(parsed.incomplete).toBe(true);
+    expect(parsed.tooDeep).toBeFalsy();
+    expect(bodyMarks(cmd)).toEqual(['shell -c body']);
+  });
+
+  it('sets tooDeep, not the syntax marker, when the body is too deep', () => {
+    const cmd = `bash -c '${DEEP}'`;
+    expect(parseCommand(cmd).tooDeep).toBe(true);
+    expect(bodyMarks(cmd)).toEqual([]);
+  });
+
+  it('is complete when the body parses', () => {
+    const parsed = parseCommand(`bash -c 'echo "a"'`);
+    expect(parsed.incomplete).toBeFalsy();
+    expect(parsed.tooDeep).toBeFalsy();
+    expect(bodyMarks(`bash -c 'echo "a"'`)).toEqual([]);
+  });
+});
