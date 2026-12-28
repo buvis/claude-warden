@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { evaluate } from '../evaluator';
 import { parseCommand } from '../parser';
 import { DEFAULT_CONFIG } from '../defaults';
-import type { TrustedTarget, WardenConfig } from '../types';
+import type { ConfigLayer, TrustedTarget, WardenConfig } from '../types';
 
 const S = '"sudo ls"';
 const BOX = 'fly ssh console -a box';
@@ -194,6 +194,98 @@ describe('fly ssh console judges every spelling of the command flag on a trusted
       expect(judge(command).decision, command).toBe('ask');
     });
   });
+});
+
+describe('nested fly ssh console commands cost the same work at each level', () => {
+  // one double-quoted shell word that reads back as s
+  const quote = (s: string) => `"${s.replace(/[\\"$`]/g, '\\$&')}"`;
+  const plain = (inner: string) => `${BOX} -C ${quote(inner)}`;
+  // the two readers of this argv get different command strings, both with inner
+  const withG = (inner: string) => `${BOX} -g -C ${quote(`--command=ls; ${inner}`)}`;
+  const SHAPES = {
+    plain: [plain],
+    g: [withG],
+    alternating: [plain, withG],
+  };
+  const OVERRIDES: ConfigLayer = { alwaysAllow: [], alwaysDeny: [], rules: [] };
+  const CASES = (Object.keys(SHAPES) as (keyof typeof SHAPES)[]).flatMap((shape) => [
+    { shape, app: 'without overrides', target: {} },
+    { shape, app: 'with overrides', target: { overrides: OVERRIDES } },
+  ]);
+
+  function nest(shape: keyof typeof SHAPES, levels: number, core = 'sudo ls') {
+    const wraps = SHAPES[shape];
+    let command = core;
+    for (let i = 0; i < levels; i++) command = wraps[i % wraps.length](command);
+    return command;
+  }
+
+  // every read of the deny list of the first layer is one unit of work
+  function countingConfig(target: Partial<TrustedTarget> = {}) {
+    const deny = ['sudo'];
+    let reads = 0;
+    const config = flyConfig(target);
+    config.layers.unshift({
+      alwaysAllow: [],
+      get alwaysDeny() {
+        reads++;
+        return deny;
+      },
+      rules: [],
+    });
+    const run = (command: string) => {
+      const before = reads;
+      const result = evaluate(parseCommand(command), config);
+      return { result, count: reads - before };
+    };
+    return { deny, run };
+  }
+
+  it.each(CASES)(
+    'grows the work linearly for the $shape shape $app',
+    ({ shape, target }) => {
+      const [two, eight] = [2, 8].map((levels) => {
+        const { result, count } = countingConfig(target).run(nest(shape, levels));
+        expect(result.decision, `${levels} levels`).toBe('deny');
+        expect(result.unreadable, `${levels} levels`).toBeUndefined();
+        expect(count, `${levels} levels`).toBeGreaterThan(0);
+        return count;
+      });
+      expect(eight, `2 levels: ${two}, 8 levels: ${eight}`).toBeLessThanOrEqual(5 * two);
+    },
+  );
+
+  it.each([1, 2, 4, 8])('judges each equal command string once at %i levels', (levels) => {
+    const { result, count } = countingConfig().run(nest('plain', levels));
+    expect(result.decision).toBe('deny');
+    expect(count).toBe(levels + 1);
+  });
+
+  it.each(CASES)(
+    'does the same work again on a second evaluation of the $shape shape $app',
+    ({ shape, target }) => {
+      const { run } = countingConfig(target);
+      const first = run(nest(shape, 3));
+      const second = run(nest(shape, 3));
+      expect(first.result.decision).toBe('deny');
+      expect(second.result.decision).toBe('deny');
+      expect(first.count).toBeGreaterThan(0);
+      expect(second.count).toBe(first.count);
+    },
+  );
+
+  it.each(CASES)(
+    'follows a changed deny list for the $shape shape $app',
+    ({ shape, target }) => {
+      const { deny, run } = countingConfig(target);
+      const command = nest(shape, 3, 'my-tool');
+      expect(run(command).result.decision).toBe('ask');
+      deny.push('my-tool');
+      expect(run(command).result.decision).toBe('deny');
+      deny.pop();
+      expect(run(command).result.decision).toBe('ask');
+    },
+  );
 });
 
 describe('a fly command string that sets PATH', () => {
