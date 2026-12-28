@@ -52,6 +52,8 @@ const PY_CALLS = setOf(`
   isinstance hasattr divmod pow hash format map filter next iter open Path Counter defaultdict OrderedDict deque datetime date timedelta Decimal
   Fraction
 `);
+// `platform.processor()`, `platform.platform()` and `uuid.uuid1()` can start a program.
+const PY_STARTS_PROGRAM = setOf('platform processor uuid1');
 const PY_BANNED = setOf('eval exec compile breakpoint input globals locals vars setattr delattr getattr builtins help memoryview');
 const PY_DUNDERS = setOf('__file__ __name__ __version__ __doc__');
 const PY_PATH_WORDS = setOf('Path PurePath pathlib');
@@ -196,6 +198,7 @@ class PythonChecker {
     private readonly tokens: Token[],
     private readonly imported: Set<string>,
     private readonly hasPath: boolean,
+    private readonly hasSysPath: boolean,
   ) {
     this.args = readArguments(tokens);
   }
@@ -213,6 +216,10 @@ class PythonChecker {
   }
 
   private checkAttribute(i: number, name: string): void {
+    if (PY_STARTS_PROGRAM.has(name)) {
+      const isSys = textAt(this.tokens, i - 2) === 'sys' && textAt(this.tokens, i - 3) !== '.';
+      if (name !== 'platform' || !isSys) fail(name);
+    }
     if (PY_ATTRIBUTES.has(name)) return;
     const owner = [5, 4, 3, 2].map((back) => textAt(this.tokens, i - back));
     if (name === 'write' && owner[0] !== '.' && /^sys \. std(?:out|err)$/.test(owner.slice(1).join(' '))) return;
@@ -225,9 +232,25 @@ class PythonChecker {
   private checkName(i: number, name: string): void {
     if (PY_BANNED.has(name) || (name.startsWith('_') && !PY_DUNDERS.has(name))) fail(name);
     const next = textAt(this.tokens, i + 1);
-    if (name === 'os' && (next !== '.' || this.tokens[i + 2]?.kind !== 'name')) fail(name);
+    // As a value, a module hides what is read from it.
+    if ((name === 'os' || name === 'sys') && (next !== '.' || this.tokens[i + 2]?.kind !== 'name')) fail(name);
+    if (name === 'sys' && textAt(this.tokens, i + 2) === 'path') this.checkSysPath(i);
+    // Before Python 3.9, `platform.machine()` and others start `uname`.
+    if (name === 'platform' && (next !== '.' || textAt(this.tokens, i + 2) !== 'python_version')) fail(name);
+    // A new binding of `print` or `len` could return the list of `sys.path`.
+    if (this.hasSysPath && (name === 'print' || name === 'len')) {
+      if (next !== '(' || ['def', 'class'].includes(textAt(this.tokens, i - 1))) fail(name);
+    }
     if (name === 'open' && (next !== '(' || !isReadOnlyOpen(this.args.get(i + 1)))) fail(name);
     if (next === '(' && !PY_KEYWORDS.has(name) && !PY_CALLS.has(name) && !this.imported.has(name)) fail(name);
+  }
+
+  /** After a change of `sys.path`, a listed module name loads a project file, so only reads that keep the list pass. */
+  private checkSysPath(i: number): void {
+    const [string, dot, callee, open] = [4, 3, 2, 1].map((back) => this.tokens[i - back]);
+    const isBuiltin = ['print', 'len'].includes(callee?.text) && dot?.text !== '.';
+    const isJoin = callee?.text === 'join' && dot?.text === '.' && string?.kind === 'string';
+    if (open?.text !== '(' || textAt(this.tokens, i + 3) !== ')' || !(isBuiltin || isJoin)) fail('sys.path');
   }
 
   private checkStatementEnd(i: number): number {
@@ -250,11 +273,15 @@ class PythonChecker {
   }
 
   private checkFromImport(i: number): number {
+    const module = textAt(this.tokens, i + 1); // `sys` and `platform` have no listed submodule
     i = this.checkModule(i + 1);
     if (textAt(this.tokens, i) !== 'import') fail('from');
     do {
       const name = textAt(this.tokens, i + 1);
-      if (!PY_CALLS.has(name) && !PY_ATTRIBUTES.has(name)) fail(name || 'import');
+      const isListed = module === 'platform' ? name === 'python_version' : PY_CALLS.has(name) || PY_ATTRIBUTES.has(name);
+      const isSysPlatform = module === 'sys' && name === 'platform';
+      const isSysPath = module === 'sys' && name === 'path';
+      if (!isListed || isSysPath || (PY_STARTS_PROGRAM.has(name) && !isSysPlatform)) fail(name || 'import');
       this.imported.add(name);
       i += 2;
     } while (textAt(this.tokens, i) === ',');
@@ -266,8 +293,11 @@ function checkPython(code: string): void {
   const lexer = new PythonLexer(code);
   const sequences = [lexer.run(), ...lexer.expressions];
   const hasPath = sequences.some((tokens) => tokens.some(({ text }) => PY_PATH_WORDS.has(text)));
+  const hasSysPath = sequences.some((tokens) =>
+    tokens.some(({ text }, i) => text === 'sys' && textAt(tokens, i + 1) === '.' && textAt(tokens, i + 2) === 'path'),
+  );
   const imported = new Set<string>();
-  for (const tokens of sequences) new PythonChecker(tokens, imported, hasPath).check();
+  for (const tokens of sequences) new PythonChecker(tokens, imported, hasPath, hasSysPath).check();
 }
 
 // ─── JavaScript / TypeScript ───

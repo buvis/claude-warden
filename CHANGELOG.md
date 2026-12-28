@@ -18,7 +18,7 @@
 
 ### Fixed
 
-- **scanner**: ask for scripts that were allowed although they can hide or start other code: TypeScript with a `/` behind a type (`1 as Array<number> / ...`), Perl that can change `@ARGV`, uses `->`, a second index (`$x[0][1]`) or a typeglob, `fs.readFile`, `fs.readFileSync` and `fs.promises.readFile` with an options object (its `flag` can empty the file), JavaScript that reads a stack frame (`getThis`) or an attribute such as `.vm` or `.worker_threads`
+- **scanner**: ask for scripts that were allowed although they can hide or start other code: TypeScript with a `/` behind a type (`1 as Array<number> / ...`), Perl that can change `@ARGV`, uses `->`, a second index (`$x[0][1]`) or a typeglob, `fs.readFile`, `fs.readFileSync` and `fs.promises.readFile` with an options object (its `flag` can empty the file), JavaScript that reads a stack frame (`getThis`) or an attribute such as `.vm` or `.worker_threads`, Python that calls `platform.processor()`, `platform.platform()` or `uuid.uuid1()`, and Python that changes `sys.path`
 - **evaluator**: deny a command line that contains a denied command even when an earlier part only needs a question, as in `echo $(unknowncmd); sudo ls`, or when it also touches a private root, as in `sudo ls ~/vault`; neither question hides the deny any more
 - **evaluator**: a denied command behind a wrapper stays denied when the line also writes to a shell startup file, as in `timeout 5 sudo ls >> ~/.bashrc`
 - **evaluator**: ask when the body of `<shell> -c "..."` cannot be parsed or is nested too deep to check, also when the shell is in `alwaysAllow`
