@@ -701,6 +701,13 @@ describe('findUnknownName: Perl asterisks behind a variable', () => {
     ['a variable behind an index and a space', 'print $F[1] *$y'],
     ['a variable behind a parenthesis and a space', 'print((1) *$y)'],
     ['a word behind a number', 'print 2 *int'],
+    ['a product with a digit other than two', 'print $a*0.5'],
+    ['a power with a digit other than two', 'print $a**0'],
+    ['a product behind an array', 'print @x * 2'],
+    ['a product of an array and a variable without spaces', 'print @x*$y'],
+    ['a product behind a hash', 'print %h * 2'],
+    ['a product behind a string', 'print "2" * 3'],
+    ['a variable behind a string and a space', 'print "2" *$y'],
   ]);
 
   expectUnknown('perl', [
@@ -727,5 +734,16 @@ describe('findUnknownName: Perl asterisks behind a variable', () => {
     ['a space before two asterisks and a variable', 'print $x **$y'],
     ['a tab before two asterisks and a variable', 'print $x\t**$y'],
     ['a line end before two asterisks and a variable', 'print $x\n**$y'],
+    ['a single-quoted string directly behind the operator', "print $x *'a'"],
+    ['a hash directly behind the operator', 'print $x *%y'],
+    ['a semicolon directly behind the operator', 'print $x *;'],
+    ['a carriage return before one asterisk and a variable', 'print $x\r*$y'],
+    ['a form feed before one asterisk and a variable', 'print $x\f*$y'],
+    ['a carriage return before two asterisks and a variable', 'print $x\r**$y'],
+    ['a typeglob behind a variable and a comment', 'print $x # a\n*int="ARGV"'],
+    ['a typeglob from a variable behind an array', 'print @x *$y'],
+    ['a typeglob from a variable behind a hash', 'print %h *$y'],
+    ['a typeglob behind the default variable', 'print $_ *int="ARGV"'],
+    ['a typeglob behind a capture variable', 'print $1 *int'],
   ]);
 });
