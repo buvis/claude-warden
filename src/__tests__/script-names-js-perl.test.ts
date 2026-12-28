@@ -179,6 +179,7 @@ describe('findUnknownName: JavaScript fs read arguments', () => {
     ['a path and an encoding', "console.log(~('f', 'utf8'))"],
     ['another path and encoding', 'console.log(~("g", "latin1"))'],
     ['a comma behind the encoding', "console.log(~('f', 'utf8',))"],
+    ['a template path and an encoding', "console.log(~(`${a}`, 'utf8'))"],
   ]));
 
   expectUnknown('typescript', forEachRead([
@@ -192,6 +193,12 @@ describe('findUnknownName: JavaScript fs read arguments', () => {
     ['a spread behind the path', "console.log(~('f', ...a))"],
     ['a read as a value', 'console.log(~)'],
     ['a read as a callback', "['a'].map(~)"],
+    ['a spread before an encoding', "console.log(~(...a, 'utf8'))"],
+    ['a read under a listed name', "const String = ~; String('f', {flag:'w'})"],
+    ['a read in a list', 'console.log([~, 1])'],
+    ['options behind a template path', "console.log(~(`${a}`, {flag:'w'}))"],
+    ['a joined encoding', "console.log(~('f', 'ut' + 'f8'))"],
+    ['options behind an encoding and an operator', "console.log(~('f', 'utf8' && {flag:'w'}))"],
   ]));
 
   expectKnown('typescript', [
@@ -205,6 +212,8 @@ describe('findUnknownName: JavaScript fs read arguments', () => {
     ['a callback behind an encoding', "fs.readFile('a','utf8',(e,d)=>console.log(d))"],
     ['a variable behind an encoding', "fs.readFile('a','utf8',b)"],
     ['a second argument of another member', "fs.statSync('a', o)"],
+    ['options of another member', "fs.readdirSync('a', {withFileTypes:true})"],
+    ['options of another promises member', "fs.promises.stat('a', {bigint:true})"],
     ['a reference to another member', "['a'].map(fs.existsSync)"],
     ['a read in the path of a read', "fs.readFileSync(fs.readFileSync('a','utf8'),'utf8')"],
   ]);
@@ -226,6 +235,11 @@ describe('findUnknownName: JavaScript fs read arguments', () => {
     ['an async callback with a bare parameter', "fs.readFile('f', async d => console.log(d))"],
     ['a callback with three parameters', "fs.readFile('f', (a, b, c) => 1)"],
     ['a list in parentheses without an arrow', "fs.readFile('f', (a, b))"],
+    ['one name in parentheses without an arrow', "fs.readFile('f', (o))"],
+    ['an arrow in options', "fs.readFile('f', {a:x=>1, flag:'w'})"],
+    ['an arrow behind an operator', "fs.readFile('f', o || (x=>1))"],
+    ['an operator behind an encoding before a callback', "fs.readFile('f', 'utf8' && {flag:'w'}, (e,d)=>1)"],
+    ['a read assigned to another member', "fs.existsSync = fs.readFileSync\nfs.existsSync('f')"],
     ['an argument behind a callback', "fs.readFile('f', (e,d)=>1, 2)"],
     ['an argument behind an encoding and a callback', "fs.readFile('f', 'utf8', (e,d)=>1, 2)"],
     ['a callback of readFileSync', "fs.readFileSync('f', d=>1)"],
