@@ -78,9 +78,29 @@ const RISKY_NODE_OPTIONS = [
   '--test-reporter=custom',
   '--test-reporter=specs',
   '--test-reporter custom',
+  // A built-in reporter name at the start does not make the rest harmless
+  '--test-reporter=spec-evil',
+  '--test-reporter spec-evil',
+  '--test-reporter=spec.js',
+  '--test-reporter=spec,evil',
+  // A variable can expand to any flag
+  '$EVIL',
+  '${EVIL}',
+  '--no-warnings $EVIL',
+  // A flag that takes a value does not swallow a loader written with a bare name
+  '--input-type --require=evil',
+  '--max-old-space-size --require=evil',
+  // Only the two listed experimental flags are harmless
+  '--experimental-zz',
+  '--experimental-vm-modules',
   // A word that is not a flag
   'x.js',
 ];
+
+const APPENDED_NAMES = ['GIT_PAGER', 'PERL5OPT', 'RUBYOPT', 'LD_PRELOAD'];
+
+// Appended text joins a value that is not known, so no text is harmless
+const APPENDED_NODE_OPTIONS = ['--no-warnings', '--max-old-space-size=4096', '" --require=./evil.js"'];
 
 function decide(cmd: string): string {
   return evaluate(parseCommand(cmd), DEFAULT_CONFIG).decision;
@@ -202,6 +222,14 @@ describe('matchesDangerousEnv', () => {
     expect(matchesDangerousEnv(`NODE_OPTIONS=${value}`)).toBe('NODE_OPTIONS');
   });
 
+  it.each(APPENDED_NAMES)('returns %s without the plus sign when the value is appended', (name) => {
+    expect(matchesDangerousEnv(`${name}+=x`)).toBe(name);
+  });
+
+  it.each(APPENDED_NODE_OPTIONS)('returns NODE_OPTIONS for NODE_OPTIONS+=%s', (value) => {
+    expect(matchesDangerousEnv(`NODE_OPTIONS+=${value}`)).toBe('NODE_OPTIONS');
+  });
+
   it.each([
     'PYTHONPATH=src',
     'NODE_PATH=lib',
@@ -256,6 +284,16 @@ describe('DANGEROUS_EXEC_ENV_PATTERN', () => {
     expect(re.test(`NODE_OPTIONS=${value}`)).toBe(true);
   });
 
+  it.each(APPENDED_NAMES)('matches %s when the value is appended', (name) => {
+    const re = new RegExp(DANGEROUS_EXEC_ENV_PATTERN);
+    expect(re.test(`${name}+=x`)).toBe(true);
+  });
+
+  it.each(APPENDED_NODE_OPTIONS)('matches NODE_OPTIONS+=%s', (value) => {
+    const re = new RegExp(DANGEROUS_EXEC_ENV_PATTERN);
+    expect(re.test(`NODE_OPTIONS+=${value}`)).toBe(true);
+  });
+
   it.each(['PYTHONPATH=src', 'NODE_PATH=lib', 'RUBYOPTS=x', 'NODE_OPTIONS_EXTRA=--require=./x.js'])(
     'does not match %s, a name that is not listed',
     (token) => {
@@ -278,6 +316,16 @@ describe('commands that set a code-loading variable', () => {
     expect(decide(`export FOO=1 ${name}=/opt/lib`)).toBe('ask');
   });
 
+  it.each(APPENDED_NAMES)('asks for %s with an appended value, as a prefix and in export', (name) => {
+    expect(decide(`${name}+=x ls`)).toBe('ask');
+    expect(decide(`export ${name}+=x`)).toBe('ask');
+  });
+
+  it.each(APPENDED_NODE_OPTIONS)('asks for NODE_OPTIONS+=%s as a prefix and in export', (value) => {
+    expect(decide(`NODE_OPTIONS+=${value} node --version`)).toBe('ask');
+    expect(decide(`export NODE_OPTIONS+=${value}`)).toBe('ask');
+  });
+
   it.each([
     'RUBYOPT=x ruby -e 1',
     'NODE_OPTIONS=--require=./evil.js node -e "console.log(1)"',
@@ -286,6 +334,8 @@ describe('commands that set a code-loading variable', () => {
     'export NODE_OPTIONS=--require=./evil.js',
     'export NODE_OPTIONS="--max-old-space-size=4096 --require ./evil.js"',
     'export FOO=1 NODE_OPTIONS=--require=./evil.js',
+    'NODE_OPTIONS="$EVIL" node --version',
+    'export NODE_OPTIONS="$EVIL"',
   ])('asks for %s', (cmd) => {
     expect(decide(cmd)).toBe('ask');
   });
