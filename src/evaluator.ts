@@ -13,7 +13,8 @@ import { tryRemoteExec } from './remote-exec';
 import { matchesDangerousEnv } from './env-danger';
 import { isBareOrSystemCommand, trySubcommandRunner } from './subcommand-runner';
 import { tryScriptEval } from './script-eval';
-import { writeScopeState, writeScopeBreach, assignmentsBefore } from './write-scope';
+import { writeScopeState, writeScopeBreach, assignmentLookup } from './write-scope';
+import type { AssignmentLookup } from './write-scope';
 import { resolveProjectCli } from './project-cli';
 import { mayRunProbe } from './probe';
 import { isFreshDestination } from './local-rsync';
@@ -120,10 +121,11 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
 
   // Judge every substitution and every command before returning, so an ask
   // cannot hide a later deny.
+  const quotedBackticks = new Set(parsed.quotedBacktickCommands);
   const subResults = parsed.hasSubshell
     ? parsed.subshellCommands.map((subCmd): EvalResult => {
         const subResult = evaluate(parseCommand(subCmd), config, depth + 1, cwd, pathTampered);
-        const quotedBacktick = subResult.quotedBacktick || parsed.quotedBacktickCommands?.includes(subCmd);
+        const quotedBacktick = subResult.quotedBacktick || quotedBackticks.has(subCmd);
         return {
           decision: subResult.decision,
           reason: `Subshell command: ${subResult.reason}`,
@@ -138,7 +140,7 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
 
   const details: CommandEvalDetail[] = [];
   for (const [i, cmd] of parsed.commands.entries()) {
-    details.push(evaluateCommand(cmd, config, depth, assignmentsBefore(parsed.chainAssignments, i), cwd, pathTampered));
+    details.push(evaluateCommand(cmd, config, depth, assignmentLookup(parsed.chainAssignments, i), cwd, pathTampered));
   }
 
   // Folded, not spread into one call: a long chain would overflow the stack.
@@ -210,7 +212,7 @@ interface EvalContext {
   cmd: ParsedCommand;
   config: WardenConfig;
   depth: number;
-  chain?: Map<string, ChainAssignment>;
+  chain?: AssignmentLookup;
   cwd?: string;
   pathTampered: boolean;
 }
@@ -236,16 +238,16 @@ function chainPathTampered(
 // `command [-p] [--] NAME ARGS` runs NAME in the current shell; `-v`/`-V` only
 // look NAME up, so they yield no name.
 function unwrapCommandBuiltin(name: string, args: string[]): [string, string[]] {
+  let i = 0;
   while (name === 'command') {
-    let i = 0;
     for (; i < args.length && args[i].startsWith('-') && args[i] !== '--'; i++) {
       if (/[vV]/.test(args[i])) return ['', []];
     }
     if (args[i] === '--') i++;
     if (i >= args.length) return ['', []];
-    [name, args] = [args[i], args.slice(i + 1)];
+    name = args[i++];
   }
-  return [name, args];
+  return [name, args.slice(i)];
 }
 
 /** A rung in the decision hierarchy: returns a decision, or null to defer to the next. */
@@ -393,7 +395,7 @@ const tempDirRmLayer: DecisionLayer = ({ cmd, config }) =>
 
 // Auto-allow: rm -rf $VAR where VAR is chain-assigned (upgrades ask→allow only).
 const chainLocalRmLayer: DecisionLayer = ({ cmd, config, chain, cwd }) =>
-  cmd.command === 'rm' && chain?.size ? evaluateRmChainLocal(cmd, chain, config, cwd) : null;
+  cmd.command === 'rm' && chain ? evaluateRmChainLocal(cmd, chain, config, cwd) : null;
 
 /** Judge the command that a trusted remote or a wrapper runs; null when `cmd` runs none. */
 function judgeInnerCommand({ cmd, config, depth, cwd, pathTampered }: EvalContext): CommandEvalDetail | null {
@@ -467,7 +469,7 @@ const RESOLVE_LAYERS: DecisionLayer[] = [specializedLayer, commandRulesLayer];
 // AUTO_ALLOW_LAYERS — one boolean decides whether either group participates.
 const POST_RESOLVE_AUTO_ALLOW_LAYERS: DecisionLayer[] = [projectCliLayer];
 
-export function evaluateCommand(cmd: ParsedCommand, config: WardenConfig, depth: number = 0, chainAssignments?: Map<string, ChainAssignment>, cwd?: string, chainTampered: boolean = false): CommandEvalDetail {
+export function evaluateCommand(cmd: ParsedCommand, config: WardenConfig, depth: number = 0, chainAssignments?: AssignmentLookup, cwd?: string, chainTampered: boolean = false): CommandEvalDetail {
   const pathTampered = chainTampered || cmd.envPrefixes.some(p => /^PATH=/.test(p));
   const ctx: EvalContext = { cmd, config, depth, chain: chainAssignments, cwd, pathTampered };
 
@@ -567,7 +569,7 @@ function extractVarName(text: string): string | null {
 
 // Reached only via chainLocalRmLayer, which the AUTO_ALLOW group skips under defaultDecision
 // 'deny' — so no internal deny guard is needed here.
-function evaluateRmChainLocal(cmd: ParsedCommand, chainAssignments: Map<string, ChainAssignment>, config: WardenConfig, cwd?: string): CommandEvalDetail | null {
+function evaluateRmChainLocal(cmd: ParsedCommand, chainAssignments: AssignmentLookup, config: WardenConfig, cwd?: string): CommandEvalDetail | null {
   const { command, args } = cmd;
   // Only handle recursive rm (the dangerous pattern)
   const hasRecursive = args.some(a => /^-[a-zA-Z]*r[a-zA-Z]*$/.test(a));
@@ -581,7 +583,7 @@ function evaluateRmChainLocal(cmd: ParsedCommand, chainAssignments: Map<string, 
   for (const target of targets) {
     const varName = extractVarName(target);
     if (!varName) return null;
-    if (!chainAssignments.has(varName)) return null;
+    if (!chainAssignments.get(varName)) return null;
   }
 
   // Respect user rules: if any layer (or the merged rule) denies, don't auto-allow.

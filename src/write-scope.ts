@@ -316,7 +316,7 @@ export function writeTargets(cmd: ParsedCommand): string[] {
   return targets;
 }
 
-type AssignmentLookup = Pick<Map<string, ChainAssignment>, 'get'>;
+export type AssignmentLookup = Pick<Map<string, ChainAssignment>, 'get'>;
 
 /**
  * Expand `$VAR`/`${VAR}` from in-command assignments first (a chain-local
@@ -415,13 +415,38 @@ export function assignmentsBefore(
   return inForce;
 }
 
+/** Per last assignment of a name: it and the earlier ones, newest first, with the lowest `from` so far. */
+const histories = new WeakMap<ChainAssignment, { assignment: ChainAssignment; lowest: number }[]>();
+
+function historyOf(last: ChainAssignment): { assignment: ChainAssignment; lowest: number }[] {
+  let history = histories.get(last);
+  if (!history) {
+    history = [];
+    let lowest = Infinity;
+    for (let a: ChainAssignment | undefined = last; a; a = a.earlier) {
+      lowest = Math.min(lowest, a.from ?? 0);
+      history.push({ assignment: a, lowest });
+    }
+    histories.set(last, history);
+  }
+  return history;
+}
+
 /** `assignmentsBefore` for one name at a time, without building a map. */
-function assignmentLookup(assignments: Map<string, ChainAssignment>, index: number): AssignmentLookup {
+export function assignmentLookup(assignments: Map<string, ChainAssignment>, index: number): AssignmentLookup {
   return {
     get(name) {
-      let a = assignments.get(name);
-      while (a && (a.from ?? 0) > index) a = a.earlier;
-      return a;
+      const last = assignments.get(name);
+      if (!last || (last.from ?? 0) <= index) return last;
+      // The newest assignment in force: the first entry whose lowest `from` is not after index.
+      const history = historyOf(last);
+      let [low, high] = [0, history.length];
+      while (low < high) {
+        const mid = (low + high) >> 1;
+        if (history[mid].lowest <= index) high = mid;
+        else low = mid + 1;
+      }
+      return history[low]?.assignment;
     },
   };
 }

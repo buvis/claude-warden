@@ -138,17 +138,23 @@ describe('order of the private-path check and the too-deep check', () => {
 });
 
 describe('a heavy prefix before a wrapped too-deep body under bypassPermissions', () => {
-  it.each<[string, () => string, boolean]>([
-    ['230000 short commands in a git directory', () => 'zz1;'.repeat(230000), true],
-    ['40000 rm commands and 100000 assignments', () => 'rm -rf $a;'.repeat(40000) + 'a=1;'.repeat(100000), false],
-  ])('denies within the hook timeout after %s', (_label, prefix, gitDir) => {
+  const rmHeavy = () => 'rm -rf $a;'.repeat(40000) + 'a=1;'.repeat(100000);
+
+  // The rm prefix is past the private-path limit per call, so with a private
+  // root that deny comes first; without one the rules run and find the body.
+  it.each<[string, () => string, boolean, boolean, string]>([
+    ['230000 short commands in a git directory', () => 'zz1;'.repeat(230000), true, true, TOO_DEEP],
+    ['40000 rm commands and 100000 assignments', rmHeavy, false, false, TOO_DEEP],
+    ['the same rm prefix with a private root', rmHeavy, false, true, 'private-path: too many paths'],
+  ])('denies within the hook timeout after %s', (_label, prefix, gitDir, privateRoot, reason) => {
     if (gitDir) mkdirSync(join(projectDir, '.git'));
+    if (!privateRoot) rmSync(join(homeDir, '.claude', 'warden.yaml'));
 
     const result = runHook(`${prefix()}${D}`, 'bypassPermissions');
 
     expect(result.decision).toBe('deny');
     expect(result.exitCode).toBe(2);
-    expect(result.reason).toContain(TOO_DEEP);
+    expect(result.reason).toContain(reason);
   }, SLOW);
 });
 

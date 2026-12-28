@@ -14,7 +14,7 @@ import { parseCommand } from './parser';
 import { finalizeDecision, isUnattended } from './post-decision';
 import { toolPrivateHit, privateHitKind, privateDecision, LIMIT_REASON } from './private-paths';
 import type { PrivatePathsConfig } from './private-paths';
-import type { ConfigWarning, HookInput, HookOutput, WardenConfig } from './types';
+import type { ConfigWarning, HookInput, HookOutput, Unreadable, WardenConfig } from './types';
 
 const EMPTY_PRIVATE_PATHS: PrivatePathsConfig = { roots: [], rootsReal: [], commands: [] };
 
@@ -51,6 +51,25 @@ function emitDeny(reason: string, output: HookOutput): never {
 function tooDeepDenyReason(command: string): string {
   const truncated = command.length > 80 ? command.slice(0, 77) + '...' : command;
   return `BLOCKED: '${truncated}' nests deeper than the parser's depth cap; it cannot be evaluated, so yolo and skip-permissions cannot allow it.`;
+}
+
+function denyUnread(reason: string): never {
+  emitDeny(reason, {
+    hookSpecificOutput: {
+      hookEventName: 'PreToolUse',
+      permissionDecision: 'deny',
+      permissionDecisionReason: reason,
+    },
+  });
+}
+
+/** True when a private-path hit is denied, not asked. A failed check counts: emitPrivateDecision fails closed. */
+function privateHitDenies(input: HookInput, host: 'claude' | 'codex'): boolean {
+  try {
+    return privateDecision(host, process.env, input.permission_mode === 'bypassPermissions') === 'deny';
+  } catch {
+    return true;
+  }
 }
 
 // Emits the ask/deny decision for a private-path hit and exits. Pulled out
@@ -237,34 +256,17 @@ async function main() {
     // short-circuits below would hand it to the host unchecked. Deny instead:
     // PRD 00113 - "neither session yolo nor skip-permissions may turn it into
     // allow". The attended, non-yolo path keeps today's ask -> unattended deny.
-    // Above the private-paths gate on purpose: that gate fails closed to `ask`
+    // Above the private-path ask on purpose: that gate fails closed to `ask`
     // on a parse error and exits, which would leave this guard unreachable.
     // The full evaluation decides, because only it sees a too-deep body behind
-    // a wrapper (`timeout 5 bash -c "..."`).
-    if (
+    // a wrapper (`timeout 5 bash -c "..."`). A private-path deny goes first:
+    // both answers are deny, and the evaluation can outlast the hook timeout.
+    const skipsRules =
       input.permission_mode === 'bypassPermissions'
       || process.env.WARDEN_YOLO === 'true'
       || process.env.WARDEN_YOLO === '1'
-      || getYoloState(input.session_id) !== null
-    ) {
-      let tooDeep: boolean;
-      try {
-        tooDeep = wardenEvalWithConfig(command, config, input.cwd).unreadable === 'too-deep';
-      } catch {
-        // Must not escape: main().catch would skip the private-path deny below.
-        tooDeep = parsed.tooDeep === true;
-      }
-      if (tooDeep) {
-        const reason = tooDeepDenyReason(command);
-        emitDeny(reason, {
-          hookSpecificOutput: {
-            hookEventName: 'PreToolUse',
-            permissionDecision: 'deny',
-            permissionDecisionReason: reason,
-          },
-        });
-      }
-    }
+      || getYoloState(input.session_id) !== null;
+    if (skipsRules && parsed.tooDeep) denyUnread(tooDeepDenyReason(command));
 
     try {
       const kind = privateHitKind(parsed, input.cwd, config.privatePaths ?? EMPTY_PRIVATE_PATHS, process.env);
@@ -272,6 +274,19 @@ async function main() {
       limitHit = kind === 'limit';
     } catch (err) {
       failPrivateCheck(config, input, host, err);
+    }
+
+    if (privateHit && privateHitDenies(input, host)) emitPrivateDecision(config, input, host, undefined, limitHit);
+
+    if (skipsRules) {
+      let mark: Unreadable | undefined;
+      try {
+        // No cwd: the mark does not depend on it, and the file lookups that need it are slow.
+        mark = wardenEvalWithConfig(command, config).unreadable;
+      } catch {
+        denyUnread('BLOCKED: warden failed to check this command, so yolo and skip-permissions cannot allow it.');
+      }
+      if (mark === 'too-deep') denyUnread(tooDeepDenyReason(command));
     }
   } else if (input.tool_name !== 'Bash' && input.tool_name) {
     try {
