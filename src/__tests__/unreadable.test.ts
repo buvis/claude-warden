@@ -20,13 +20,19 @@ function evalBashAllowed(cmd: string) {
   return evaluate(parseCommand(cmd), config);
 }
 
-/** Evaluates with the given alwaysAllow/alwaysDeny lists in the user layer. */
-function evalUser(cmd: string, user: { alwaysAllow?: string[]; alwaysDeny?: string[] }) {
+/** Evaluates with the given alwaysAllow/alwaysDeny lists in the user layer, and optional global settings. */
+function evalUser(
+  cmd: string,
+  user: { alwaysAllow?: string[]; alwaysDeny?: string[] },
+  settings: Partial<WardenConfig> = {},
+  cwd?: string,
+) {
   const config: WardenConfig = {
     ...structuredClone(DEFAULT_CONFIG),
+    ...settings,
     layers: [{ alwaysAllow: [], alwaysDeny: [], rules: [], ...user }, DEFAULT_CONFIG.layers[0]],
   };
-  return evaluate(parseCommand(cmd), config);
+  return evaluate(parseCommand(cmd), config, 0, cwd);
 }
 
 function nestedIf(depth: number) {
@@ -307,6 +313,7 @@ describe('an early answer for a wrapper around an unreadable or denied command',
   const POLICY = 'blocked by policy';
   const DEEP_BODY = `bash -c '${DEEP}'`;
   const BAD_SH = `sh -c 'echo "'`;
+  const DEEP_SH = `sh -c '${DEEP}'`;
   const allowTimeout = { alwaysAllow: ['timeout'] };
   const denySh = { alwaysDeny: ['sh'] };
 
@@ -321,6 +328,11 @@ describe('an early answer for a wrapper around an unreadable or denied command',
     ['too-deep, chain-resolved binary', {}, `T=fd; $T -x ${DEEP_BODY}`, 'ask', 'too-deep', NESTED],
     ['denied shell, startup file write', denySh, `xargs ${BAD_SH} >> ~/.bashrc`, 'deny', 'syntax', POLICY],
     ['denied shell, allowed wrapper', { ...allowTimeout, ...denySh }, `timeout 5 ${BAD_SH}`, 'deny', 'syntax', POLICY],
+    ['denied shell too-deep, startup file write', denySh, `xargs ${DEEP_SH} >> ~/.bashrc`, 'deny', 'too-deep', POLICY],
+    ['denied shell too-deep, allowed wrapper', { ...allowTimeout, ...denySh }, `timeout 5 ${DEEP_SH}`, 'deny', 'too-deep', POLICY],
+    ['too-deep, 12 allowed wrappers', allowTimeout, `${'timeout 5 '.repeat(12)}ls`, 'ask', 'too-deep', NESTED],
+    ['too-deep, allowed wrapper in a wrapper', allowTimeout, `nohup timeout 5 ${DEEP_BODY}`, 'ask', 'too-deep', NESTED],
+    ['too-deep, allowed wrapper in a substitution', allowTimeout, `echo $(timeout 5 ${DEEP_BODY})`, 'ask', 'too-deep', NESTED],
   ])('keeps the mark and the stricter decision: %s', (_name, user, cmd, decision, mark, reason) => {
     const r = evalUser(cmd, user);
     expect(r.decision).toBe(decision);
@@ -357,6 +369,7 @@ describe('an early answer for a wrapper around an unreadable or denied command',
     ['timeout 5 ls', allowTimeout],
     ['timeout 5 sudo ls', allowTimeout],
     ['timeout', allowTimeout],
+    ['timeout 5 timeout 5 ls', allowTimeout],
     ['./timeout 5 ls', {}],
   ])('keeps an early allow for a readable or absent inner command: %s', (cmd, user) => {
     const r = evalUser(cmd, user);
@@ -372,6 +385,83 @@ describe('an early answer for a wrapper around an unreadable or denied command',
     expect(r.decision).toBe('ask');
     expect(r.reason).toContain(STARTUP);
     expect(r).not.toHaveProperty('unreadable');
+  });
+
+  it('asks for a too-deep body in an allowed wrapper when the default decision is deny', () => {
+    const settings: Partial<WardenConfig> = { defaultDecision: 'deny' };
+    const plain = evalUser('timeout 5 ls', allowTimeout, settings);
+    expect(plain.decision).toBe('allow');
+    expect(plain).not.toHaveProperty('unreadable');
+
+    const r = evalUser(`timeout 5 ${DEEP_BODY}`, allowTimeout, settings);
+    expect(r.decision).toBe('ask');
+    expect(r.reason).toContain(NESTED);
+    expect(r.unreadable).toBe('too-deep');
+  });
+
+  describe('around a command on a trusted ssh host', () => {
+    const settings: Partial<WardenConfig> = { trustedRemotes: [{ context: 'ssh', name: 'box' }] };
+
+    it('a denied remote command beats the ask for a startup file write, with its own reason', () => {
+      const inner = evalUser('ssh box sudo ls', {}, settings);
+      expect(inner.decision).toBe('deny');
+
+      const r = evalUser('ssh box sudo ls >> ~/.bashrc', {}, settings);
+      expect(r.decision).toBe('deny');
+      expect(r.reason).toContain(inner.reason);
+      expect(r).not.toHaveProperty('unreadable');
+    });
+
+    it.each([
+      ['too-deep', `ssh box ${DEEP_BODY}`, NESTED],
+      ['syntax', `ssh box ${BAD_BODY}`, UNPARSED],
+    ])('asks for an unreadable remote command behind an allowed ssh: %s', (mark, cmd, reason) => {
+      expect(evalUser('ssh box ls', { alwaysAllow: ['ssh'] }, settings).decision).toBe('allow');
+
+      expect(evalUser(cmd, {}, settings).unreadable).toBe(mark);
+
+      const r = evalUser(cmd, { alwaysAllow: ['ssh'] }, settings);
+      expect(r.decision).toBe('ask');
+      expect(r.reason).toContain(reason);
+      expect(r.unreadable).toBe(mark);
+    });
+  });
+
+  it('an inner deny that depends on cwd beats the ask for a startup file write', () => {
+    const reason = 'no copies here';
+    const settings: Partial<WardenConfig> = {
+      targetPolicies: [{ type: 'path', path: '/some/dir', decision: 'deny', reason, commands: ['cp'], recursive: true }],
+    };
+    const cmd = 'timeout 5 cp a ./x >> ~/.bashrc';
+    const elsewhere = evalUser(cmd, {}, settings, '/elsewhere');
+    expect(elsewhere.decision).toBe('ask');
+    expect(elsewhere.reason).toContain(STARTUP);
+
+    const r = evalUser(cmd, {}, settings, '/some/dir');
+    expect(r.decision).toBe('deny');
+    expect(r.reason).toContain(reason);
+    expect(r).not.toHaveProperty('unreadable');
+  });
+
+  it.each([
+    ['allow', 'ask', NESTED],
+    ['deny', 'deny', 'my own reason'],
+  ] as const)('a target policy %s for a wrapper around a too-deep body gives a marked %s', (policy, decision, reason) => {
+    const settings: Partial<WardenConfig> = {
+      targetPolicies: [
+        { type: 'path', path: '/some/dir', decision: policy, reason: 'my own reason', commands: ['timeout'], recursive: true },
+      ],
+    };
+    const plain = evalUser('timeout 5 ls /some/dir/x', {}, settings, '/elsewhere');
+    expect(plain.decision).toBe(policy);
+    // The top-level reason of an allow is generic, so the detail shows that the policy answered.
+    expect(plain.details[0].reason).toContain('my own reason');
+    expect(plain).not.toHaveProperty('unreadable');
+
+    const r = evalUser(`timeout 5 ${DEEP_BODY} /some/dir/x`, {}, settings, '/elsewhere');
+    expect(r.decision).toBe(decision);
+    expect(r.reason).toContain(reason);
+    expect(r.unreadable).toBe('too-deep');
   });
 
   describe('behind a target policy ask', () => {
