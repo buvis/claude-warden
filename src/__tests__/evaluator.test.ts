@@ -4189,6 +4189,11 @@ describe('a script file is judged in every directory the interpreter may run in'
       // The session directory is one of them.
       const cds = (count: number, name: (i: number) => string) =>
         Array.from({ length: count }, (_, i) => `false && cd ${join(root, name(i))}; `).join('');
+      // The file must exist where the last cd leads.
+      for (const last of ['d62', 'same']) {
+        mkdirSync(join(root, last));
+        writeFileSync(join(root, last, 'safe.py'), SAFE.py);
+      }
       expect(judge(`${cds(63, i => `d${i}`)}python3 safe.py`, 'onlyHere').decision).toBe('allow');
       const above = judge(`${cds(64, i => `d${i}`)}python3 safe.py`, 'onlyHere');
       expect(above.decision).toBe('ask');
