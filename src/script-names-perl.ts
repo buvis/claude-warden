@@ -111,6 +111,12 @@ class PerlChecker extends Lexer {
     if (operator === null || (operator === '?' && this.last === 'none')) fail(operator ?? this.code[this.pos]);
     // Where a value can start, `*$x` is a typeglob.
     if (operator.startsWith('*') && (this.last === 'none' || this.last === 'maybe')) fail(operator);
+    // `print $x *name` prints the typeglob `*name` to the filehandle `$x`.
+    if (operator.startsWith('*') && this.last === 'variable') {
+      const before = this.code.charAt(this.pos - operator.length - 1);
+      const after = this.code.charAt(this.pos);
+      if (!/[\s\d(=-]/.test(after) && !(after === '$' && /\S/.test(before))) fail(operator);
+    }
     this.isBehindIndex = operator === ']' || operator === '}';
     if (operator === ')' || operator === ']') this.last = 'value';
     else if (operator === '}' || ((operator === '++' || operator === '--') && this.last !== 'none')) this.last = 'maybe';
