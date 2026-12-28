@@ -17351,12 +17351,16 @@ function commandFragments(command, cGroups) {
   }
   return { fragments: subFragment(), comments };
 }
+function oneLine(s) {
+  return s.replace(/\r\n|[\n\r\u0085\u2028\u2029]/g, "\\n");
+}
 function projectCliHint(groups) {
   const pcGroups = groups.filter((g) => g.matchedRuleSample === "project-cli");
   if (pcGroups.length === 0) return null;
   const commands = [];
   for (const g of pcGroups) {
-    if (!commands.includes(g.command)) commands.push(g.command);
+    const command = oneLine(g.command);
+    if (!commands.includes(command)) commands.push(command);
   }
   return [
     `# ${pcGroups.length} command(s) classified project-cli (${commands.join(", ")}):`,
@@ -17367,13 +17371,15 @@ function projectCliHint(groups) {
 function buildAllowlistSnippet(groups, hint) {
   const commentLines = [];
   const allowFragments = [];
-  if (hint !== null) commentLines.push(hint);
   const nonProjectCliGroups = groups.filter((g) => g.matchedRuleSample !== "project-cli");
   const suggestableByCommand = /* @__PURE__ */ new Map();
   for (const g of nonProjectCliGroups) {
+    const argPart = g.argShape ? ` ${g.argShape}` : "";
+    const name = `${g.command}${argPart}`;
     if (!isSuggestable(g)) {
-      const argPart = g.argShape ? ` ${g.argShape}` : "";
-      commentLines.push(`# review manually: ${g.command}${argPart} (${g.sampleReason})`);
+      commentLines.push(`# review manually: ${name} (${g.sampleReason})`);
+    } else if (oneLine(name) !== name) {
+      commentLines.push(`# review manually: ${name} (the name has a line break; no rule)`);
     } else {
       const list = suggestableByCommand.get(g.command);
       if (list) list.push(g);
@@ -17385,8 +17391,8 @@ function buildAllowlistSnippet(groups, hint) {
     allowFragments.push(...fragments);
     commentLines.push(...comments);
   }
-  if (commentLines.length === 0 && allowFragments.length === 0) return "";
-  const lines = [...commentLines];
+  const lines = [...hint === null ? [] : [hint], ...commentLines.map(oneLine)];
+  if (lines.length === 0 && allowFragments.length === 0) return "";
   if (allowFragments.length > 0) {
     lines.push("rules:");
     for (const frag of allowFragments) {
@@ -18970,11 +18976,11 @@ function runSnippet(argv) {
     process.exit(0);
   }
   const validWords = argv.every((word) => /^[A-Za-z0-9_.@:\/+=,~-]+$/.test(word) && !word.endsWith(":"));
-  if (argv.length < 1 || argv.length > 2 || !validWords || argv[0].includes("=") || (0, import_path14.basename)(argv[0]) === "") {
+  const command = (0, import_path14.basename)(argv[0] ?? "");
+  if (argv.length < 1 || argv.length > 2 || !validWords || argv[0].includes("=") || command === "" || command.endsWith(":")) {
     process.stderr.write("Usage: warden snippet <command> [<subcommand>]\n");
     process.exit(1);
   }
-  const command = (0, import_path14.basename)(argv[0]);
   const subcommand = argv[1];
   const snippet = buildCommandSnippet(command, subcommand);
   if (snippet === null) {
