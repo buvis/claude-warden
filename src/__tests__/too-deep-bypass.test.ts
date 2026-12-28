@@ -286,15 +286,28 @@ describe('nesting depth alone never suppresses the unrelated sudo always-deny ru
 });
 
 describe('unreadable command: decision per mode and per mark', () => {
-  type Mode = 'normal' | 'unattended' | 'session yolo' | 'bypassPermissions' | 'WARDEN_YOLO';
+  type Mode =
+    | 'normal'
+    | 'unattended'
+    | 'session yolo'
+    | 'timed yolo'
+    | 'bypassDeny yolo'
+    | 'session yolo, unattended'
+    | 'bypassPermissions'
+    | 'WARDEN_YOLO'
+    | 'WARDEN_YOLO=true';
   type Outcome = { decision: string | undefined; exitCode: number };
 
   const ASK: Outcome = { decision: 'ask', exitCode: 0 };
   const DENY: Outcome = { decision: 'deny', exitCode: 2 };
   const NO_ANSWER: Outcome = { decision: undefined, exitCode: 0 };
+  const ALLOW: Outcome = { decision: 'allow', exitCode: 0 };
 
   const TOO_DEEP = `timeout 5 bash -c "${nestedIfThenFi(2000)}"`;
+  const TOO_DEEP_NOHUP = `nohup bash -c "${nestedIfThenFi(2000)}"`;
+  const TOO_DEEP_ENV_CHAIN = `${'env '.repeat(12)}ls`;
   const SYNTAX = 'echo "';
+  const SYNTAX_IN_SHELL = `bash -c '${SYNTAX}'`;
 
   let sessionId: string | undefined;
 
@@ -303,19 +316,26 @@ describe('unreadable command: decision per mode and per mark', () => {
     sessionId = undefined;
   });
 
-  function runInMode(mode: Mode, command: string): Outcome {
-    if (mode === 'session yolo') {
+  function runHookInMode(mode: Mode, command: string): ReturnType<typeof runHook> {
+    if (mode.includes('yolo')) {
       sessionId = `test-unreadable-yolo-${randomUUID()}`;
-      activateYolo(sessionId, null);
+      if (mode === 'timed yolo') activateYolo(sessionId, 10);
+      else if (mode === 'bypassDeny yolo') activateYolo(sessionId, null, true);
+      else activateYolo(sessionId, null);
     }
     const env: Record<string, string> =
-      mode === 'unattended' ? { WARDEN_UNATTENDED: '1' }
+      mode === 'unattended' || mode === 'session yolo, unattended' ? { WARDEN_UNATTENDED: '1' }
       : mode === 'WARDEN_YOLO' ? { WARDEN_YOLO: '1' }
+      : mode === 'WARDEN_YOLO=true' ? { WARDEN_YOLO: 'true' }
       : {};
-    const { decision, exitCode } = runHook(command, env, {
+    return runHook(command, env, {
       sessionId,
       permissionMode: mode === 'bypassPermissions' ? 'bypassPermissions' : undefined,
     });
+  }
+
+  function runInMode(mode: Mode, command: string): Outcome {
+    const { decision, exitCode } = runHookInMode(mode, command);
     return { decision, exitCode };
   }
 
@@ -326,18 +346,55 @@ describe('unreadable command: decision per mode and per mark', () => {
       ['session yolo', 'deny', DENY],
       ['bypassPermissions', 'deny', DENY],
       ['WARDEN_YOLO', 'deny', DENY],
+      ['WARDEN_YOLO=true', 'deny', DENY],
+      ['timed yolo', 'deny', DENY],
+      ['bypassDeny yolo', 'deny', DENY],
     ])('too-deep, %s: %s', (mode, _label, expected) => {
       expect(runInMode(mode, TOO_DEEP)).toEqual(expected);
     }, 15000);
+
+    describe.each<[Mode]>([['session yolo'], ['bypassPermissions'], ['WARDEN_YOLO']])(
+      'too-deep in other wrappers, %s',
+      (mode) => {
+        it.each([
+          ['a nohup shell body', TOO_DEEP_NOHUP],
+          ['a chain of 12 env wrappers', TOO_DEEP_ENV_CHAIN],
+        ])('%s: deny', (_label, command) => {
+          expect(runInMode(mode, command)).toEqual(DENY);
+        }, 15000);
+      },
+    );
+
+    it.each<[Mode]>([['bypassPermissions'], ['WARDEN_YOLO']])(
+      'too-deep, %s: the deny reason names the nesting',
+      (mode) => {
+        const { decision, reason } = runHookInMode(mode, TOO_DEEP);
+        expect(decision).toBe('deny');
+        expect(reason).toContain('nests deeper');
+      },
+      15000,
+    );
 
     it.each<[Mode, string, Outcome]>([
       ['normal', 'ask', ASK],
       ['unattended', 'deny', DENY],
       ['session yolo', 'ask', ASK],
+      ['timed yolo', 'ask', ASK],
+      ['bypassDeny yolo', 'ask', ASK],
+      ['session yolo, unattended', 'deny', DENY],
       ['bypassPermissions', 'no answer', NO_ANSWER],
       ['WARDEN_YOLO', 'no answer', NO_ANSWER],
     ])('syntax, %s: %s', (mode, _label, expected) => {
       expect(runInMode(mode, SYNTAX)).toEqual(expected);
+    }, 15000);
+
+    it.each<[Mode, string, string, Outcome]>([
+      ['session yolo', SYNTAX_IN_SHELL, 'ask', ASK],
+      ['session yolo', `timeout 5 ${SYNTAX_IN_SHELL}`, 'ask', ASK],
+      ['bypassPermissions', SYNTAX_IN_SHELL, 'no answer', NO_ANSWER],
+      ['WARDEN_YOLO', SYNTAX_IN_SHELL, 'no answer', NO_ANSWER],
+    ])('syntax in a shell body, %s, %s: %s', (mode, command, _label, expected) => {
+      expect(runInMode(mode, command)).toEqual(expected);
     }, 15000);
   });
 
@@ -365,13 +422,24 @@ describe('unreadable command: decision per mode and per mark', () => {
 
     // Here the outer line parses and only the shell body does not, so sudo is
     // visible to the evaluator beside the mark.
-    it.each<[Mode]>([['normal'], ['session yolo']])(
-      'sudo plus a shell body with a syntax error, %s: deny',
-      (mode) => {
-        expect(runInMode(mode, `sudo ls; bash -c '${SYNTAX}'`)).toEqual(DENY);
-      },
-      15000,
-    );
+    it.each<[Mode, string, Outcome]>([
+      ['normal', 'deny', DENY],
+      ['session yolo', 'deny', DENY],
+      ['bypassPermissions', 'no answer', NO_ANSWER],
+      ['WARDEN_YOLO', 'no answer', NO_ANSWER],
+    ])('sudo plus a shell body with a syntax error, %s: %s', (mode, _label, expected) => {
+      expect(runInMode(mode, `sudo ls; ${SYNTAX_IN_SHELL}`)).toEqual(expected);
+    }, 15000);
+  });
+
+  describe('a readable denied command, no mark', () => {
+    it.each<[Mode, string, Outcome]>([
+      ['bypassPermissions', 'no answer', NO_ANSWER],
+      ['WARDEN_YOLO', 'no answer', NO_ANSWER],
+      ['bypassDeny yolo', 'allow', ALLOW],
+    ])('sudo, %s: %s', (mode, _label, expected) => {
+      expect(runInMode(mode, 'sudo ls')).toEqual(expected);
+    }, 15000);
   });
 
   describe('readable commands under session yolo', () => {
@@ -380,7 +448,11 @@ describe('unreadable command: decision per mode and per mark', () => {
     }, 15000);
 
     it('allows a safe command', () => {
-      expect(runInMode('session yolo', 'echo hi')).toEqual({ decision: 'allow', exitCode: 0 });
+      expect(runInMode('session yolo', 'echo hi')).toEqual(ALLOW);
+    }, 15000);
+
+    it('allows an unknown command', () => {
+      expect(runInMode('session yolo', 'frobnicate x')).toEqual(ALLOW);
     }, 15000);
   });
 });
