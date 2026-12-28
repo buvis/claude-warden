@@ -17085,9 +17085,13 @@ var readOnlyCheckLayer = ({ cmd, config, pathTampered }) => {
 };
 var tempDirRmLayer = ({ cmd, config }) => cmd.command === "rm" && cmd.effectiveCwd ? evaluateRmTempDir(cmd, config) : null;
 var chainLocalRmLayer = ({ cmd, config, chain, cwd }) => cmd.command === "rm" && chain?.size ? evaluateRmChainLocal(cmd, chain, config, cwd) : null;
-var specializedLayer = ({ cmd, config, depth, cwd, pathTampered }) => {
+function judgeInnerCommand({ cmd, config, depth, cwd, pathTampered }) {
+  return tryRemoteExec(cmd, config, depth) ?? trySubcommandRunner(cmd, config, depth, cwd, pathTampered);
+}
+var specializedLayer = (ctx) => {
+  const { cmd, config, cwd, pathTampered } = ctx;
   if (cmd.readOnlyCheck) return null;
-  const result = tryRemoteExec(cmd, config, depth) ?? trySubcommandRunner(cmd, config, depth, cwd, pathTampered) ?? tryScriptEval(cmd, config, cwd);
+  const result = judgeInnerCommand(ctx) ?? tryScriptEval(cmd, config, cwd);
   if (cmd.command !== "warden" || !result) return result;
   const policy = configuredRule(cmd, config);
   if (policy && DECISION_RANK[policy.decision] > DECISION_RANK[result.decision]) return applyMark(policy, result.unreadable);
@@ -17112,6 +17116,12 @@ var projectCliLayer = ({ cmd, config, cwd, pathTampered }) => {
 };
 var PRE_LAYERS = [persistenceWriteLayer, scopedAlwaysPolicy, targetPolicyLayer];
 var AUTO_ALLOW_LAYERS = [chainResolvedBinary, localBinary, signalZero, readOnlyCheckLayer, localRsyncLayer, tempDirRmLayer, chainLocalRmLayer];
+var LAYERS_BEFORE_INNER = /* @__PURE__ */ new Set([...PRE_LAYERS, ...AUTO_ALLOW_LAYERS]);
+function withInnerResult(early, inner) {
+  if (!inner) return early;
+  if (inner.decision === "deny" && (early.decision === "ask" || early.decision === "allow" && inner.unreadable)) return inner;
+  return applyMark(early, inner.unreadable);
+}
 var RESOLVE_LAYERS = [specializedLayer, commandRulesLayer];
 var POST_RESOLVE_AUTO_ALLOW_LAYERS = [projectCliLayer];
 function evaluateCommand(cmd, config, depth = 0, chainAssignments, cwd, chainTampered = false) {
@@ -17124,7 +17134,7 @@ function evaluateCommand(cmd, config, depth = 0, chainAssignments, cwd, chainTam
   for (const layer of [...PRE_LAYERS, shellRedirectLayer, ...autoAllow, ...RESOLVE_LAYERS, ...postResolveAutoAllow]) {
     const r = layer(ctx);
     if (r) {
-      result = r;
+      result = LAYERS_BEFORE_INNER.has(layer) && !cmd.readOnlyCheck ? withInnerResult(r, judgeInnerCommand(ctx)) : r;
       break;
     }
   }
