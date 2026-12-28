@@ -568,7 +568,15 @@ export function walkNode(node: Node, result: WalkResult): void {
         const innerResult = parseCommand(parsed.args[cmdStringIndex], result.copies);
         let offset = result.commands.length;
         if (innerResult.parseError) {
-          if (innerResult.tooDeep) result.tooDeep = true;
+          if (innerResult.tooDeep) {
+            result.tooDeep = true;
+          } else {
+            result.incomplete = true;
+            result.incompleteNodeTypes ??= [];
+            if (!result.incompleteNodeTypes.includes('shell -c body')) {
+              result.incompleteNodeTypes.push('shell -c body');
+            }
+          }
           result.commands.push(parsed);
         } else if (
           innerResult.commands.length === 0 &&

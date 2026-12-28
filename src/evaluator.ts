@@ -2,7 +2,7 @@ import { homedir } from 'os';
 import type {
   ParseResult, WardenConfig, EvalResult,
   CommandEvalDetail, ParsedCommand, CommandRule, ChainAssignment,
-  ArgPattern, Decision,
+  ArgPattern, Decision, Unreadable,
 } from './types';
 import { DECISION_RANK } from './decision-rank';
 import { parseCommand } from './parser';
@@ -65,9 +65,30 @@ function commandMatchesName(cmd: ParsedCommand, name: string): boolean {
 
 const MAX_RECURSION_DEPTH = 10;
 
+/** The strongest of the marks: 'too-deep' over 'syntax' over none. */
+export function strongerMark(...marks: Array<Unreadable | undefined>): Unreadable | undefined {
+  return marks.includes('too-deep') ? 'too-deep' : marks.find(m => m !== undefined);
+}
+
+/** Copy `result` with the mark set. A marked allow becomes an ask, since part of the command was never judged. */
+export function applyMark(result: EvalResult, mark: Unreadable | undefined): EvalResult;
+export function applyMark(result: CommandEvalDetail, mark: Unreadable | undefined): CommandEvalDetail;
+export function applyMark(result: EvalResult | CommandEvalDetail, mark: Unreadable | undefined): EvalResult | CommandEvalDetail {
+  const unreadable = strongerMark(result.unreadable, mark);
+  if (!unreadable) return result;
+  if (result.decision !== 'allow') return { ...result, unreadable };
+  const reason = unreadable === 'too-deep' ? 'nested too deep to check' : 'unparseable command';
+  const marked = { ...result, decision: 'ask' as const, reason, unreadable };
+  // Both would else show the text of the old allow.
+  delete marked.fromProjectConfig;
+  if ('displayReason' in marked) delete marked.displayReason;
+  if ('rawReason' in marked) marked.rawReason = reason;
+  return marked;
+}
+
 export function evaluate(parsed: ParseResult, config: WardenConfig, depth: number = 0, cwd?: string, inheritedPathTampered: boolean = false): EvalResult {
   if (depth > MAX_RECURSION_DEPTH) {
-    return { decision: 'ask', reason: 'too many nested commands', rawReason: 'too many nested commands', details: [] };
+    return { decision: 'ask', reason: 'too many nested commands', rawReason: 'too many nested commands', details: [], unreadable: 'too-deep' };
   }
 
   if (parsed.parseError) {
@@ -77,20 +98,21 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
       rawReason: 'unparseable command',
       details: [],
       ...(parsed.unclosedQuotedBacktick && { quotedBacktick: true }),
+      unreadable: parsed.tooDeep ? 'too-deep' : 'syntax',
     };
   }
 
-  // Autopilot write-scope fence: armed by CLAUDE_UNATTENDED=1 only. Checked
-  // before any ask (so a subshell's `ask` cannot preempt a deny while the outer
-  // redirect still writes) and before any allowlist (so an `echo`/`cp`/`sed` in
-  // alwaysAllow cannot write outside scope). Reads are untouched. index.ts runs
+  // Autopilot write-scope fence: armed by CLAUDE_UNATTENDED=1 only. A breach
+  // outranks any ask (so a subshell's `ask` cannot preempt a deny while the outer
+  // redirect still writes) and any allowlist (so an `echo`/`cp`/`sed` in
+  // alwaysAllow cannot write outside scope). It is returned after every part is
+  // judged, so the deny carries their mark. Reads are untouched. index.ts runs
   // the same check first, ahead of YOLO/bypass.
   const sessionCwd = cwd ?? process.cwd();
   const scope = writeScopeState(sessionCwd);
-  if (scope.armed) {
-    const breach = writeScopeBreach(parsed.commands, scope.roots, sessionCwd, process.env, parsed.chainAssignments);
-    if (breach) return { decision: 'deny', reason: breach, rawReason: breach, details: [] };
-  }
+  const breach = scope.armed
+    ? writeScopeBreach(parsed.commands, scope.roots, sessionCwd, process.env, parsed.chainAssignments)
+    : null;
 
   // Computed before the substitutions: `PATH=/x; echo $(mytool)` runs the
   // substitution under the chain's PATH, so it inherits the taint.
@@ -109,6 +131,7 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
           details: subResult.details,
           ...(quotedBacktick && { quotedBacktick }),
           ...(subResult.fromProjectConfig && { fromProjectConfig: true }),
+          ...(subResult.unreadable && { unreadable: subResult.unreadable }),
         };
       })
     : [];
@@ -118,7 +141,17 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
     details.push(evaluateCommand(cmd, config, depth, assignmentsBefore(parsed.chainAssignments, i), cwd, pathTampered));
   }
 
-  // Combine: deny > ask > allow
+  // Folded, not spread into one call: a long chain would overflow the stack.
+  const mark = [...subResults, ...details].reduce(
+    (strongest, r) => strongerMark(strongest, r.unreadable),
+    strongerMark(parsed.tooDeep ? 'too-deep' : undefined, parsed.incomplete ? 'syntax' : undefined),
+  );
+  if (breach) return applyMark({ decision: 'deny', reason: breach, rawReason: breach, details: [] }, mark);
+  return applyMark(combineResults(parsed, config, subResults, details), mark);
+}
+
+/** Combine the judged substitutions and commands: deny > ask > allow. */
+function combineResults(parsed: ParseResult, config: WardenConfig, subResults: EvalResult[], details: CommandEvalDetail[]): EvalResult {
   const subDeny = subResults.find(r => r.decision === 'deny');
   if (subDeny) return subDeny;
 
@@ -372,7 +405,7 @@ const specializedLayer: DecisionLayer = ({ cmd, config, depth, cwd, pathTampered
     tryScriptEval(cmd, config, cwd);
   if (cmd.command !== 'warden' || !result) return result;
   const policy = configuredRule(cmd, config);
-  if (policy && DECISION_RANK[policy.decision] > DECISION_RANK[result.decision]) return policy;
+  if (policy && DECISION_RANK[policy.decision] > DECISION_RANK[result.decision]) return applyMark(policy, result.unreadable);
   if (result.decision === 'allow' && (cmd.originalPath || cmd.resolvedFrom || pathTampered || config.defaultDecision === 'deny')) return null;
   // The runner evaluated argv after 'probe' and the duration.
   return { ...result, args: cmd.args, ...(typeof result.signalIndex === 'number' ? { signalIndex: result.signalIndex + 2 } : {}) };

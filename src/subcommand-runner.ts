@@ -1,7 +1,7 @@
 import { dirname } from 'path';
 import type { ParsedCommand, ParseResult, WardenConfig, CommandEvalDetail } from './types';
 import { parseCommand, findShellCommandStringIndex } from './parser';
-import { evaluate, evaluateCommand } from './evaluator';
+import { applyMark, evaluate, evaluateCommand } from './evaluator';
 import { makeCommand, skipLeadingFlags } from './args';
 import { isSignalCommand } from './process-signals';
 import { isProbe, mayRunProbe } from './probe';
@@ -446,7 +446,7 @@ function isUnwrappableShell(cmd: ParsedCommand): boolean {
 }
 
 /** Build the ParsedCommand + ParseResult for the extracted inner command, unwrapping a shell -c body exactly like evaluateXargsCommand. */
-function extractInnerCommand(innerCommand: string, innerArgs: string[]): ParseResult | null {
+function extractInnerCommand(innerCommand: string, innerArgs: string[]): ParseResult {
   const subcommand = makeCommand(innerCommand, innerArgs);
   const cmdStringIndex = isUnwrappableShell(subcommand)
     ? findShellCommandStringIndex(subcommand.args)
@@ -454,8 +454,7 @@ function extractInnerCommand(innerCommand: string, innerArgs: string[]): ParseRe
 
   if (cmdStringIndex === -1 || cmdStringIndex >= subcommand.args.length) return asParseResult(subcommand);
 
-  const innerResult = parseCommand(subcommand.args[cmdStringIndex]);
-  return innerResult.parseError ? null : innerResult;
+  return parseCommand(subcommand.args[cmdStringIndex]);
 }
 
 /** Build the fixed "could not be resolved safely" ask detail every unresolvable-inner branch returns. */
@@ -501,13 +500,10 @@ function resolveDurationPositional(
 /** Resolve the runner's inner command into a ParseResult, choosing between
  * the singleStringArg join+reparse path (watch) and the default shell-aware
  * extraction (extractInnerCommand), exactly as evaluateRunnerCommand did
- * inline. Returns null when the joined singleStringArg body fails to parse,
- * so the caller can fail safe to ask. */
-function resolveInnerParsed(spec: RunnerSpec, execMode: boolean, args: string[], index: number): ParseResult | null {
-  if (spec.singleStringArg && !execMode) {
-    const parseResult = parseCommand(args.slice(index).join(' '));
-    return parseResult.parseError ? null : parseResult;
-  }
+ * inline. The result has `parseError` set when the body fails to parse, so the
+ * caller can fail safe to a marked ask. */
+function resolveInnerParsed(spec: RunnerSpec, execMode: boolean, args: string[], index: number): ParseResult {
+  if (spec.singleStringArg && !execMode) return parseCommand(args.slice(index).join(' '));
   return extractInnerCommand(args[index], args.slice(index + 1));
 }
 
@@ -569,12 +565,14 @@ function evaluateRunnerCommand(cmd: ParsedCommand, spec: RunnerSpec, config: War
   if (UNRESOLVABLE_INNER_TOKEN.test(args[index])) return unresolvedAskDetail(command, args, command);
 
   const parsed = resolveInnerParsed(spec, execMode, args, index);
-  if (!parsed) return unresolvedAskDetail(command, args, command);
+  if (parsed.parseError) {
+    return applyMark(unresolvedAskDetail(command, args, command), parsed.tooDeep ? 'too-deep' : 'syntax');
+  }
 
   const result = evaluate(parsed, config, depth + 1, cwd, pathTampered || envPathTampered);
   const innerName = parsed.commands[0]?.command ?? args[index];
 
-  return {
+  return applyMark({
     command, args,
     decision: result.decision,
     reason: `${command} "${innerName}": ${result.rawReason}`,
@@ -582,7 +580,7 @@ function evaluateRunnerCommand(cmd: ParsedCommand, spec: RunnerSpec, config: War
     matchedRule: `${command}:subcommand`,
     ...(isSignalCommand(makeCommand(args[index], []).command) ? { signalIndex: index } : {}),
     ...(result.fromProjectConfig && { fromProjectConfig: true }),
-  };
+  }, result.unreadable);
 }
 
 // ─── Dispatch ───

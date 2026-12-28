@@ -65,6 +65,9 @@ export interface ParseResult {
 
 export type Decision = 'allow' | 'deny' | 'ask';
 
+/** Why a command, or a part of it, could not be read. */
+export type Unreadable = 'too-deep' | 'syntax';
+
 export interface MatchCondition {
   /** Regex patterns tested against the full argument string (joined with spaces) */
   argsMatch?: string[];
@@ -245,6 +248,9 @@ export interface EvalResult {
    *  (see `CommandEvalDetail.fromProjectConfig`), so a wrapper that rebuilds
    *  its own reason string around this result can propagate the flag. */
   fromProjectConfig?: boolean;
+  /** Set when any part of the command could not be read, whatever the decision.
+   *  A marked result is never an allow. */
+  unreadable?: Unreadable;
 }
 
 export interface CommandEvalDetail {
@@ -276,6 +282,8 @@ export interface CommandEvalDetail {
    *  raw user-rule segment with an already-redacted project-rule segment, and
    *  a whole-string swap would discard the user segment. */
   displayReason?: string;
+  /** The mark of a nested `evaluate()` result (see `EvalResult.unreadable`). */
+  unreadable?: Unreadable;
 }
 
 export interface HookInput {
