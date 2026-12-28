@@ -1,5 +1,6 @@
 import { readFileSync, statSync } from 'fs';
 import { resolve, isAbsolute } from 'path';
+import { findUnknownName } from './script-names';
 
 export type ScanLevel = 'dangerous' | 'cautious';
 export type Language = 'python' | 'typescript' | 'perl' | 'ruby' | 'php';
@@ -234,6 +235,8 @@ export function scanScriptCode(code: string, language: Language): { verdict: Ver
       .map(s => s.trim())
       .filter(s => s.length > 0 && !s.startsWith('#') && !s.startsWith('//'));
     if (statements.length > 0 && statements.every(stmt => safePatterns.some(p => p.test(stmt)))) {
+      const name = language === 'ruby' || language === 'php' ? null : findUnknownName(code, language);
+      if (name !== null) return { verdict: 'unknown', reason: `unknown name: ${name}` };
       return { verdict: 'safe', reason: 'recognized read-only / compute / safe-shape script' };
     }
   }
