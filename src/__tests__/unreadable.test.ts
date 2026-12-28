@@ -85,6 +85,16 @@ describe('applyMark', () => {
     expect(input).not.toHaveProperty('unreadable');
   });
 
+  it.each(['deny', 'ask'] as const)('keeps the project and display fields of a marked %s', (decision) => {
+    const project: EvalResult = { ...result, decision };
+    expect(applyMark(project, 'syntax')).toEqual({ ...project, unreadable: 'syntax' });
+    expect(project).not.toHaveProperty('unreadable');
+
+    const shown: CommandEvalDetail = { ...detail, decision };
+    expect(applyMark(shown, 'syntax')).toEqual({ ...shown, unreadable: 'syntax' });
+    expect(shown).not.toHaveProperty('unreadable');
+  });
+
   it('keeps the stronger of the mark on the result and the given mark', () => {
     expect(applyMark({ ...result, unreadable: 'syntax' }, 'too-deep').unreadable).toBe('too-deep');
     expect(applyMark({ ...result, unreadable: 'too-deep' }, 'syntax').unreadable).toBe('too-deep');
@@ -101,6 +111,7 @@ describe('unreadable commands', () => {
     ['in bash -c in bash -c', `bash -c 'bash -c "${DEEP}"'`],
     ['in bash -c in a substitution', `echo $(bash -c '${DEEP}')`],
     ['in bash -c behind a wrapper', `timeout 5 bash -c '${DEEP}'`],
+    ['in bash -c behind env', `env bash -c '${DEEP}'`],
   ])('asks and marks too-deep: nested ifs %s', (_name, cmd) => {
     const r = eval_(cmd);
     expect(r.decision).toBe('ask');
@@ -142,7 +153,10 @@ describe('unreadable commands', () => {
     ['a -c body', BAD_BODY],
     ['a -c body in a substitution', `echo $(${BAD_BODY})`],
     ['a -c body behind a wrapper', `timeout 5 ${BAD_BODY}`],
+    ['a -c body behind env', `env ${BAD_BODY}`],
     ['a node the parser cannot extract', 'echo $(( $(ls) ))'],
+    ['a substitution in an arithmetic command', '(( $(ls) ))'],
+    ['a substitution in an arithmetic for', 'for (( i=0; i<$(ls); i++ )); do ls; done'],
   ])('asks and marks syntax: %s', (_name, cmd) => {
     const r = eval_(cmd);
     expect(r.decision).toBe('ask');
@@ -153,6 +167,8 @@ describe('unreadable commands', () => {
     ['syntax first', `${BAD_BODY}; bash -c '${DEEP}'`],
     ['too-deep first', `bash -c '${DEEP}'; ${BAD_BODY}`],
     ['too-deep in a substitution', `echo $(bash -c '${DEEP}'); ${BAD_BODY}`],
+    ['syntax in a substitution', `echo $(${BAD_BODY}); bash -c '${DEEP}'`],
+    ['both in substitutions', `echo $(${BAD_BODY}) $(bash -c '${DEEP}')`],
   ])('reports too-deep when both marks occur: %s', (_name, cmd) => {
     expect(eval_(cmd).unreadable).toBe('too-deep');
   });
@@ -174,6 +190,8 @@ describe('unreadable commands and alwaysAllow bash', () => {
     const r = evalBashAllowed(`bash -c '${DEEP}'`);
     expect(r.decision).toBe('ask');
     expect(r.unreadable).toBe('too-deep');
+    expect(r.reason).toBe('nested too deep to check');
+    expect(r.rawReason).toBe('nested too deep to check');
   });
 
   it('asks for a body that does not parse', () => {
@@ -191,6 +209,8 @@ describe('unreadable commands and alwaysAllow bash', () => {
     const r = evalBashAllowed(`bash -c "${body}"`);
     expect(r.decision).toBe('ask');
     expect(r.unreadable).toBe('too-deep');
+    expect(r.reason).toBe('nested too deep to check');
+    expect(r.rawReason).toBe('nested too deep to check');
   });
 
   it('still allows a readable body, unmarked', () => {
@@ -213,6 +233,17 @@ describe('unreadable commands and deny', () => {
     expect(r.decision).toBe('deny');
     expect(r.reason).toBe(plain.reason);
     expect(r.unreadable).toBe(mark);
+  });
+
+  it('a deny in a substitution carries the mark of a later command', () => {
+    const plain = eval_('echo $(sudo ls)');
+    expect(plain.decision).toBe('deny');
+    expect(plain).not.toHaveProperty('unreadable');
+
+    const r = eval_(`echo $(sudo ls); ${BAD_BODY}`);
+    expect(r.decision).toBe('deny');
+    expect(r.reason).toBe(plain.reason);
+    expect(r.unreadable).toBe('syntax');
   });
 
   it('a write-scope fence deny carries the mark', () => {
@@ -238,6 +269,7 @@ describe('unreadable commands and deny', () => {
         [`bash -c '${DEEP}'`, 'too-deep'],
         [`timeout 5 bash -c '${DEEP}'`, 'too-deep'],
         [`timeout 5 ${BAD_BODY}`, 'syntax'],
+        [`echo $(${BAD_BODY})`, 'syntax'],
       ]) {
         const label = cmd.slice(0, 30);
         const denied = judge(`${cmd}; echo hi > ${target}`);
@@ -266,6 +298,7 @@ describe('parseCommand on an unreadable shell -c body', () => {
   it.each([
     ['one body', BAD_BODY],
     ['another shell', `sh -c 'ls "'`],
+    ...['zsh', 'dash', 'ksh', 'mksh', 'ash'].map(shell => [shell, `${shell} -c 'echo "'`]),
     ['two bodies', `${BAD_BODY}; sh -c 'ls "'`],
   ])('is incomplete and names the body once when it does not parse: %s', (_name, cmd) => {
     const parsed = parseCommand(cmd);
