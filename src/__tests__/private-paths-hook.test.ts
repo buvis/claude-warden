@@ -3,7 +3,9 @@ import { execFileSync } from 'child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, symlinkSync } from 'fs';
 import { tmpdir } from 'os';
 import { basename, join, resolve } from 'path';
+import { randomUUID } from 'crypto';
 import type { HookInput, HookOutput } from '../types';
+import { activateYolo, deactivateYolo } from '../yolo';
 
 // Pins the private-paths gate wired into dist/index.cjs (task 4): the
 // ordering relative to write-scope/bypassPermissions/YOLO, the host
@@ -796,5 +798,96 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
         expect(output.hookSpecificOutput.permissionDecisionReason).toContain('private-path');
       });
     }
+  });
+
+  describe('a rules deny wins over the private-path ask', () => {
+    const PRIVATE_ASK = /^\[warden\] private-path: .*Bash touches a private root/;
+    let sessionId: string;
+
+    beforeEach(() => {
+      sessionId = `test-pp-deny-wins-${randomUUID()}`;
+      mkdirSync(join(homeDir, 'vault'));
+      writeFileSync(
+        join(homeDir, '.claude', 'warden.yaml'),
+        `audit: true\nauditPath: ${JSON.stringify(auditPath)}\nprivatePaths:\n  roots:\n    - ~/vault\n`,
+      );
+    });
+
+    afterEach(() => {
+      deactivateYolo(sessionId);
+    });
+
+    function runBash(command: string, env: NodeJS.ProcessEnv = {}, input: Partial<HookInput> = {}) {
+      const result = runHook(
+        { tool_name: 'Bash', tool_input: { command }, session_id: sessionId, ...input },
+        { CLAUDE_UNATTENDED: '', ...env },
+      );
+      const { permissionDecision, permissionDecisionReason } = parseOutput(result.stdout).hookSpecificOutput;
+      return { ...result, decision: permissionDecision, reason: permissionDecisionReason };
+    }
+
+    function expectRulesDeny(result: ReturnType<typeof runBash>, culprit: string): void {
+      expect(result.decision).toBe('deny');
+      expect(result.exitCode).toBe(2);
+      expect(result.reason).toContain(culprit);
+      expect(result.reason).not.toContain('private-path');
+      expect(result.stderr).toContain(culprit);
+    }
+
+    function expectPrivateAsk(result: ReturnType<typeof runBash>): void {
+      expect(result.decision).toBe('ask');
+      expect(result.reason).toMatch(PRIVATE_ASK);
+      expect(result.exitCode).toBe(0);
+    }
+
+    it.each([
+      ['sudo ls ~/vault', 'sudo'],
+      ['sudo ls; ls ~/vault', 'sudo'],
+      ['ls ~/vault; sudo ls', 'sudo'],
+      ['ls ~/vault && shutdown -h now', 'shutdown'],
+    ])('denies with the rules reason for `%s`', (command, culprit) => {
+      expectRulesDeny(runBash(command), culprit);
+    });
+
+    // The rules allow the first command and ask for the second one.
+    it.each(['ls ~/vault', 'ls ~/vault; git push --force'])(
+      'keeps the private-path ask when the rules do not deny `%s`',
+      command => {
+        expectPrivateAsk(runBash(command));
+      },
+    );
+
+    it('keeps the private-path ask under WARDEN_YOLO=1, where the rules do not deny', () => {
+      expectPrivateAsk(runBash('cat ~/vault/secret.txt; sudo ls', { WARDEN_YOLO: '1' }));
+    });
+
+    it('denies with the rules reason under session yolo without bypassDeny', () => {
+      activateYolo(sessionId, null);
+      expectRulesDeny(runBash('sudo ls ~/vault'), 'sudo');
+    });
+
+    it('keeps the private-path ask under session yolo when the rules do not deny', () => {
+      activateYolo(sessionId, null);
+      expectPrivateAsk(runBash('ls ~/vault'));
+    });
+
+    it.each(['ls ~/vault', 'sudo ls ~/vault', 'sudo ls; ls ~/vault', 'sudo ls ~/vault; echo "'])(
+      'keeps the private-path ask under session yolo with bypassDeny for `%s`',
+      command => {
+        activateYolo(sessionId, null, true);
+        expectPrivateAsk(runBash(command));
+      },
+    );
+
+    it.each<[string, NodeJS.ProcessEnv, Record<string, unknown>]>([
+      ['WARDEN_UNATTENDED=1', { WARDEN_UNATTENDED: '1' }, {}],
+      ['codex', {}, { turn_id: 'turn-1' }],
+      ['bypassPermissions', {}, { permission_mode: 'bypassPermissions' }],
+    ])('keeps the private-path deny and its reason for `sudo ls ~/vault`: %s', (_mode, env, input) => {
+      const { decision, reason, exitCode } = runBash('sudo ls ~/vault', env, input as Partial<HookInput>);
+      expect(decision).toBe('deny');
+      expect(reason).toMatch(PRIVATE_ASK);
+      expect(exitCode).toBe(2);
+    });
   });
 });

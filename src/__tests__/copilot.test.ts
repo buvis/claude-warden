@@ -237,6 +237,75 @@ describe('Copilot CLI adapter: private-paths gate', () => {
   });
 });
 
+describe('Copilot CLI adapter: a rules deny wins over the private-path ask', () => {
+  const PRIVATE_REASON = /^\[warden\] private-path: .*bash touches a private root/i;
+  let home: string;
+  let cwd: string;
+
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'warden-pp-deny-copilot-home-'));
+    cwd = mkdtempSync(join(tmpdir(), 'warden-pp-deny-copilot-cwd-'));
+    mkdirSync(join(home, 'vault'));
+    mkdirSync(join(home, '.claude'));
+    writeFileSync(
+      join(home, '.claude', 'warden.yaml'),
+      'audit: false\nprivatePaths:\n  roots:\n    - ~/vault\n',
+    );
+  });
+
+  afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
+    rmSync(cwd, { recursive: true, force: true });
+  });
+
+  function decide(command: string, env: NodeJS.ProcessEnv = {}) {
+    const { stdout, exitCode } = copilot('bash', command, cwd, {
+      HOME: home,
+      USERPROFILE: home,
+      WARDEN_YOLO: '',
+      CLAUDE_UNATTENDED: '',
+      ...env,
+    });
+    // Copilot reads the decision from stdout; a deny does not change the exit code.
+    expect(exitCode, command).toBe(0);
+    return parseCopilotOutput(stdout);
+  }
+
+  it.each([
+    ['sudo ls ~/vault', 'sudo'],
+    ['sudo ls; ls ~/vault', 'sudo'],
+    ['ls ~/vault; sudo ls', 'sudo'],
+    ['ls ~/vault && shutdown -h now', 'shutdown'],
+  ])('denies with the rules reason for `%s`', (command, culprit) => {
+    const output = decide(command);
+    expect(output.permissionDecision).toBe('deny');
+    expect(output.permissionDecisionReason).toContain(culprit);
+    expect(output.permissionDecisionReason).not.toContain('private-path');
+  });
+
+  // The rules allow the first command and ask for the second one.
+  it.each(['ls ~/vault', 'ls ~/vault; git push --force'])(
+    'keeps the private-path ask when the rules do not deny `%s`',
+    command => {
+      const output = decide(command);
+      expect(output.permissionDecision).toBe('ask');
+      expect(output.permissionDecisionReason).toMatch(PRIVATE_REASON);
+    },
+  );
+
+  it('keeps the private-path ask under WARDEN_YOLO=1, where the rules do not deny', () => {
+    const output = decide('cat ~/vault/secret.txt; sudo ls', { WARDEN_YOLO: '1' });
+    expect(output.permissionDecision).toBe('ask');
+    expect(output.permissionDecisionReason).toMatch(PRIVATE_REASON);
+  });
+
+  it('keeps the private-path deny and its reason for `sudo ls ~/vault` when unattended', () => {
+    const output = decide('sudo ls ~/vault', { WARDEN_UNATTENDED: '1' });
+    expect(output.permissionDecision).toBe('deny');
+    expect(output.permissionDecisionReason).toMatch(PRIVATE_REASON);
+  });
+});
+
 describe('Copilot CLI adapter: user config that fails to parse', () => {
   // One extra leading space before `rules:` makes the YAML parser throw.
   const BROKEN_USER_YAML = 'alwaysDeny:\n  - git\n rules:\n  - command: ls\n    default: allow\n';
