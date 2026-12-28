@@ -570,3 +570,127 @@ describe('Claude hook output bytes', () => {
     30000,
   );
 });
+
+describe('hook input size limit', () => {
+  const LIMIT = 1024 * 1024;
+  const SIZE_REASON = '[warden] Input exceeds size limit';
+  const SUFFIX = '[unattended: ask not answerable, denied - allowlist to permit]';
+  const ASK_CMD = 'chmod +x /tmp/example-script.sh';
+
+  // A valid payload for `command`, padded to exactly `size` characters.
+  function payloadOfSize(command: string, size: number): string {
+    const build = (description: string) => JSON.stringify({
+      session_id: 'test-unattended',
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Bash',
+      tool_input: { command, description },
+      cwd: sandboxHome,
+      permission_mode: 'default',
+    });
+    const payload = build('x'.repeat(size - build('').length));
+    expect(payload).toHaveLength(size);
+    return payload;
+  }
+
+  // spawnSync, because the hook may exit before the whole payload is written:
+  // it still returns status, stdout and stderr when the write ends with EPIPE.
+  function runRaw(input: string, extraEnv: Record<string, string>) {
+    const { stdout, stderr, status } = spawnSync(process.execPath, [HOOK_BIN], {
+      input,
+      env: {
+        ...process.env,
+        HOME: sandboxHome,
+        USERPROFILE: sandboxHome,
+        WARDEN_YOLO: '',
+        CLAUDE_UNATTENDED: '',
+        WARDEN_UNATTENDED: '',
+        ...extraEnv,
+      },
+      encoding: 'utf-8',
+      timeout: 5000,
+    });
+    // No output at all leaves decision and reason undefined.
+    const output = stdout === '' ? undefined : JSON.parse(stdout).hookSpecificOutput;
+    return {
+      decision: output?.permissionDecision as string | undefined,
+      reason: output?.permissionDecisionReason as string | undefined,
+      stderr,
+      status,
+    };
+  }
+
+  // Commands that are allowed, asked and denied when small, one character over
+  // the limit and far over it, plus input that is not JSON at all.
+  const oversizedInputs = (): [string, string][] => [
+    ['allowed command, 1 over', payloadOfSize('ls -la', LIMIT + 1)],
+    ['asked command, 1 over', payloadOfSize(ASK_CMD, LIMIT + 1)],
+    ['denied command, 3x', payloadOfSize('shutdown -h now', LIMIT * 3)],
+    ['not JSON', 'x'.repeat(LIMIT + 1)],
+  ];
+
+  it('asks with the plain size reason when attended', () => {
+    for (const [name, input] of oversizedInputs()) {
+      const { decision, reason, status } = runRaw(input, {});
+      expect(decision, name).toBe('ask');
+      expect(reason, name).toBe(SIZE_REASON);
+      expect(status, name).toBe(0);
+    }
+  }, 30000);
+
+  it.each(['1', 'true'])('denies with exit code 2 and the reason on stderr when WARDEN_UNATTENDED=%s', (value) => {
+    for (const [name, input] of oversizedInputs()) {
+      const { decision, reason, stderr, status } = runRaw(input, { WARDEN_UNATTENDED: value });
+      expect(decision, name).toBe('deny');
+      expect(reason, name).toContain(SIZE_REASON);
+      expect(reason, name).toContain(SUFFIX);
+      expect(status, name).toBe(2);
+      expect(stderr.trim(), name).toBe(reason);
+    }
+  }, 30000);
+
+  it('gives the same decision and exit code as an ordinary ask for every unattended setting', () => {
+    const oversized = payloadOfSize('ls -la', LIMIT + 1);
+    const ordinaryAsk = payloadOfSize(ASK_CMD, 1000);
+    const settings: Record<string, string>[] = [
+      ...['', '0', 'false', '10', 'true1', '1', 'true'].map(value => ({ WARDEN_UNATTENDED: value })),
+      { CLAUDE_UNATTENDED: '1' },
+    ];
+    const seen = new Set<string | undefined>();
+    for (const env of settings) {
+      const name = JSON.stringify(env);
+      const ordinary = runRaw(ordinaryAsk, env);
+      const size = runRaw(oversized, env);
+      expect([size.decision, size.status], name).toEqual([ordinary.decision, ordinary.status]);
+      expect(size.reason, name).toContain(SIZE_REASON);
+      seen.add(ordinary.decision);
+    }
+    expect(seen).toEqual(new Set(['ask', 'deny']));
+  }, 30000);
+
+  it.each([LIMIT - 1, LIMIT])('judges input of %i characters by its command, not by its size', (length) => {
+    const cases: [string, string, string, number][] = [
+      ['ls -la', '', 'allow', 0],
+      ['ls -la', '1', 'allow', 0],
+      [ASK_CMD, '', 'ask', 0],
+      [ASK_CMD, '1', 'deny', 2],
+      ['shutdown -h now', '', 'deny', 2],
+    ];
+    for (const [command, unattended, decision, status] of cases) {
+      const name = `${command}, WARDEN_UNATTENDED=${unattended}`;
+      const result = runRaw(payloadOfSize(command, length), { WARDEN_UNATTENDED: unattended });
+      expect(result.decision, name).toBe(decision);
+      expect(result.status, name).toBe(status);
+      expect(result.reason, name).not.toContain('size limit');
+      // The verdict and its reason match those of the same command in a small payload.
+      expect(result, name).toEqual(runRaw(payloadOfSize(command, 1000), { WARDEN_UNATTENDED: unattended }));
+    }
+  }, 30000);
+
+  it('does not give the size answer for empty input', () => {
+    for (const unattended of ['', '1']) {
+      const { reason, stderr } = runRaw('', { WARDEN_UNATTENDED: unattended });
+      expect(reason ?? '').not.toContain('size limit');
+      expect(stderr).not.toContain('size limit');
+    }
+  });
+});
