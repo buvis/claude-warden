@@ -130,7 +130,7 @@ function scanScriptFiles(
     if (!from) return askUnlessStricter(cmd, 'script directory is unknown', rule, config);
     for (const dir of from) {
       const fileResult = readScriptFile(file, dir);
-      if ('error' in fileResult) return ask(cmd, fileResult.error, rule);
+      if ('error' in fileResult) return askUnlessStricter(cmd, fileResult.error, rule, config);
       const scan = scanWithinBudget(fileResult.content, language);
       if (scan.verdict !== 'safe') return mapScanResult(cmd, scan, rule, config);
     }

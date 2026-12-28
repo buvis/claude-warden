@@ -3970,6 +3970,8 @@ describe('interpreter arguments decide whether a script command may run', () => 
       [`perl -ne 'print 1' 'id |'`, 'perl', '^id', 'operand can run a command: id |'],
       ['node --test', 'node', '^--test$', 'node --test without a file'],
       ['node --test tool', 'node', '^tool$', 'cannot scan test file: tool'],
+      ['node --test safe.js missing.js', 'node', '^missing[.]js$', 'script not found'],
+      ['python3 missing.py', 'python3', '^missing[.]py$', 'script not found'],
     ];
 
     it.each(NEW_ASKS)('a user argPattern deny wins over the ask of %s', (cmd, command, pattern, reason) => {
