@@ -20,14 +20,29 @@ function allowRuleLines(command: string): string[] {
   return [`  - command: "${command}"`, '    default: allow'];
 }
 
-// The matched entry is in the user's own ~/.claude/warden.yaml or the
-// project's .claude/warden.yaml: a deny from that layer wins over any allow,
-// so no alwaysAllow snippet can lift it. The user has to remove their own
-// entry instead.
-function blockedByOwnPolicyMessage(cmd: string, layer: 'user' | 'project'): string {
-  return layer === 'project'
-    ? `"${cmd}" is blocked by .claude/warden.yaml in this project. Remove that entry to allow it.`
-    : `"${cmd}" is blocked by your own alwaysDeny in ~/.claude/warden.yaml. Remove that entry to allow it.`;
+// The matched entry is in the user's own ~/.claude/warden.yaml: a deny from
+// that layer wins over any allow, so no alwaysAllow snippet can lift it. The
+// user has to remove their own entry instead.
+function blockedByOwnPolicyMessage(cmd: string): string {
+  return `"${cmd}" is blocked by your own alwaysDeny in ~/.claude/warden.yaml. Remove that entry to allow it.`;
+}
+
+// One line per command that a rule of the project's .claude/warden.yaml stops,
+// keyed by command. A trustedProjects alwaysAllow is offered only when every
+// such rule is one of the command's own.
+function projectRuleLines(details: CommandEvalDetail[]): Map<string, string> {
+  const ownRulesOnly = new Map<string, boolean>();
+  for (const d of details) {
+    if (d.decision === 'allow' || !(d.fromProjectConfig === true || d.matchedLayer === 'project')) continue;
+    const ownRule = ['alwaysDeny', `${d.command}:default`, `${d.command}:argPattern`].includes(d.matchedRule ?? '');
+    ownRulesOnly.set(d.command, ownRule && (ownRulesOnly.get(d.command) ?? true));
+  }
+  return new Map(
+    [...ownRulesOnly].map(([cmd, ownRule]) => {
+      const trust = ownRule ? `, or add ${cmd} to alwaysAllow of a trustedProjects entry in ~/.claude/warden.yaml` : '';
+      return [cmd, `A rule in .claude/warden.yaml of this project stops "${cmd}". Change it there${trust}.`];
+    }),
+  );
 }
 
 export interface AllowAdvice {
@@ -44,14 +59,21 @@ export function generateAllowAdvice(details: CommandEvalDetail[]): AllowAdvice {
   const lines: string[] = [];
   const alwaysAllowCmds: string[] = [];
   const ruleCmds: string[] = [];
+  const projectLines = projectRuleLines(details);
   const blockedMessages: string[] = [];
 
   for (const d of details) {
     if (d.decision === 'allow') continue;
 
+    const projectLine = projectLines.get(d.command);
+    if (projectLine !== undefined) {
+      if (!blockedMessages.includes(projectLine)) blockedMessages.push(projectLine);
+      continue;
+    }
+
     if (d.matchedRule === 'alwaysDeny') {
-      if (d.matchedLayer === 'user' || d.matchedLayer === 'project') {
-        const msg = blockedByOwnPolicyMessage(d.command, d.matchedLayer);
+      if (d.matchedLayer === 'user') {
+        const msg = blockedByOwnPolicyMessage(d.command);
         if (!blockedMessages.includes(msg)) blockedMessages.push(msg);
         continue;
       }
@@ -161,7 +183,9 @@ export function formatSystemMessage(
       const displayName = d.resolvedFrom ? `${d.command} (via ${d.resolvedFrom})` : d.command;
       parts.push(`${displayName}: ${displayReason(d)}`);
     }
-    const cmds = [...new Set(relevant.map(d => d.command))];
+    const projectLines = projectRuleLines(relevant);
+    const cmds = [...new Set(relevant.map(d => d.command))].filter(c => !projectLines.has(c));
+    const onlyProject = cmds.length === 0 && projectLines.size > 0;
     const allowHint = cmds.length === 1 ? `/warden:allow ${cmds[0]}` : '/warden:allow';
     const body = parts.length > 0 ? parts.join('; ') : (fallbackReason || '');
     if (relevant.some(d => hasSignalTarget(d))) {
@@ -173,11 +197,13 @@ export function formatSystemMessage(
     if (relevant.some(d => d.command === 'warden' && mayRunProbe(d.args))) {
       return { reason: `[warden] ${body}`, systemMessage: 'Check the probe command and its duration in seconds.' };
     }
-    const reason = `[warden] ${body} (${allowHint})`;
+    const reason = onlyProject ? `[warden] ${body}` : `[warden] ${body} (${allowHint})`;
 
     // Verbose help in systemMessage - use resolved command name for allow hints
-    const helpLines: string[] = ['To auto-allow, add to ~/.claude/warden.yaml:'];
-    const advisedCmds = new Set<string>();
+    const helpLines: string[] = [...projectLines.values()];
+    if (onlyProject) return { reason, systemMessage: helpLines.join('\n') };
+    helpLines.push('To auto-allow, add to ~/.claude/warden.yaml:');
+    const advisedCmds = new Set<string>(projectLines.keys());
     for (const d of relevant) {
       if (advisedCmds.has(d.command)) continue;
       advisedCmds.add(d.command);
