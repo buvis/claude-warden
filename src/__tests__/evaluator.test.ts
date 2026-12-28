@@ -3691,6 +3691,8 @@ describe('interpreter arguments decide whether a script command may run', () => 
       'safe.js': 'console.log("hi")\n',
       'safe2.js': 'console.log("ho")\n',
       'evil.js': `require("${CP}").execSync("ls")\n`,
+      'cautious.js': 'require("fs").writeFileSync("x", "y")\n',
+      'unknown.js': 'foo()\n',
       'evil.pl': 'system("ls")\n',
       'evil.rb': 'system("ls")\n',
       'evil.php': '<?php shell_exec("ls");\n',
@@ -3766,6 +3768,10 @@ describe('interpreter arguments decide whether a script command may run', () => 
       [`node -r ./evil.js -e "console.log(1)"`, '-r'],
       [`node --import ./evil.js -e "console.log(1)"`, '--import'],
       [`node --env-file=.env -e "console.log(1)"`, '--env-file'],
+      [`node --require ./evil.js -e "console.log(1)"`, '--require'],
+      [`node --experimental-loader=./evil.js -e "console.log(1)"`, '--experimental-loader'],
+      ['node inspect safe.js', 'inspect'],
+      [`perl -Mevil -e "print 1"`, '-M'],
       [`tsx --import ./evil.js -e "console.log(1)"`, '--import'],
       [`ts-node -r ./evil.js safe.js`, '-r'],
       [`perl -I. -Mevil -e 'print 1'`, '-I'],
@@ -3816,6 +3822,15 @@ describe('interpreter arguments decide whether a script command may run', () => 
       expect(r.decision).toBe('ask');
       expect(r.details[0].reason).toBe('missing module after -m');
     });
+
+    it.each([
+      'python3 -u', 'cat evil.py | python3 -u', 'cat tool | node --no-warnings',
+      `python3 -u <<'EOF'\nimport os\nos.system("ls")\nEOF`,
+      `node --no-warnings <<'EOF'\nprocess.exit(1)\nEOF`,
+      `perl -w <<'EOF'\nsystem('ls')\nEOF`,
+    ])('asks when harmless flags leave the program to stdin: %s', (cmd) => {
+      expect(judge(cmd).decision).toBe('ask');
+    });
   });
 
   describe('python modules', () => {
@@ -3826,6 +3841,7 @@ describe('interpreter arguments decide whether a script command may run', () => 
     it.each([
       'python3 -m timeit "import os"', 'python3 -m doctest evil.py', 'python3 -m pdb evil.py',
       'python3 -m cProfile evil.py', 'python3 -m pydoc evil', 'python3 -mtimeit "import os"', 'python3 -m pytest_evil',
+      'python3 -m runpy evil.py', 'python3 -m evil',
     ])('asks for a module that can run other code: %s', (cmd) => {
       const r = judge(cmd);
       expect(r.decision).toBe('ask');
@@ -3863,6 +3879,8 @@ describe('interpreter arguments decide whether a script command may run', () => 
       `node -e "console.log(1)" -e "require('./x')" -e "console.log(2)"`,
       `ts-node -e "console.log(1)" -e "require('./x')"`,
       `perl -e 'print 1;' -e 'system("ls");'`,
+      `perl -e 'system("ls");' -e 'print 1;'`,
+      `perl -e 'print 1;' -e 'system("ls");' -e 'print 2;'`,
     ])('asks when any text is not safe: %s', (cmd) => {
       expect(judge(cmd).decision).toBe('ask');
     });
@@ -3880,7 +3898,7 @@ describe('interpreter arguments decide whether a script command may run', () => 
   describe('script and test files', () => {
     it.each([
       ['node tool', 'node'], ['node evil.js.bak', 'node'], ['tsx tool', 'tsx'], ['python3 tool', 'python3'],
-      ['python3 evil.js', 'python3'],
+      ['python3 evil.js', 'python3'], ['node tool safe.js', 'node'], ['python3 tool safe.py', 'python3'],
     ])('leaves a file without a script extension to the rules: %s', (cmd, command) => {
       for (const decision of ['allow', 'ask', 'deny'] as const) {
         const argPatterns = [{ match: { anyArgMatches: ['^(tool|evil[.]js([.]bak)?)$'] }, decision, reason: 'my rule' }];
@@ -3888,6 +3906,11 @@ describe('interpreter arguments decide whether a script command may run', () => 
         expect([r.decision, r.details[0].reason]).toEqual([decision, 'my rule']);
       }
     });
+
+    it.each(['node tool safe.js', 'python3 tool safe.py'])(
+      'does not judge a later argument in place of the script file: %s', (cmd) => {
+        expect(judge(cmd).decision).toBe('ask');
+      });
 
     it('asks for a test run without a file', () => {
       const r = judge('node --test');
@@ -3910,8 +3933,12 @@ describe('interpreter arguments decide whether a script command may run', () => 
       expect(judge('node --test safe.js missing.js').decision).toBe('ask');
     });
 
+    it.each(['cautious.js', 'unknown.js'])('asks when a later test file is not proven safe: %s', (file) => {
+      expect(judge(`node --test safe.js ${file}`).decision).toBe('ask');
+    });
+
     it.each([
-      ['node --test tool', 'tool'], ['node --test safe.js evil.js.bak', 'evil.js.bak'], ['node --test tests/', 'tests/'],
+      ['node --test tool', 'tool'],['node --test safe.js evil.js.bak', 'evil.js.bak'], ['node --test tests/', 'tests/'],
     ])('asks for a test file that it cannot scan: %s', (cmd, file) => {
       const r = judge(cmd);
       expect(r.decision).toBe('ask');
@@ -3954,6 +3981,10 @@ describe('interpreter arguments decide whether a script command may run', () => 
       const asked = judge(cmd, denying('^unrelated$'));
       expect(asked.decision).toBe('ask');
       expect(asked.details[0].reason).toBe(reason);
+    });
+
+    it.each(NEW_ASKS)('a default deny rule wins over the ask of %s', (cmd, command) => {
+      expect(judge(cmd, layerWith({ command, default: 'deny' })).decision).toBe('deny');
     });
 
     it.each(NEW_ASKS)('a project ask rule keeps its own result for %s', (cmd, command) => {
