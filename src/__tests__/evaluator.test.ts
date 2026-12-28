@@ -4006,3 +4006,218 @@ describe('interpreter arguments decide whether a script command may run', () => 
     });
   });
 });
+
+describe('a script file is judged in every directory the interpreter may run in', () => {
+  const UNKNOWN = 'script directory is unknown';
+  const SUB = 'sub' + 'process';
+  const CP = 'child' + '_process';
+  const SAFE = { py: 'print("hi")\n', js: 'console.log("hi")\n' };
+  const EVIL = { py: `import ${SUB}\n${SUB}.run(["ls"])\n`, js: `require("${CP}").execSync("ls")\n` };
+  // Each session directory holds a `sub` directory. The name tells where safe.py and safe.js are, and which are unsafe.
+  const SESSIONS = {
+    bothSafe: { '.': SAFE, sub: SAFE },
+    evilSub: { '.': SAFE, sub: EVIL, other: SAFE },
+    evilHere: { '.': EVIL, sub: SAFE },
+    onlySub: { sub: SAFE },
+    onlyHere: { '.': SAFE },
+  };
+  type Session = keyof typeof SESSIONS;
+  let root: string;
+
+  function writeScripts(dir: string, content: typeof SAFE) {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'safe.py'), content.py);
+    writeFileSync(join(dir, 'safe.js'), content.js);
+  }
+
+  beforeAll(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'warden-script-dirs-')));
+    for (const [session, dirs] of Object.entries(SESSIONS)) {
+      mkdirSync(join(root, session, 'sub'), { recursive: true });
+      for (const [name, content] of Object.entries(dirs)) writeScripts(join(root, session, name), content);
+    }
+  });
+
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  function judge(cmd: string, session: Session, layer?: ConfigLayer) {
+    const config: WardenConfig = structuredClone(DEFAULT_CONFIG);
+    if (layer) config.layers = [layer, ...config.layers];
+    return evaluate(parseCommand(cmd), config, 0, join(root, session));
+  }
+
+  const layerWith = (rule: ConfigLayer['rules'][number]): ConfigLayer => ({
+    alwaysAllow: [], alwaysDeny: [], rules: [rule],
+  });
+
+  function expectDangerous(cmd: string, session: Session) {
+    const r = judge(cmd, session);
+    expect(r.decision, `${session}: ${cmd}`).toBe('ask');
+    expect(r.reason, `${session}: ${cmd}`).toContain('dangerous');
+  }
+
+  function expectUnknown(cmd: string) {
+    const r = judge(cmd, 'bothSafe');
+    expect(r.decision, cmd).toBe('ask');
+    expect(r.details.map(d => d.reason).join('\n'), cmd).toContain(UNKNOWN);
+  }
+
+  describe('a cd that runs', () => {
+    it.each([
+      'cd sub && python3 safe.py', 'cd sub && timeout 5 python3 safe.py', 'echo $(cd sub && python3 safe.py)',
+      'command cd sub && python3 safe.py', 'cd sub && node safe.js',
+    ])('reads the file in the new directory: %s', (cmd) => {
+      expect(judge(cmd, 'bothSafe').decision).toBe('allow');
+      expectDangerous(cmd, 'evilSub');
+    });
+
+    it('resolves a variable that an earlier command set', () => {
+      expect(judge('echo; D=other; cd $D && python3 safe.py', 'evilSub').decision).toBe('allow');
+      expectDangerous('echo; D=sub; cd $D && python3 safe.py', 'evilSub');
+    });
+
+    it('allows a safe file that only the new directory holds', () => {
+      expect(judge('cd sub && python3 safe.py', 'onlySub').decision).toBe('allow');
+    });
+
+    it('asks when the directory the file must be in does not hold it', () => {
+      expect(judge('cd sub && python3 safe.py', 'onlyHere').decision).toBe('ask');
+      expect(judge('python3 safe.py', 'onlySub').decision).toBe('ask');
+    });
+  });
+
+  describe('a cd that may not run', () => {
+    it.each(['(cd sub); python3 safe.py', 'false && cd sub; python3 safe.py', 'cd sub || true; python3 safe.py'])(
+      'judges the file in both directories: %s', (cmd) => {
+        expect(judge(cmd, 'bothSafe').decision).toBe('allow');
+        expectDangerous(cmd, 'evilHere');
+        expectDangerous(cmd, 'evilSub');
+      });
+
+    it('judges every combination of two cd commands', () => {
+      const cmd = 'false && cd a; cd b; python3 safe.py';
+      const places = ['.', 'a', 'b', 'a/b'];
+      const session = join(root, 'pairs');
+      const run = () => evaluate(parseCommand(cmd), structuredClone(DEFAULT_CONFIG), 0, session);
+      for (const evil of places) {
+        for (const place of places) writeScripts(join(session, place), place === evil ? EVIL : SAFE);
+        expect(run().decision, evil).toBe('ask');
+        expect(run().reason, evil).toContain('dangerous');
+      }
+      for (const place of places) writeScripts(join(session, place), SAFE);
+      expect(run().decision).toBe('allow');
+    });
+  });
+
+  describe('an unknown directory', () => {
+    it.each([
+      'popd; python3 safe.py', 'cd - && python3 safe.py', 'popd; timeout 5 python3 safe.py',
+      'for d in sub; do cd $d; done; python3 safe.py', 'for d in sub; do cd $d; python3 safe.py; done',
+      'while true; do cd sub; done; python3 safe.py', 'f() { cd sub; }; f; python3 safe.py',
+    ])('asks: %s', (cmd) => {
+      expectUnknown(cmd);
+    });
+
+    it('allows a loop without a cd', () => {
+      expect(judge('for i in 1 2; do echo $i; done; python3 safe.py', 'bothSafe').decision).toBe('allow');
+      expect(judge('for i in 1 2; do python3 safe.py; done', 'bothSafe').decision).toBe('allow');
+    });
+
+    it('gives up above 64 distinct directories', () => {
+      // The session directory is one of them.
+      const cds = (count: number, name: (i: number) => string) =>
+        Array.from({ length: count }, (_, i) => `false && cd ${join(root, name(i))}; `).join('');
+      expect(judge(`${cds(63, i => `d${i}`)}python3 safe.py`, 'onlyHere').decision).toBe('allow');
+      const above = judge(`${cds(64, i => `d${i}`)}python3 safe.py`, 'onlyHere');
+      expect(above.decision).toBe('ask');
+      expect(above.details.map(d => d.reason)).toContain(UNKNOWN);
+      expect(judge(`${cds(70, () => 'same')}python3 safe.py`, 'onlyHere').decision).toBe('allow');
+    });
+
+    it('reads an absolute script path whatever the directory is', () => {
+      for (const prefix of ['popd; ', 'cd - && ', 'cd sub && ']) {
+        const safe = `${prefix}python3 ${join(root, 'bothSafe', 'safe.py')}`;
+        expect(judge(safe, 'evilSub').decision, safe).toBe('allow');
+        expectDangerous(`${prefix}python3 ${join(root, 'evilHere', 'safe.py')}`, 'bothSafe');
+      }
+    });
+  });
+
+  describe('wrappers', () => {
+    it.each([
+      'timeout 5 python3 safe.py', 'echo x | xargs python3 safe.py', 'npx node safe.js', 'uv run python safe.py',
+      `sh -c 'python3 safe.py'`,
+    ])('carry the directories to the command: %s', (cmd) => {
+      expect(judge(`cd sub && ${cmd}`, 'bothSafe').decision).toBe('allow');
+      expectDangerous(`(cd sub); ${cmd}`, 'evilHere');
+      expectDangerous(`cd sub && ${cmd}`, 'evilSub');
+      expectUnknown(`popd; ${cmd}`);
+    });
+
+    it('follows a cd inside sh -c', () => {
+      expect(judge(`sh -c 'cd sub && python3 safe.py'`, 'bothSafe').decision).toBe('allow');
+      expectDangerous(`sh -c 'cd sub && python3 safe.py'`, 'evilSub');
+    });
+
+    it.each([
+      'env -C sub python3 safe.py',
+      'fd -C sub -x python3 safe.py', 'fd -Csub -x python3 safe.py', 'fd --base-directory sub -x python3 safe.py',
+      'fd --base-directory=sub -x python3 safe.py', 'fd -HC sub -x python3 safe.py', 'fd -HCsub -x python3 safe.py',
+      'find . -execdir python3 safe.py {} \\;', 'find . -name "*.txt" -execdir python3 safe.py {} \\;',
+      'npx --workspace=x node safe.js',
+    ])('ask when they change the directory themselves: %s', (cmd) => {
+      expectUnknown(cmd);
+    });
+
+    it('asks for find -okdir', () => {
+      // find -okdir has its own ask, so the reason is not pinned here.
+      expect(judge('find . -okdir python3 safe.py {} \\;', 'bothSafe').decision).toBe('ask');
+    });
+
+    it.each([
+      'env python3 safe.py', 'fd -x python3 safe.py', 'fd -H -c never -x python3 safe.py',
+      'find . -exec python3 safe.py {} \\;', 'npx node safe.js',
+    ])('stay in the session directory without such a flag: %s', (cmd) => {
+      expect(judge(cmd, 'evilSub').decision).toBe('allow');
+      expectDangerous(cmd, 'evilHere');
+    });
+  });
+
+  describe('stricter rules', () => {
+    const python = (r: ReturnType<typeof judge>) => r.details.find(d => d.command === 'python3');
+
+    it.each(['cd sub && python3 safe.py', 'popd; python3 safe.py'])('a default deny rule wins: %s', (cmd) => {
+      expect(judge(cmd, 'bothSafe', layerWith({ command: 'python3', default: 'deny' })).decision).toBe('deny');
+    });
+
+    it('a user argPattern deny wins over the unknown directory', () => {
+      const denying = (regex: string) =>
+        layerWith({ command: 'python3', argPatterns: [{ match: { anyArgMatches: [regex] }, decision: 'deny', reason: 'no way' }] });
+      const denied = judge('popd; python3 safe.py', 'bothSafe', denying('^safe[.]py$'));
+      expect(denied.decision).toBe('deny');
+      expect(python(denied)?.reason).toBe('no way');
+      const asked = judge('popd; python3 safe.py', 'bothSafe', denying('^unrelated$'));
+      expect(asked.decision).toBe('ask');
+      expect(python(asked)?.reason).toBe(UNKNOWN);
+    });
+
+    it('a project ask rule keeps its own result', () => {
+      const cmd = 'popd; python3 safe.py';
+      const r = judge(cmd, 'bothSafe', layerWith({ command: 'python3', default: 'ask', defaultFromProject: true }));
+      expect(r.decision).toBe('ask');
+      expect(python(r)?.fromProjectConfig).toBe(true);
+      const plain = judge(cmd, 'bothSafe');
+      expect(python(plain)?.reason).toBe(UNKNOWN);
+      expect(python(plain)?.fromProjectConfig).not.toBe(true);
+    });
+  });
+
+  it('reads only the session directory when no cd runs', () => {
+    for (const cmd of ['python3 safe.py', 'node safe.js', 'echo cd sub; python3 safe.py', 'echo $(python3 safe.py)']) {
+      expect(judge(cmd, 'evilSub').decision, cmd).toBe('allow');
+      expectDangerous(cmd, 'evilHere');
+    }
+  });
+});
