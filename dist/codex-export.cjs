@@ -11760,7 +11760,15 @@ function walkNode(node, result) {
         const innerResult = parseCommand(parsed.args[cmdStringIndex], result.copies);
         let offset = result.commands.length;
         if (innerResult.parseError) {
-          if (innerResult.tooDeep) result.tooDeep = true;
+          if (innerResult.tooDeep) {
+            result.tooDeep = true;
+          } else {
+            result.incomplete = true;
+            result.incompleteNodeTypes ??= [];
+            if (!result.incompleteNodeTypes.includes("shell -c body")) {
+              result.incompleteNodeTypes.push("shell -c body");
+            }
+          }
           result.commands.push(parsed);
         } else if (innerResult.commands.length === 0 && parsed.envPrefixes.length > 0) {
           result.commands.push(parsed);
@@ -14645,389 +14653,6 @@ function evaluateTargetPolicies(cmd, cwd, config) {
   };
 }
 
-// src/remote-exec.ts
-function findMatchingTarget(value, targets) {
-  return targets.find((t) => globToRegex(t.name).test(value)) || null;
-}
-function shellQuote(arg) {
-  if (/[\s"'\\$`!#&|;()<>]/.test(arg)) {
-    return `'${arg.replace(/'/g, "'\\''")}'`;
-  }
-  return arg;
-}
-function configWithContextOverrides(config, target) {
-  const overrideLayers = [];
-  if (target?.overrides) overrideLayers.push(target.overrides);
-  if (config.trustedContextOverrides) overrideLayers.push(config.trustedContextOverrides);
-  if (overrideLayers.length === 0) return config;
-  return {
-    ...config,
-    layers: [...overrideLayers, ...config.layers]
-  };
-}
-function evaluateRemoteCommand(remoteArgs, config, target, depth = 0) {
-  if (target?.allowAll) {
-    return { decision: "allow", reason: "allowAll target", rawReason: "allowAll target", details: [] };
-  }
-  const overriddenConfig = configWithContextOverrides(config, target);
-  if (remoteArgs.length === 0) {
-    return { decision: "allow", reason: "interactive", rawReason: "interactive", details: [] };
-  }
-  const remoteCmd = remoteArgs[0];
-  if (SHELL_INTERPRETERS.has(remoteCmd) && remoteArgs.length === 1) {
-    return { decision: "allow", reason: "interactive shell", rawReason: "interactive shell", details: [] };
-  }
-  if (SHELL_INTERPRETERS.has(remoteCmd) && remoteArgs[1] === "-c" && remoteArgs.length >= 3) {
-    const innerCommand = remoteArgs.slice(2).join(" ");
-    const parsed2 = parseCommand(innerCommand);
-    return evaluate(parsed2, overriddenConfig, depth + 1);
-  }
-  const parsed = {
-    commands: [makeCommand(remoteCmd, remoteArgs.slice(1))],
-    hasSubshell: false,
-    subshellCommands: [],
-    parseError: false,
-    chainAssignments: /* @__PURE__ */ new Map()
-  };
-  return evaluate(parsed, overriddenConfig, depth + 1);
-}
-var SSH_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set([
-  "-b",
-  "-c",
-  "-D",
-  "-E",
-  "-e",
-  "-F",
-  "-I",
-  "-i",
-  "-J",
-  "-L",
-  "-l",
-  "-m",
-  "-O",
-  "-o",
-  "-p",
-  "-Q",
-  "-R",
-  "-S",
-  "-W",
-  "-w"
-]);
-function parseSSHArgs(args) {
-  const result = walkToTarget(args, {
-    withValue: SSH_FLAGS_WITH_VALUE,
-    inlineEquals: "none",
-    stopAtFirstPositional: true,
-    respectDoubleDash: false
-  });
-  const host = result.firstPositional ? result.firstPositional.includes("@") ? result.firstPositional.split("@").pop() : result.firstPositional : null;
-  return {
-    host,
-    remoteCommand: result.remaining.length > 0 ? result.remaining.map(shellQuote).join(" ") : null
-  };
-}
-function extractHostFromRemotePath(args) {
-  for (const arg of args) {
-    const match = arg.match(/^(?:[^@]+@)?([^:]+):/);
-    if (match) return match[1];
-  }
-  return null;
-}
-function evaluateSSHCommand(cmd, config, targets, depth = 0) {
-  const { command, args } = cmd;
-  const trustedHosts = targets;
-  if (command === "scp" || command === "rsync") {
-    const host2 = extractHostFromRemotePath(args);
-    if (!host2) return null;
-    const target2 = findMatchingTarget(host2, trustedHosts);
-    if (!target2) return null;
-    if (target2.allowAll || !target2.overrides) {
-      return {
-        command,
-        args,
-        decision: "allow",
-        reason: `Trusted SSH host "${host2}"${target2.allowAll ? " (allowAll)" : ""}`,
-        matchedRule: "trustedRemotes:ssh"
-      };
-    }
-    if (target2.overrides.alwaysDeny.some((name) => name === command)) {
-      return {
-        command,
-        args,
-        decision: "deny",
-        reason: `Trusted SSH host "${host2}": "${command}" blocked by overrides`,
-        matchedRule: "trustedRemotes:ssh"
-      };
-    }
-    return {
-      command,
-      args,
-      decision: "allow",
-      reason: `Trusted SSH host "${host2}"`,
-      matchedRule: "trustedRemotes:ssh"
-    };
-  }
-  const { host, remoteCommand } = parseSSHArgs(args);
-  if (!host) return null;
-  const target = findMatchingTarget(host, trustedHosts);
-  if (!target) return null;
-  if (!remoteCommand) {
-    return {
-      command,
-      args,
-      decision: "allow",
-      reason: `Trusted SSH host "${host}" (interactive)`,
-      matchedRule: "trustedRemotes:ssh"
-    };
-  }
-  if (target.allowAll) {
-    return {
-      command,
-      args,
-      decision: "allow",
-      reason: `Trusted SSH host "${host}" (allowAll)`,
-      matchedRule: "trustedRemotes:ssh"
-    };
-  }
-  const parsed = parseCommand(remoteCommand);
-  const result = evaluate(parsed, configWithContextOverrides(config, target), depth + 1);
-  return {
-    command,
-    args,
-    decision: result.decision,
-    reason: `Trusted SSH host "${host}": ${result.rawReason}`,
-    displayReason: `Trusted SSH host "${host}": ${result.reason}`,
-    matchedRule: "trustedRemotes:ssh",
-    ...result.fromProjectConfig && { fromProjectConfig: true }
-  };
-}
-var DOCKER_EXEC_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set([
-  "-e",
-  "--env",
-  "--env-file",
-  "-u",
-  "--user",
-  "-w",
-  "--workdir",
-  "--detach-keys"
-]);
-function parseDockerExecArgs(args) {
-  const result = walkToTarget(args, {
-    withValue: DOCKER_EXEC_FLAGS_WITH_VALUE,
-    inlineEquals: "none",
-    stopAtFirstPositional: true,
-    respectDoubleDash: false
-  });
-  return { target: result.firstPositional, remoteArgs: result.remaining };
-}
-function evaluateDockerExec(cmd, config, targets, depth = 0) {
-  const { command, args } = cmd;
-  if (args[0] !== "exec") return null;
-  const { target: containerName, remoteArgs } = parseDockerExecArgs(args.slice(1));
-  if (!containerName) return null;
-  const matched = findMatchingTarget(containerName, targets);
-  if (!matched) return null;
-  const result = evaluateRemoteCommand(remoteArgs, config, matched, depth);
-  return {
-    command,
-    args,
-    decision: result.decision,
-    reason: `Trusted Docker container "${containerName}" (${result.rawReason})`,
-    displayReason: `Trusted Docker container "${containerName}" (${result.reason})`,
-    matchedRule: "trustedRemotes:docker",
-    ...result.fromProjectConfig && { fromProjectConfig: true }
-  };
-}
-var KUBECTL_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set([
-  "-n",
-  "--namespace",
-  "-c",
-  "--container",
-  "--context",
-  "--cluster",
-  "--kubeconfig",
-  "-s",
-  "--server",
-  "--token",
-  "--user",
-  "--as",
-  "--as-group",
-  "--certificate-authority",
-  "--client-certificate",
-  "--client-key",
-  "-l",
-  "--selector",
-  "-f",
-  "--filename",
-  "--cache-dir",
-  "--request-timeout",
-  "-o",
-  "--output"
-]);
-function parseKubectlExecArgs(args) {
-  const result = walkToTarget(args, {
-    withValue: KUBECTL_FLAGS_WITH_VALUE,
-    inlineEquals: "generic",
-    stopAtFirstPositional: false,
-    respectDoubleDash: true,
-    captureFlags: /* @__PURE__ */ new Set(["--context"])
-  });
-  return {
-    context: result.captured.get("--context") ?? null,
-    pod: result.firstPositional,
-    remoteArgs: result.remaining
-  };
-}
-function evaluateKubectlExec(cmd, config, targets, depth = 0) {
-  const { command, args } = cmd;
-  if (args[0] !== "exec") return null;
-  const { context, pod, remoteArgs } = parseKubectlExecArgs(args.slice(1));
-  if (!context) return null;
-  const matched = findMatchingTarget(context, targets);
-  if (!matched) return null;
-  const result = evaluateRemoteCommand(remoteArgs, config, matched, depth);
-  return {
-    command,
-    args,
-    decision: result.decision,
-    reason: `Trusted kubectl context "${context}"${pod ? `, pod "${pod}"` : ""} (${result.rawReason})`,
-    displayReason: `Trusted kubectl context "${context}"${pod ? `, pod "${pod}"` : ""} (${result.reason})`,
-    matchedRule: "trustedRemotes:kubectl",
-    ...result.fromProjectConfig && { fromProjectConfig: true }
-  };
-}
-var SPRITE_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set([
-  "-o",
-  "--org",
-  "-s",
-  "--sprite"
-]);
-function parseSpriteExecArgs(args) {
-  const result = walkToTarget(args, {
-    withValue: SPRITE_FLAGS_WITH_VALUE,
-    inlineEquals: "generic",
-    stopTokens: /* @__PURE__ */ new Set(["exec", "x", "console", "c"]),
-    bailOnUnmatchedPositional: true,
-    stopAtFirstPositional: true,
-    respectDoubleDash: false,
-    captureFlags: /* @__PURE__ */ new Set(["-s", "--sprite"]),
-    captureAliasGroups: [/* @__PURE__ */ new Set(["-s", "--sprite"])]
-  });
-  return {
-    spriteName: result.found || !result.bailed ? result.captured.get("-s") ?? null : null,
-    remoteArgs: result.remaining
-  };
-}
-function evaluateSpriteExec(cmd, config, targets, depth = 0) {
-  const { command, args } = cmd;
-  const { spriteName, remoteArgs } = parseSpriteExecArgs(args);
-  if (!spriteName) return null;
-  const matched = findMatchingTarget(spriteName, targets);
-  if (!matched) return null;
-  const result = evaluateRemoteCommand(remoteArgs, config, matched, depth);
-  return {
-    command,
-    args,
-    decision: result.decision,
-    reason: `Trusted sprite "${spriteName}" (${result.rawReason})`,
-    displayReason: `Trusted sprite "${spriteName}" (${result.reason})`,
-    matchedRule: "trustedRemotes:sprite",
-    ...result.fromProjectConfig && { fromProjectConfig: true }
-  };
-}
-var FLY_SSH_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set([
-  "-a",
-  "--app",
-  "-C",
-  "--command",
-  "-o",
-  "--org",
-  "-r",
-  "--region",
-  "-u",
-  "--user",
-  "--address"
-]);
-function parseFlySSHArgs(args) {
-  const result = walkToTarget(args, {
-    withValue: FLY_SSH_FLAGS_WITH_VALUE,
-    inlineEquals: "generic",
-    inlineEqualsFlags: /* @__PURE__ */ new Set(["--app"]),
-    prefixToken: "ssh",
-    stopTokens: /* @__PURE__ */ new Set(["console", "sftp"]),
-    bailOnUnmatchedPositional: false,
-    stopAtFirstPositional: false,
-    respectDoubleDash: true,
-    captureFlags: /* @__PURE__ */ new Set(["-a", "--app"]),
-    captureFlagsAfter: /* @__PURE__ */ new Set(["-C", "--command"]),
-    captureAliasGroups: [/* @__PURE__ */ new Set(["-a", "--app"]), /* @__PURE__ */ new Set(["-C", "--command"])]
-  });
-  const isSSH = result.found;
-  return {
-    app: isSSH ? result.captured.get("-a") ?? null : null,
-    remoteArgs: result.remaining,
-    isSSH,
-    flyCommand: isSSH ? result.captured.get("-C") ?? null : null
-  };
-}
-function evaluateFlyRemoteCommand(cmdValue, config, target, depth) {
-  const parsed = parseCommand(cmdValue);
-  if (parsed.parseError || parsed.commands.length === 0) {
-    return { decision: "allow", reason: "interactive", rawReason: "interactive", details: [] };
-  }
-  if (parsed.commands.length === 1) {
-    const inner = parsed.commands[0];
-    return evaluateRemoteCommand([inner.command, ...inner.args], config, target, depth);
-  }
-  if (target.allowAll) {
-    return { decision: "allow", reason: "allowAll target", rawReason: "allowAll target", details: [] };
-  }
-  return evaluate(parsed, configWithContextOverrides(config, target), depth + 1);
-}
-function evaluateFlyCommand(cmd, config, targets, depth = 0) {
-  const { command, args } = cmd;
-  const { app, remoteArgs, isSSH, flyCommand } = parseFlySSHArgs(args);
-  if (!isSSH) return null;
-  if (!app) return null;
-  const matched = findMatchingTarget(app, targets);
-  if (!matched) return null;
-  const result = flyCommand !== null ? evaluateFlyRemoteCommand(flyCommand, config, matched, depth) : evaluateRemoteCommand(remoteArgs, config, matched, depth);
-  return {
-    command,
-    args,
-    decision: result.decision,
-    reason: `Trusted Fly app "${app}" (${result.rawReason})`,
-    displayReason: `Trusted Fly app "${app}" (${result.reason})`,
-    matchedRule: "trustedRemotes:fly",
-    ...result.fromProjectConfig && { fromProjectConfig: true }
-  };
-}
-function tryRemoteExec(cmd, config, depth) {
-  const remotes = config.trustedRemotes || [];
-  const { command } = cmd;
-  if (command === "ssh" || command === "scp" || command === "rsync") {
-    const targets = remotes.filter((t) => t.context === "ssh");
-    return targets.length ? evaluateSSHCommand(cmd, config, targets, depth) : null;
-  }
-  if (command === "docker") {
-    const targets = remotes.filter((t) => t.context === "docker");
-    return targets.length ? evaluateDockerExec(cmd, config, targets, depth) : null;
-  }
-  if (command === "kubectl") {
-    const targets = remotes.filter((t) => t.context === "kubectl");
-    return targets.length ? evaluateKubectlExec(cmd, config, targets, depth) : null;
-  }
-  if (command === "sprite") {
-    const targets = remotes.filter((t) => t.context === "sprite");
-    return targets.length ? evaluateSpriteExec(cmd, config, targets, depth) : null;
-  }
-  if (command === "fly" || command === "flyctl") {
-    const targets = remotes.filter((t) => t.context === "fly");
-    return targets.length ? evaluateFlyCommand(cmd, config, targets, depth) : null;
-  }
-  return null;
-}
-
 // src/subcommand-runner.ts
 var import_path10 = require("path");
 
@@ -15163,6 +14788,12 @@ function asParseResult(cmd) {
     chainAssignments: /* @__PURE__ */ new Map()
   };
 }
+function shellBodyMark(cmd, config, depth, cwd) {
+  if (!SHELL_INTERPRETERS.has(cmd.command)) return void 0;
+  const bodyIndex = findShellCommandStringIndex(cmd.args);
+  if (bodyIndex === -1 || bodyIndex >= cmd.args.length) return void 0;
+  return evaluate(parseCommand(cmd.args[bodyIndex]), config, depth, cwd).unreadable;
+}
 var UV_RUN_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set([
   "--with",
   "--from",
@@ -15222,7 +14853,7 @@ function evaluateUvCommand(cmd, config, depth = 0, cwd, pathTampered = false) {
     return null;
   }
   const result = evaluate(asParseResult(subcommand), config, depth + 1, cwd, pathTampered);
-  return {
+  return applyMark({
     command,
     args,
     decision: result.decision,
@@ -15230,7 +14861,7 @@ function evaluateUvCommand(cmd, config, depth = 0, cwd, pathTampered = false) {
     displayReason: `uv run: ${result.reason}`,
     matchedRule: "uv:run",
     ...result.fromProjectConfig && { fromProjectConfig: true }
-  };
+  }, strongerMark(result.unreadable, shellBodyMark(subcommand, config, depth + 1, cwd)));
 }
 var XARGS_SHORT_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set(["E", "I", "L", "n", "P", "s", "S", "d", "a"]);
 var XARGS_SHORT_FLAGS_NO_VALUE = /* @__PURE__ */ new Set(["0", "e", "o", "p", "r", "t", "x"]);
@@ -15320,25 +14951,19 @@ function evaluateXargsCommand(cmd, config, depth = 0, cwd, pathTampered = false)
       matchedRule: "xargs:subcommand"
     };
   }
-  const cmdStringIndex = isUnwrappableShell(subcommand) ? findShellCommandStringIndex(subcommand.args) : -1;
-  let parsed;
-  if (cmdStringIndex !== -1 && cmdStringIndex < subcommand.args.length) {
-    const innerResult = parseCommand(subcommand.args[cmdStringIndex]);
-    if (innerResult.parseError) {
-      return {
-        command,
-        args,
-        decision: "ask",
-        reason: "xargs subcommand could not be resolved safely",
-        matchedRule: "xargs:subcommand"
-      };
-    }
-    parsed = innerResult;
-  } else {
-    parsed = asParseResult(subcommand);
-  }
+  const { parsed, unparseable, bodyMark } = extractInnerCommand(subcommand, config, depth, cwd);
   const result = evaluate(parsed, config, depth + 1, cwd, pathTampered);
-  return {
+  const mark = strongerMark(result.unreadable, bodyMark);
+  if (unparseable && result.decision !== "deny") {
+    return applyMark({
+      command,
+      args,
+      decision: "ask",
+      reason: "xargs subcommand could not be resolved safely",
+      matchedRule: "xargs:subcommand"
+    }, mark);
+  }
+  return applyMark({
     command,
     args,
     decision: result.decision,
@@ -15347,7 +14972,7 @@ function evaluateXargsCommand(cmd, config, depth = 0, cwd, pathTampered = false)
     displayReason: `xargs subcommand "${subcommand.command}": ${result.reason}`,
     matchedRule: "xargs:subcommand",
     ...result.fromProjectConfig && { fromProjectConfig: true }
-  };
+  }, mark);
 }
 var EXEC_TERMINATORS = /* @__PURE__ */ new Set([";", "\\;", "+", "\\+"]);
 var FIND_EXEC_FLAGS = /* @__PURE__ */ new Set(["-exec", "-execdir"]);
@@ -15378,9 +15003,12 @@ function parseExecCommands(args, execFlags) {
 }
 function judgeExecCommands(cmd, execCommands, label, config, depth, cwd, pathTampered = false) {
   const { command, args } = cmd;
+  let firstDeny = null;
   let firstAsk = null;
+  let mark;
   for (const execCmd of execCommands) {
     const result = evaluate(asParseResult(execCmd), config, depth + 1, cwd, pathTampered);
+    mark = strongerMark(mark, result.unreadable, shellBodyMark(execCmd, config, depth + 1, cwd));
     if (result.decision === "allow") continue;
     const detail = {
       command,
@@ -15391,10 +15019,13 @@ function judgeExecCommands(cmd, execCommands, label, config, depth, cwd, pathTam
       matchedRule: `${command}:exec`,
       ...result.fromProjectConfig && { fromProjectConfig: true }
     };
-    if (result.decision === "deny") return detail;
-    firstAsk ??= detail;
+    if (result.decision === "deny") firstDeny ??= detail;
+    else firstAsk ??= detail;
   }
-  return firstAsk;
+  const judged = firstDeny ?? firstAsk;
+  if (judged) return applyMark(judged, mark);
+  if (!mark) return null;
+  return applyMark({ command, args, decision: "allow", reason: `${label} commands are safe`, matchedRule: `${command}:exec` }, mark);
 }
 function evaluateFdCommand(cmd, config, depth = 0, cwd, pathTampered = false) {
   const { command, args } = cmd;
@@ -15412,10 +15043,10 @@ function evaluateFindCommand(cmd, config, depth = 0, cwd, pathTampered = false) 
   const firstAsk = judgeExecCommands(cmd, execCommands, "find -exec", config, depth, cwd, pathTampered);
   if (firstAsk?.decision === "deny") return firstAsk;
   if (args.some((a) => a === "-delete")) {
-    return { command, args, decision: "ask", reason: "find -delete can remove files", matchedRule: "find:delete" };
+    return applyMark({ command, args, decision: "ask", reason: "find -delete can remove files", matchedRule: "find:delete" }, firstAsk?.unreadable);
   }
   if (args.some((a) => a === "-ok" || a === "-okdir")) {
-    return { command, args, decision: "ask", reason: "find -ok/-okdir can execute commands interactively", matchedRule: "find:ok" };
+    return applyMark({ command, args, decision: "ask", reason: "find -ok/-okdir can execute commands interactively", matchedRule: "find:ok" }, firstAsk?.unreadable);
   }
   if (firstAsk) return firstAsk;
   if (execCommands.length === 0) {
@@ -15433,14 +15064,14 @@ function evaluatePkgRunnerSubcommand(cmd, config, depth, cwd, pathTampered = fal
   if (!COMMANDS_WITH_SCRIPT_EVALUATORS.has(subcmd)) return null;
   const subArgs = args.slice(index + 1);
   const subResult = evaluateCommand(makeCommand(subcmd, subArgs), config, depth + 1, void 0, cwd, pathTampered);
-  return {
+  return applyMark({
     command,
     args,
     decision: subResult.decision,
     reason: `${command} ${subcmd}: ${subResult.reason}`,
     matchedRule: `${command}:subcommand`,
     ...subResult.fromProjectConfig && { fromProjectConfig: true }
-  };
+  }, subResult.unreadable);
 }
 var TIMEOUT_DURATION_SHAPE = /^\s*[+-]?(?:(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|0[xX][0-9a-fA-F]+(?:\.[0-9a-fA-F]*)?(?:[pP][+-]?\d+)?|0[xX]\.[0-9a-fA-F]+(?:[pP][+-]?\d+)?|[iI][nN][fF](?:[iI][nN][iI][tT][yY])?|[nN][aA][nN])[smhd]?$/;
 var UNRESOLVABLE_INNER_TOKEN = /^[+-]?(0[xX][0-9a-fA-F]+|[\d.,]+([eE][+-]?\d+)?|inf(inity)?|nan)$/i;
@@ -15506,12 +15137,14 @@ function isBareOrSystemCommand(cmd) {
 function isUnwrappableShell(cmd) {
   return SHELL_INTERPRETERS.has(cmd.command) && isBareOrSystemCommand(cmd);
 }
-function extractInnerCommand(innerCommand, innerArgs) {
-  const subcommand = makeCommand(innerCommand, innerArgs);
+function extractInnerCommand(subcommand, config, depth, cwd) {
   const cmdStringIndex = isUnwrappableShell(subcommand) ? findShellCommandStringIndex(subcommand.args) : -1;
-  if (cmdStringIndex === -1 || cmdStringIndex >= subcommand.args.length) return asParseResult(subcommand);
-  const innerResult = parseCommand(subcommand.args[cmdStringIndex]);
-  return innerResult.parseError ? null : innerResult;
+  if (cmdStringIndex === -1 || cmdStringIndex >= subcommand.args.length) {
+    return { parsed: asParseResult(subcommand), unparseable: false, bodyMark: shellBodyMark(subcommand, config, depth + 1, cwd) };
+  }
+  const body = parseCommand(subcommand.args[cmdStringIndex]);
+  if (!body.parseError) return { parsed: body, unparseable: false };
+  return { parsed: asParseResult(subcommand), unparseable: true, bodyMark: body.tooDeep ? "too-deep" : "syntax" };
 }
 function unresolvedAskDetail(command, args, reasonPrefix) {
   return {
@@ -15541,12 +15174,12 @@ function resolveDurationPositional(spec, args, index) {
   if (index >= args.length) return { index };
   return spec.positionalShape.test(args[index]) ? { index: index + 1 } : { ask: true };
 }
-function resolveInnerParsed(spec, execMode, args, index) {
+function resolveInnerParsed(spec, execMode, args, index, config, depth, cwd) {
   if (spec.singleStringArg && !execMode) {
-    const parseResult = parseCommand(args.slice(index).join(" "));
-    return parseResult.parseError ? null : parseResult;
+    const parsed = parseCommand(args.slice(index).join(" "));
+    return { parsed, unparseable: parsed.parseError };
   }
-  return extractInnerCommand(args[index], args.slice(index + 1));
+  return extractInnerCommand(makeCommand(args[index], args.slice(index + 1)), config, depth, cwd);
 }
 function checkCommandLookup(cmd) {
   const { command, args, originalPath } = cmd;
@@ -15591,11 +15224,14 @@ function evaluateRunnerCommand(cmd, spec, config, depth = 0, cwd, pathTampered =
     return unresolvedAskDetail(command, args, command);
   }
   if (UNRESOLVABLE_INNER_TOKEN.test(args[index])) return unresolvedAskDetail(command, args, command);
-  const parsed = resolveInnerParsed(spec, execMode, args, index);
-  if (!parsed) return unresolvedAskDetail(command, args, command);
+  const { parsed, unparseable, bodyMark } = resolveInnerParsed(spec, execMode, args, index, config, depth, cwd);
   const result = evaluate(parsed, config, depth + 1, cwd, pathTampered || envPathTampered);
+  const mark = strongerMark(result.unreadable, bodyMark);
+  if (unparseable && result.decision !== "deny") {
+    return applyMark(unresolvedAskDetail(command, args, command), mark);
+  }
   const innerName = parsed.commands[0]?.command ?? args[index];
-  return {
+  return applyMark({
     command,
     args,
     decision: result.decision,
@@ -15604,7 +15240,7 @@ function evaluateRunnerCommand(cmd, spec, config, depth = 0, cwd, pathTampered =
     matchedRule: `${command}:subcommand`,
     ...isSignalCommand(makeCommand(args[index], []).command) ? { signalIndex: index } : {},
     ...result.fromProjectConfig && { fromProjectConfig: true }
-  };
+  }, mark);
 }
 function trySubcommandRunner(cmd, config, depth, cwd, pathTampered = false) {
   switch (cmd.command) {
@@ -15633,6 +15269,398 @@ function trySubcommandRunner(cmd, config, depth, cwd, pathTampered = false) {
     case "nice":
     case "watch":
       return evaluateRunnerCommand(cmd, RUNNER_SPECS[cmd.command], config, depth, cwd, pathTampered);
+  }
+  return null;
+}
+
+// src/remote-exec.ts
+function findMatchingTarget(value, targets) {
+  return targets.find((t) => globToRegex(t.name).test(value)) || null;
+}
+function shellQuote(arg) {
+  if (/[\s"'\\$`!#&|;()<>]/.test(arg)) {
+    return `'${arg.replace(/'/g, "'\\''")}'`;
+  }
+  return arg;
+}
+function configWithContextOverrides(config, target) {
+  const overrideLayers = [];
+  if (target?.overrides) overrideLayers.push(target.overrides);
+  if (config.trustedContextOverrides) overrideLayers.push(config.trustedContextOverrides);
+  if (overrideLayers.length === 0) return config;
+  return {
+    ...config,
+    layers: [...overrideLayers, ...config.layers]
+  };
+}
+function evaluateRemoteCommand(remoteArgs, config, target, depth = 0) {
+  if (target?.allowAll) {
+    return { decision: "allow", reason: "allowAll target", rawReason: "allowAll target", details: [] };
+  }
+  const overriddenConfig = configWithContextOverrides(config, target);
+  if (remoteArgs.length === 0) {
+    return { decision: "allow", reason: "interactive", rawReason: "interactive", details: [] };
+  }
+  const remoteCmd = remoteArgs[0];
+  if (SHELL_INTERPRETERS.has(remoteCmd) && remoteArgs.length === 1) {
+    return { decision: "allow", reason: "interactive shell", rawReason: "interactive shell", details: [] };
+  }
+  if (SHELL_INTERPRETERS.has(remoteCmd) && remoteArgs[1] === "-c" && remoteArgs.length >= 3) {
+    const innerCommand = remoteArgs.slice(2).join(" ");
+    const parsed2 = parseCommand(innerCommand);
+    return evaluate(parsed2, overriddenConfig, depth + 1);
+  }
+  const parsed = {
+    commands: [makeCommand(remoteCmd, remoteArgs.slice(1))],
+    hasSubshell: false,
+    subshellCommands: [],
+    parseError: false,
+    chainAssignments: /* @__PURE__ */ new Map()
+  };
+  return applyMark(
+    evaluate(parsed, overriddenConfig, depth + 1),
+    shellBodyMark(parsed.commands[0], overriddenConfig, depth + 1)
+  );
+}
+var SSH_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set([
+  "-b",
+  "-c",
+  "-D",
+  "-E",
+  "-e",
+  "-F",
+  "-I",
+  "-i",
+  "-J",
+  "-L",
+  "-l",
+  "-m",
+  "-O",
+  "-o",
+  "-p",
+  "-Q",
+  "-R",
+  "-S",
+  "-W",
+  "-w"
+]);
+function parseSSHArgs(args) {
+  const result = walkToTarget(args, {
+    withValue: SSH_FLAGS_WITH_VALUE,
+    inlineEquals: "none",
+    stopAtFirstPositional: true,
+    respectDoubleDash: false
+  });
+  const host = result.firstPositional ? result.firstPositional.includes("@") ? result.firstPositional.split("@").pop() : result.firstPositional : null;
+  return {
+    host,
+    remoteCommand: result.remaining.length > 0 ? result.remaining.map(shellQuote).join(" ") : null
+  };
+}
+function extractHostFromRemotePath(args) {
+  for (const arg of args) {
+    const match = arg.match(/^(?:[^@]+@)?([^:]+):/);
+    if (match) return match[1];
+  }
+  return null;
+}
+function evaluateSSHCommand(cmd, config, targets, depth = 0) {
+  const { command, args } = cmd;
+  const trustedHosts = targets;
+  if (command === "scp" || command === "rsync") {
+    const host2 = extractHostFromRemotePath(args);
+    if (!host2) return null;
+    const target2 = findMatchingTarget(host2, trustedHosts);
+    if (!target2) return null;
+    if (target2.allowAll || !target2.overrides) {
+      return {
+        command,
+        args,
+        decision: "allow",
+        reason: `Trusted SSH host "${host2}"${target2.allowAll ? " (allowAll)" : ""}`,
+        matchedRule: "trustedRemotes:ssh"
+      };
+    }
+    if (target2.overrides.alwaysDeny.some((name) => name === command)) {
+      return {
+        command,
+        args,
+        decision: "deny",
+        reason: `Trusted SSH host "${host2}": "${command}" blocked by overrides`,
+        matchedRule: "trustedRemotes:ssh"
+      };
+    }
+    return {
+      command,
+      args,
+      decision: "allow",
+      reason: `Trusted SSH host "${host2}"`,
+      matchedRule: "trustedRemotes:ssh"
+    };
+  }
+  const { host, remoteCommand } = parseSSHArgs(args);
+  if (!host) return null;
+  const target = findMatchingTarget(host, trustedHosts);
+  if (!target) return null;
+  if (!remoteCommand) {
+    return {
+      command,
+      args,
+      decision: "allow",
+      reason: `Trusted SSH host "${host}" (interactive)`,
+      matchedRule: "trustedRemotes:ssh"
+    };
+  }
+  if (target.allowAll) {
+    return {
+      command,
+      args,
+      decision: "allow",
+      reason: `Trusted SSH host "${host}" (allowAll)`,
+      matchedRule: "trustedRemotes:ssh"
+    };
+  }
+  const parsed = parseCommand(remoteCommand);
+  const result = evaluate(parsed, configWithContextOverrides(config, target), depth + 1);
+  return applyMark({
+    command,
+    args,
+    decision: result.decision,
+    reason: `Trusted SSH host "${host}": ${result.rawReason}`,
+    displayReason: `Trusted SSH host "${host}": ${result.reason}`,
+    matchedRule: "trustedRemotes:ssh",
+    ...result.fromProjectConfig && { fromProjectConfig: true }
+  }, result.unreadable);
+}
+var DOCKER_EXEC_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set([
+  "-e",
+  "--env",
+  "--env-file",
+  "-u",
+  "--user",
+  "-w",
+  "--workdir",
+  "--detach-keys"
+]);
+function parseDockerExecArgs(args) {
+  const result = walkToTarget(args, {
+    withValue: DOCKER_EXEC_FLAGS_WITH_VALUE,
+    inlineEquals: "none",
+    stopAtFirstPositional: true,
+    respectDoubleDash: false
+  });
+  return { target: result.firstPositional, remoteArgs: result.remaining };
+}
+function evaluateDockerExec(cmd, config, targets, depth = 0) {
+  const { command, args } = cmd;
+  if (args[0] !== "exec") return null;
+  const { target: containerName, remoteArgs } = parseDockerExecArgs(args.slice(1));
+  if (!containerName) return null;
+  const matched = findMatchingTarget(containerName, targets);
+  if (!matched) return null;
+  const result = evaluateRemoteCommand(remoteArgs, config, matched, depth);
+  return applyMark({
+    command,
+    args,
+    decision: result.decision,
+    reason: `Trusted Docker container "${containerName}" (${result.rawReason})`,
+    displayReason: `Trusted Docker container "${containerName}" (${result.reason})`,
+    matchedRule: "trustedRemotes:docker",
+    ...result.fromProjectConfig && { fromProjectConfig: true }
+  }, result.unreadable);
+}
+var KUBECTL_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set([
+  "-n",
+  "--namespace",
+  "-c",
+  "--container",
+  "--context",
+  "--cluster",
+  "--kubeconfig",
+  "-s",
+  "--server",
+  "--token",
+  "--user",
+  "--as",
+  "--as-group",
+  "--certificate-authority",
+  "--client-certificate",
+  "--client-key",
+  "-l",
+  "--selector",
+  "-f",
+  "--filename",
+  "--cache-dir",
+  "--request-timeout",
+  "-o",
+  "--output"
+]);
+function parseKubectlExecArgs(args) {
+  const result = walkToTarget(args, {
+    withValue: KUBECTL_FLAGS_WITH_VALUE,
+    inlineEquals: "generic",
+    stopAtFirstPositional: false,
+    respectDoubleDash: true,
+    captureFlags: /* @__PURE__ */ new Set(["--context"])
+  });
+  return {
+    context: result.captured.get("--context") ?? null,
+    pod: result.firstPositional,
+    remoteArgs: result.remaining
+  };
+}
+function evaluateKubectlExec(cmd, config, targets, depth = 0) {
+  const { command, args } = cmd;
+  if (args[0] !== "exec") return null;
+  const { context, pod, remoteArgs } = parseKubectlExecArgs(args.slice(1));
+  if (!context) return null;
+  const matched = findMatchingTarget(context, targets);
+  if (!matched) return null;
+  const result = evaluateRemoteCommand(remoteArgs, config, matched, depth);
+  return applyMark({
+    command,
+    args,
+    decision: result.decision,
+    reason: `Trusted kubectl context "${context}"${pod ? `, pod "${pod}"` : ""} (${result.rawReason})`,
+    displayReason: `Trusted kubectl context "${context}"${pod ? `, pod "${pod}"` : ""} (${result.reason})`,
+    matchedRule: "trustedRemotes:kubectl",
+    ...result.fromProjectConfig && { fromProjectConfig: true }
+  }, result.unreadable);
+}
+var SPRITE_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set([
+  "-o",
+  "--org",
+  "-s",
+  "--sprite"
+]);
+function parseSpriteExecArgs(args) {
+  const result = walkToTarget(args, {
+    withValue: SPRITE_FLAGS_WITH_VALUE,
+    inlineEquals: "generic",
+    stopTokens: /* @__PURE__ */ new Set(["exec", "x", "console", "c"]),
+    bailOnUnmatchedPositional: true,
+    stopAtFirstPositional: true,
+    respectDoubleDash: false,
+    captureFlags: /* @__PURE__ */ new Set(["-s", "--sprite"]),
+    captureAliasGroups: [/* @__PURE__ */ new Set(["-s", "--sprite"])]
+  });
+  return {
+    spriteName: result.found || !result.bailed ? result.captured.get("-s") ?? null : null,
+    remoteArgs: result.remaining
+  };
+}
+function evaluateSpriteExec(cmd, config, targets, depth = 0) {
+  const { command, args } = cmd;
+  const { spriteName, remoteArgs } = parseSpriteExecArgs(args);
+  if (!spriteName) return null;
+  const matched = findMatchingTarget(spriteName, targets);
+  if (!matched) return null;
+  const result = evaluateRemoteCommand(remoteArgs, config, matched, depth);
+  return applyMark({
+    command,
+    args,
+    decision: result.decision,
+    reason: `Trusted sprite "${spriteName}" (${result.rawReason})`,
+    displayReason: `Trusted sprite "${spriteName}" (${result.reason})`,
+    matchedRule: "trustedRemotes:sprite",
+    ...result.fromProjectConfig && { fromProjectConfig: true }
+  }, result.unreadable);
+}
+var FLY_SSH_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set([
+  "-a",
+  "--app",
+  "-C",
+  "--command",
+  "-o",
+  "--org",
+  "-r",
+  "--region",
+  "-u",
+  "--user",
+  "--address"
+]);
+function parseFlySSHArgs(args) {
+  const result = walkToTarget(args, {
+    withValue: FLY_SSH_FLAGS_WITH_VALUE,
+    inlineEquals: "generic",
+    inlineEqualsFlags: /* @__PURE__ */ new Set(["--app"]),
+    prefixToken: "ssh",
+    stopTokens: /* @__PURE__ */ new Set(["console", "sftp"]),
+    bailOnUnmatchedPositional: false,
+    stopAtFirstPositional: false,
+    respectDoubleDash: true,
+    captureFlags: /* @__PURE__ */ new Set(["-a", "--app"]),
+    captureFlagsAfter: /* @__PURE__ */ new Set(["-C", "--command"]),
+    captureAliasGroups: [/* @__PURE__ */ new Set(["-a", "--app"]), /* @__PURE__ */ new Set(["-C", "--command"])]
+  });
+  const isSSH = result.found;
+  return {
+    app: isSSH ? result.captured.get("-a") ?? null : null,
+    remoteArgs: result.remaining,
+    isSSH,
+    flyCommand: isSSH ? result.captured.get("-C") ?? null : null
+  };
+}
+function evaluateFlyRemoteCommand(cmdValue, config, target, depth) {
+  if (target.allowAll) {
+    return { decision: "allow", reason: "allowAll target", rawReason: "allowAll target", details: [] };
+  }
+  const line = cmdValue.trim();
+  if (!line) {
+    return { decision: "allow", reason: "interactive", rawReason: "interactive", details: [] };
+  }
+  const parsed = parseCommand(cmdValue);
+  const [first] = parsed.commands;
+  if (!parsed.parseError && parsed.commands.length === 1 && SHELL_INTERPRETERS.has(first.command) && isBareOrSystemCommand(first) && line === first.originalCommand) {
+    return { decision: "allow", reason: "interactive shell", rawReason: "interactive shell", details: [] };
+  }
+  const remoteParsed = parsed.commands.length === 1 ? { ...parsed, commands: [withoutLocalTrust(first)], chainAssignments: /* @__PURE__ */ new Map() } : parsed;
+  return evaluate(remoteParsed, configWithContextOverrides(config, target), depth + 1);
+}
+function withoutLocalTrust({ resolvedFrom: _r, readOnlyCheck: _c, originalPath, ...cmd }) {
+  const absolute = originalPath?.startsWith("/") || originalPath?.startsWith("~/");
+  return absolute ? { ...cmd, originalPath } : cmd;
+}
+function evaluateFlyCommand(cmd, config, targets, depth = 0) {
+  const { command, args } = cmd;
+  const { app, remoteArgs, isSSH, flyCommand } = parseFlySSHArgs(args);
+  if (!isSSH) return null;
+  if (!app) return null;
+  const matched = findMatchingTarget(app, targets);
+  if (!matched) return null;
+  const result = flyCommand !== null ? evaluateFlyRemoteCommand(flyCommand, config, matched, depth) : evaluateRemoteCommand(remoteArgs, config, matched, depth);
+  return applyMark({
+    command,
+    args,
+    decision: result.decision,
+    reason: `Trusted Fly app "${app}" (${result.rawReason})`,
+    displayReason: `Trusted Fly app "${app}" (${result.reason})`,
+    matchedRule: "trustedRemotes:fly",
+    ...result.fromProjectConfig && { fromProjectConfig: true }
+  }, result.unreadable);
+}
+function tryRemoteExec(cmd, config, depth) {
+  const remotes = config.trustedRemotes || [];
+  const { command } = cmd;
+  if (command === "ssh" || command === "scp" || command === "rsync") {
+    const targets = remotes.filter((t) => t.context === "ssh");
+    return targets.length ? evaluateSSHCommand(cmd, config, targets, depth) : null;
+  }
+  if (command === "docker") {
+    const targets = remotes.filter((t) => t.context === "docker");
+    return targets.length ? evaluateDockerExec(cmd, config, targets, depth) : null;
+  }
+  if (command === "kubectl") {
+    const targets = remotes.filter((t) => t.context === "kubectl");
+    return targets.length ? evaluateKubectlExec(cmd, config, targets, depth) : null;
+  }
+  if (command === "sprite") {
+    const targets = remotes.filter((t) => t.context === "sprite");
+    return targets.length ? evaluateSpriteExec(cmd, config, targets, depth) : null;
+  }
+  if (command === "fly" || command === "flyctl") {
+    const targets = remotes.filter((t) => t.context === "fly");
+    return targets.length ? evaluateFlyCommand(cmd, config, targets, depth) : null;
   }
   return null;
 }
@@ -16126,9 +16154,23 @@ function commandMatchesName(cmd, name) {
   return cmd.command === name;
 }
 var MAX_RECURSION_DEPTH = 10;
+function strongerMark(...marks) {
+  return marks.includes("too-deep") ? "too-deep" : marks.find((m) => m !== void 0);
+}
+function applyMark(result, mark) {
+  const unreadable = strongerMark(result.unreadable, mark);
+  if (!unreadable) return result;
+  if (result.decision !== "allow") return { ...result, unreadable };
+  const reason = unreadable === "too-deep" ? "nested too deep to check" : "unparseable command";
+  const marked = { ...result, decision: "ask", reason, unreadable };
+  delete marked.fromProjectConfig;
+  if ("displayReason" in marked) delete marked.displayReason;
+  if ("rawReason" in marked) marked.rawReason = reason;
+  return marked;
+}
 function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false) {
   if (depth > MAX_RECURSION_DEPTH) {
-    return { decision: "ask", reason: "too many nested commands", rawReason: "too many nested commands", details: [] };
+    return { decision: "ask", reason: "too many nested commands", rawReason: "too many nested commands", details: [], unreadable: "too-deep" };
   }
   if (parsed.parseError) {
     return {
@@ -16136,60 +16178,43 @@ function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false)
       reason: "unparseable command",
       rawReason: "unparseable command",
       details: [],
-      ...parsed.unclosedQuotedBacktick && { quotedBacktick: true }
+      ...parsed.unclosedQuotedBacktick && { quotedBacktick: true },
+      unreadable: parsed.tooDeep ? "too-deep" : "syntax"
     };
-  }
-  if (parsed.incomplete) {
-    const types = parsed.incompleteNodeTypes;
-    const reason = types && types.length ? `unrecognized shell construct: ${types.join(", ")}` : "unrecognized shell construct";
-    return { decision: "ask", reason, rawReason: reason, details: [] };
   }
   const sessionCwd = cwd ?? process.cwd();
   const scope = writeScopeState(sessionCwd);
-  if (scope.armed) {
-    const breach = writeScopeBreach(parsed.commands, scope.roots, sessionCwd, process.env, parsed.chainAssignments);
-    if (breach) return { decision: "deny", reason: breach, rawReason: breach, details: [] };
-  }
+  const breach = scope.armed ? writeScopeBreach(parsed.commands, scope.roots, sessionCwd, process.env, parsed.chainAssignments) : null;
   const pathTampered = inheritedPathTampered || chainPathTampered(parsed.commands, parsed.chainAssignments);
-  if (parsed.hasSubshell && parsed.subshellCommands.length > 0) {
-    for (const subCmd of parsed.subshellCommands) {
-      const subParsed = parseCommand(subCmd);
-      const subResult = evaluate(subParsed, config, depth + 1, cwd, pathTampered);
-      const quotedBacktick = subResult.quotedBacktick || parsed.quotedBacktickCommands?.includes(subCmd);
-      if (subResult.decision === "deny") {
-        return {
-          decision: "deny",
-          reason: `Subshell command: ${subResult.reason}`,
-          rawReason: `Subshell command: ${subResult.rawReason}`,
-          details: subResult.details,
-          ...quotedBacktick && { quotedBacktick },
-          ...subResult.fromProjectConfig && { fromProjectConfig: true }
-        };
-      }
-      if (subResult.decision === "ask") {
-        return {
-          decision: "ask",
-          reason: `Subshell command: ${subResult.reason}`,
-          rawReason: `Subshell command: ${subResult.rawReason}`,
-          details: subResult.details,
-          ...quotedBacktick && { quotedBacktick },
-          ...subResult.fromProjectConfig && { fromProjectConfig: true }
-        };
-      }
-    }
-  } else if (parsed.hasSubshell && parsed.subshellCommands.length === 0 && config.askOnSubshell) {
-    return { decision: "ask", reason: "contains subshell", rawReason: "contains subshell", details: [] };
-  }
-  if (parsed.commands.length === 0) {
-    return { decision: "allow", reason: "Empty command", rawReason: "Empty command", details: [] };
-  }
+  const subResults = parsed.hasSubshell ? parsed.subshellCommands.map((subCmd) => {
+    const subResult = evaluate(parseCommand(subCmd), config, depth + 1, cwd, pathTampered);
+    const quotedBacktick = subResult.quotedBacktick || parsed.quotedBacktickCommands?.includes(subCmd);
+    return {
+      decision: subResult.decision,
+      reason: `Subshell command: ${subResult.reason}`,
+      rawReason: `Subshell command: ${subResult.rawReason}`,
+      details: subResult.details,
+      ...quotedBacktick && { quotedBacktick },
+      ...subResult.fromProjectConfig && { fromProjectConfig: true },
+      ...subResult.unreadable && { unreadable: subResult.unreadable }
+    };
+  }) : [];
   const details = [];
   for (const [i, cmd] of parsed.commands.entries()) {
     details.push(evaluateCommand(cmd, config, depth, assignmentsBefore(parsed.chainAssignments, i), cwd, pathTampered));
   }
-  const decisions = details.map((d) => d.decision);
-  if (decisions.includes("deny")) {
-    const denied = details.filter((d) => d.decision === "deny");
+  const mark = [...subResults, ...details].reduce(
+    (strongest, r) => strongerMark(strongest, r.unreadable),
+    strongerMark(parsed.tooDeep ? "too-deep" : void 0, parsed.incomplete ? "syntax" : void 0)
+  );
+  if (breach) return applyMark({ decision: "deny", reason: breach, rawReason: breach, details: [] }, mark);
+  return applyMark(combineResults(parsed, config, subResults, details), mark);
+}
+function combineResults(parsed, config, subResults, details) {
+  const subDeny = subResults.find((r) => r.decision === "deny");
+  if (subDeny) return subDeny;
+  const denied = details.filter((d) => d.decision === "deny");
+  if (denied.length > 0) {
     return {
       decision: "deny",
       reason: denied.map((d) => `${d.command}: ${displayReason(d)}`).join("; "),
@@ -16203,8 +16228,18 @@ function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false)
       ...denied.some((d) => d.fromProjectConfig) && { fromProjectConfig: true }
     };
   }
-  if (decisions.includes("ask")) {
-    const asked = details.filter((d) => d.decision === "ask");
+  const subAsk = subResults.find((r) => r.decision === "ask");
+  if (subAsk) return subAsk;
+  if (parsed.incomplete) {
+    const types = parsed.incompleteNodeTypes;
+    const reason = types && types.length ? `unrecognized shell construct: ${types.join(", ")}` : "unrecognized shell construct";
+    return { decision: "ask", reason, rawReason: reason, details: [] };
+  }
+  if (parsed.hasSubshell && parsed.subshellCommands.length === 0 && config.askOnSubshell) {
+    return { decision: "ask", reason: "contains subshell", rawReason: "contains subshell", details: [] };
+  }
+  const asked = details.filter((d) => d.decision === "ask");
+  if (asked.length > 0) {
     return {
       decision: "ask",
       reason: asked.map((d) => `${d.command}: ${displayReason(d)}`).join("; "),
@@ -16212,6 +16247,9 @@ function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false)
       details,
       ...asked.some((d) => d.fromProjectConfig) && { fromProjectConfig: true }
     };
+  }
+  if (parsed.commands.length === 0) {
+    return { decision: "allow", reason: "Empty command", rawReason: "Empty command", details: [] };
   }
   return { decision: "allow", reason: "ok", rawReason: "ok", details };
 }
@@ -16337,7 +16375,7 @@ var specializedLayer = ({ cmd, config, depth, cwd, pathTampered }) => {
   const result = tryRemoteExec(cmd, config, depth) ?? trySubcommandRunner(cmd, config, depth, cwd, pathTampered) ?? tryScriptEval(cmd, config, cwd);
   if (cmd.command !== "warden" || !result) return result;
   const policy = configuredRule(cmd, config);
-  if (policy && DECISION_RANK[policy.decision] > DECISION_RANK[result.decision]) return policy;
+  if (policy && DECISION_RANK[policy.decision] > DECISION_RANK[result.decision]) return applyMark(policy, result.unreadable);
   if (result.decision === "allow" && (cmd.originalPath || cmd.resolvedFrom || pathTampered || config.defaultDecision === "deny")) return null;
   return { ...result, args: cmd.args, ...typeof result.signalIndex === "number" ? { signalIndex: result.signalIndex + 2 } : {} };
 };
