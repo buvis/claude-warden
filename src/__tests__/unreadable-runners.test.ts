@@ -26,9 +26,11 @@ function judge(cmd: string, config = PLAIN) {
 const DEEP = `${'if true; then '.repeat(10000)}ls${'; fi'.repeat(10000)}`;
 const BAD = 'echo "';
 
+/** Bodies as written between single quotes: `'\''` is one literal single quote. */
 const BODIES = [
   ['syntax', BAD],
   ['syntax', 'ls "'],
+  ['syntax', `echo '\\''`],
   ['too-deep', DEEP],
 ] as const;
 
@@ -94,11 +96,41 @@ describe('unreadable shell -c body behind a wrapper', () => {
       }
     }
   });
+
+  it.each([
+    ['alwaysDeny', { alwaysDeny: ['bash'] }],
+    ['a rule with default deny', { rules: [{ command: 'bash', default: 'deny' }] }],
+  ] satisfies [string, Partial<ConfigLayer>][])('denies bash and carries the mark: %s', (_name, user) => {
+    // The empty wrapper is the baseline: the config denies the shell itself.
+    for (const wrapper of ['', 'xargs ', 'env ']) {
+      for (const [mark, body] of BODIES) {
+        const r = judge(`${wrapper}bash -c '${body}'`, configWith(user));
+        expect(r.decision, `${wrapper}bash ${mark}`).toBe('deny');
+        expect(r.unreadable).toBe(mark);
+        const other = judge(`${wrapper}sh -c '${body}'`, configWith(user));
+        expect(other.decision, `${wrapper}sh ${mark}`).toBe('ask');
+      }
+    }
+  });
+});
+
+describe('watch -x', () => {
+  it.each([
+    ['denies when the shell is in alwaysDeny', DENY_SH, 'deny'],
+    ['asks without that config', PLAIN, 'ask'],
+  ])('%s, and carries the mark of the -c body', (_name, config, decision) => {
+    for (const [mark, body] of BODIES) {
+      const r = judge(`watch -x sh -c '${body}'`, config);
+      expect(r.decision, mark).toBe(decision);
+      expect(r.unreadable).toBe(mark);
+    }
+  });
 });
 
 describe('watch without -x', () => {
   it.each([
     ['syntax', `watch '${BAD}'`],
+    ['syntax', `watch "echo '"`],
     ['syntax', `watch -n 2 'ls "'`],
     ['too-deep', `watch '${DEEP}'`],
   ])('asks and marks %s when the joined string does not parse', (mark, cmd) => {
@@ -249,6 +281,7 @@ describe('find with several -exec clauses', () => {
   it.each([
     ['-delete', '-delete'],
     ['-ok', '-ok ls {} \\;'],
+    ['-okdir', '-okdir ls {} \\;'],
   ])('carries the mark on the ask for %s, and none for readable clauses', (_name, action) => {
     for (const [clauses, mark] of [
       [[SYNTAX], 'syntax'],
@@ -266,17 +299,36 @@ describe('find with several -exec clauses', () => {
   });
 });
 
+describe('fd with several -x clauses', () => {
+  it('carries the mark of a clause after a readable one', () => {
+    const r = judge(`fd -x ls \\; -x sh -c '${DEEP}'`);
+    expect(r.decision).toBe('ask');
+    expect(r.unreadable).toBe('too-deep');
+  });
+});
+
 describe('shellBodyMark', () => {
   const mark = (word: string, args: string[], config = PLAIN, depth = 0) =>
     shellBodyMark(makeCommand(word, args), config, depth);
 
-  it.each(['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'ash', '/bin/sh', '/opt/x/bash'])(
+  it.each(['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'ash', '/bin/sh', '/opt/x/bash', './tools/bash'])(
     'gives the mark of the -c body: %s', shell => {
       expect(mark(shell, ['-c', BAD])).toBe('syntax');
+      expect(mark(shell, ['-c', `echo '`])).toBe('syntax');
       expect(mark(shell, ['-c', DEEP])).toBe('too-deep');
       expect(mark(shell, ['-lc', BAD])).toBe('syntax');
       expect(mark(shell, ['-c', 'ls'])).toBeUndefined();
     });
+
+  it.each([
+    ['-e', ['-e']],
+    ['-o pipefail', ['-o', 'pipefail']],
+  ])('finds the -c body after %s', (_name, before) => {
+    // Sanity: the parser reads the same body behind these options.
+    expect(judge(`bash ${before.join(' ')} -c '${BAD}'`).unreadable).toBe('syntax');
+    expect(mark('bash', [...before, '-c', BAD])).toBe('syntax');
+    expect(mark('bash', [...before, '-c', 'ls'])).toBeUndefined();
+  });
 
   it.each(['python3', 'fish', 'rbash', 'bashful', 'shfmt', '/opt/bash/fish'])(
     'gives no mark for a command that is not one of the shells: %s', command => {
@@ -302,7 +354,7 @@ describe('shellBodyMark', () => {
 
   it('evaluates the body at the given depth', () => {
     expect(mark('bash', ['-c', 'ls'], PLAIN, 11)).toBe('too-deep');
-    expect(mark('bash', ['-c', 'ls'], PLAIN, 5)).toBeUndefined();
+    expect(mark('bash', ['-c', 'ls'], PLAIN, 10)).toBeUndefined();
   });
 
   it('evaluates the body with the given config', () => {
