@@ -34,6 +34,7 @@
 - **package**: ship the slash commands in the npm package
 - **parser**: refuse command nesting deeper than 200 levels before parsing, and deny fatal errors when running unattended
 - **parser**: a too-deep command is now denied, not allowed or passed through, under session yolo, `bypassPermissions`, and `WARDEN_YOLO`; the depth cap now survives a nested `<shell> -c "..."` body and a wrapped-runner (xargs, timeout, and similar) shell body, and an unquoted `#` comment's brackets no longer count toward the depth cap
+- **yolo**: session yolo no longer allows a command that cannot be parsed, also when only the body of `<shell> -c "..."` cannot be parsed; it asks, or denies when unattended, and a body nested too deep behind `timeout`, `nohup`, `env` and similar wrappers is denied under session yolo, `bypassPermissions` and `WARDEN_YOLO`
 - **parser**: a command whose outer redirects or variable prefixes would be copied onto inner commands more than 16384 times is refused instead of crashing the hook, and a redirect on `sh -c "..."` is now checked
 - **parser**: a command substitution inside an env-prefixed `sh -c` body with no command of its own is now evaluated
 - **private-paths**: after a directory change warden cannot follow, a bare file name given to a file-reading command (cat, head, grep and others) now asks

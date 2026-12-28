@@ -220,23 +220,31 @@ async function main() {
     // allow". The attended, non-yolo path keeps today's ask -> unattended deny.
     // Above the private-paths gate on purpose: that gate fails closed to `ask`
     // on a parse error and exits, which would leave this guard unreachable.
+    // The full evaluation decides, because only it sees a too-deep body behind
+    // a wrapper (`timeout 5 bash -c "..."`).
     if (
-      parsed.tooDeep === true
-      && (
-        input.permission_mode === 'bypassPermissions'
-        || process.env.WARDEN_YOLO === 'true'
-        || process.env.WARDEN_YOLO === '1'
-        || getYoloState(input.session_id) !== null
-      )
+      input.permission_mode === 'bypassPermissions'
+      || process.env.WARDEN_YOLO === 'true'
+      || process.env.WARDEN_YOLO === '1'
+      || getYoloState(input.session_id) !== null
     ) {
-      const reason = tooDeepDenyReason(command);
-      emitDeny(reason, {
-        hookSpecificOutput: {
-          hookEventName: 'PreToolUse',
-          permissionDecision: 'deny',
-          permissionDecisionReason: reason,
-        },
-      });
+      let tooDeep: boolean;
+      try {
+        tooDeep = wardenEvalWithConfig(command, config, input.cwd).unreadable === 'too-deep';
+      } catch {
+        // Must not escape: main().catch would skip the private-path deny below.
+        tooDeep = parsed.tooDeep === true;
+      }
+      if (tooDeep) {
+        const reason = tooDeepDenyReason(command);
+        emitDeny(reason, {
+          hookSpecificOutput: {
+            hookEventName: 'PreToolUse',
+            permissionDecision: 'deny',
+            permissionDecisionReason: reason,
+          },
+        });
+      }
     }
 
     try {
@@ -334,9 +342,9 @@ async function main() {
   const yoloState = getYoloState(input.session_id);
   if (yoloState) {
     // In YOLO mode, only block alwaysDeny commands (unless bypassDeny is set)
-    if (result.decision === 'deny' && !yoloState.bypassDeny) {
-      // Fall through to normal deny handling below
-    } else {
+    // and commands warden could not read (always). Those fall through to the
+    // normal handling below.
+    if (!result.unreadable && (result.decision !== 'deny' || yoloState.bypassDeny)) {
       logDecision(config, input, result, elapsed, true);
       const expiryInfo = yoloState.expiresAt
         ? `until ${new Date(yoloState.expiresAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
