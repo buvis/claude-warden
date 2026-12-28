@@ -4313,12 +4313,20 @@ describe('a script that hides an effect from the name check asks', () => {
     `tsx -e 'console.log(3 > 2)'`,
     `perl -ane 'print $F[0]' a.txt`,
     `perl -ne 'print "$ARGV: $_"' a.txt`,
+    `perl -ane 'print $F[1]*2' a.txt`,
+    `perl -ne 'my $a=2; print $a * 3' a.txt`,
     `node -e "console.log(require('fs').readFileSync('a.txt', 'utf8'))"`,
     `node -e "console.log(x.domain, x.http)"`,
     `python3 -c "import sys; print(sys.path)"`,
     `python3 -c "import platform; print(platform.python_version())"`,
   ])('allows %s', (cmd) => {
     expect(eval_(cmd).decision).toBe('allow');
+  });
+
+  it('names the unknown construct for a typeglob behind a filehandle variable', () => {
+    const r = eval_(`perl -ne 'my $x="STDOUT"; print $x *int="ARGV"; print @int=("echo hi |"); print $_'`);
+    expect(r.decision).toBe('ask');
+    expect(r.details.some(d => d.reason.includes('unknown name:'))).toBe(true);
   });
 
   describe('a script path through a link', () => {

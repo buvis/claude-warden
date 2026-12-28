@@ -675,3 +675,57 @@ describe('findUnknownName: Perl code outside strings', () => {
   expectUnknown('perl', GAPS.flatMap(([gap, text]) =>
     BRACKETS.map(([rule, code]): Row => [`${rule} with ${gap} between`, code.replace('~', text)])));
 });
+
+// Perl reads `print $x *name` as a print of the typeglob `*name` to the filehandle `$x`, not as a product.
+describe('findUnknownName: Perl asterisks behind a variable', () => {
+  expectKnown('perl', [
+    ['a product with spaces', 'print $a * $b'],
+    ['a product without spaces', 'print $a*$b'],
+    ['a power with spaces', 'print $a ** $b'],
+    ['a power without spaces', 'print $a**$b'],
+    ['a chain of products and powers', 'print $a*$b**$c * $d'],
+    ['a product with a space only behind the operator', 'print $a* $b'],
+    ['a product with a tab behind the operator', 'print $a *\t$b'],
+    ['a power with a line end behind the operator', 'print $a **\n$b'],
+    ['a power with a digit', 'print $a**2'],
+    ['a product with a space before the operator and a digit behind it', 'print $a *2'],
+    ['a product with a number', 'print $a * 3'],
+    ['a product with a parenthesis', 'print $a*(1+2)'],
+    ['a power with a parenthesis', 'print $a **(1+2)'],
+    ['a product with a minus sign', 'print $a*-1'],
+    ['a power with a minus sign', 'print $a **-1'],
+    ['a product assignment', 'my $b=2; print $b *= 2'],
+    ['a power assignment', 'my $b=2; print $b **= 2'],
+    ['a product of an index and a digit', 'print $F[1]*2'],
+    ['a variable behind a number and a space', 'print 2 *$y'],
+    ['a variable behind an index and a space', 'print $F[1] *$y'],
+    ['a variable behind a parenthesis and a space', 'print((1) *$y)'],
+    ['a word behind a number', 'print 2 *int'],
+  ]);
+
+  expectUnknown('perl', [
+    ['a typeglob with a listed name', 'my $x="STDOUT"; print $x *int="ARGV"'],
+    ['a typeglob in the parentheses of print', 'my $x="STDOUT"; print($x *print="ARGV")'],
+    ['the typeglob of the default variable', 'print $x *_'],
+    ['a name without a space before the operator', 'print $x*int'],
+    ['a name behind two asterisks', 'print $x **int'],
+    ['a name behind two asterisks without a space', 'print $x**int'],
+    ['a typeglob from a variable', 'print $x *$y="ARGV"'],
+    ['a typeglob of the main package', 'print $x *::int'],
+    ['a typeglob behind an array', 'print @x *int'],
+    ['a typeglob behind a hash', 'print %h *int'],
+    ['a typeglob behind a declared variable', 'my $x *int="ARGV"'],
+    ['a string directly behind the operator', 'print $x *"2"'],
+    ['an array directly behind the operator', 'print $x*@y'],
+    ['a typeglob behind a known product', 'print $a*$b *$c'],
+    ['a typeglob in a later statement', 'print $a * $b; print $x *int="ARGV"'],
+    ['code that ends behind one asterisk', 'print $x *'],
+    ['code that ends behind two asterisks', 'print $x **'],
+    ['code that ends behind an asterisk without a space', 'print $x*'],
+    ['a tab before one asterisk and a variable', 'print $x\t*$y'],
+    ['a line end before one asterisk and a variable', 'print $x\n*$y'],
+    ['a space before two asterisks and a variable', 'print $x **$y'],
+    ['a tab before two asterisks and a variable', 'print $x\t**$y'],
+    ['a line end before two asterisks and a variable', 'print $x\n**$y'],
+  ]);
+});
