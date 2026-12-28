@@ -13,6 +13,8 @@ import { tryRemoteExec, resetRemoteCaches } from './remote-exec';
 import { matchesDangerousEnv } from './env-danger';
 import { isBareOrSystemCommand, trySubcommandRunner } from './subcommand-runner';
 import { tryScriptEval, resetScanBudget } from './script-eval';
+import { dirsPerCommand, startDirs, unwrapCommandBuiltin } from './script-dirs';
+import type { ScriptDirs } from './script-dirs';
 import { writeScopeState, writeScopeBreach, assignmentLookup } from './write-scope';
 import type { AssignmentLookup } from './write-scope';
 import { resolveProjectCli } from './project-cli';
@@ -87,7 +89,7 @@ export function applyMark(result: EvalResult | CommandEvalDetail, mark: Unreadab
   return marked;
 }
 
-export function evaluate(parsed: ParseResult, config: WardenConfig, depth: number = 0, cwd?: string, inheritedPathTampered: boolean = false): EvalResult {
+export function evaluate(parsed: ParseResult, config: WardenConfig, depth: number = 0, cwd?: string, inheritedPathTampered: boolean = false, scriptDirs: ScriptDirs = startDirs(cwd)): EvalResult {
   if (depth === 0) {
     resetRemoteCaches();
     resetScanBudget(); // not in evaluateCommand: all commands of one call share the budget
@@ -122,13 +124,15 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
   // Computed before the substitutions: `PATH=/x; echo $(mytool)` runs the
   // substitution under the chain's PATH, so it inherits the taint.
   const pathTampered = inheritedPathTampered || chainPathTampered(parsed.commands, parsed.chainAssignments);
+  const dirs = dirsPerCommand(parsed, scriptDirs, process.env);
 
   // Judge every substitution and every command before returning, so an ask
   // cannot hide a later deny.
   const quotedBackticks = new Set(parsed.quotedBacktickCommands);
   const subResults = parsed.hasSubshell
-    ? parsed.subshellCommands.map((subCmd): EvalResult => {
-        const subResult = evaluate(parseCommand(subCmd), config, depth + 1, cwd, pathTampered);
+    ? parsed.subshellCommands.map((subCmd, k): EvalResult => {
+        const subDirs = dirs[parsed.subshellIndexes?.[k] ?? parsed.commands.length];
+        const subResult = evaluate(parseCommand(subCmd), config, depth + 1, cwd, pathTampered, subDirs);
         const quotedBacktick = subResult.quotedBacktick || quotedBackticks.has(subCmd);
         return {
           decision: subResult.decision,
@@ -144,7 +148,7 @@ export function evaluate(parsed: ParseResult, config: WardenConfig, depth: numbe
 
   const details: CommandEvalDetail[] = [];
   for (const [i, cmd] of parsed.commands.entries()) {
-    details.push(evaluateCommand(cmd, config, depth, assignmentLookup(parsed.chainAssignments, i), cwd, pathTampered));
+    details.push(evaluateCommand(cmd, config, depth, assignmentLookup(parsed.chainAssignments, i), cwd, pathTampered, dirs[i]));
   }
 
   // Folded, not spread into one call: a long chain would overflow the stack.
@@ -219,6 +223,8 @@ interface EvalContext {
   chain?: AssignmentLookup;
   cwd?: string;
   pathTampered: boolean;
+  /** Where a relative script path is looked up. */
+  scriptDirs: ScriptDirs;
 }
 
 // PATH/hash poisoning: a chain that assigns/exports PATH or runs `hash` can redirect
@@ -237,21 +243,6 @@ function chainPathTampered(
       (name === 'unset' && args.includes('PATH'))
     );
   });
-}
-
-// `command [-p] [--] NAME ARGS` runs NAME in the current shell; `-v`/`-V` only
-// look NAME up, so they yield no name.
-function unwrapCommandBuiltin(name: string, args: string[]): [string, string[]] {
-  let i = 0;
-  while (name === 'command') {
-    for (; i < args.length && args[i].startsWith('-') && args[i] !== '--'; i++) {
-      if (/[vV]/.test(args[i])) return ['', []];
-    }
-    if (args[i] === '--') i++;
-    if (i >= args.length) return ['', []];
-    name = args[i++];
-  }
-  return [name, args.slice(i)];
 }
 
 /** A rung in the decision hierarchy: returns a decision, or null to defer to the next. */
@@ -402,17 +393,17 @@ const chainLocalRmLayer: DecisionLayer = ({ cmd, config, chain, cwd }) =>
   cmd.command === 'rm' && chain ? evaluateRmChainLocal(cmd, chain, config, cwd) : null;
 
 /** Judge the command that a trusted remote or a wrapper runs; null when `cmd` runs none. */
-function judgeInnerCommand({ cmd, config, depth, cwd, pathTampered }: EvalContext): CommandEvalDetail | null {
-  return tryRemoteExec(cmd, config, depth) ?? trySubcommandRunner(cmd, config, depth, cwd, pathTampered);
+function judgeInnerCommand({ cmd, config, depth, cwd, pathTampered, scriptDirs }: EvalContext): CommandEvalDetail | null {
+  return tryRemoteExec(cmd, config, depth) ?? trySubcommandRunner(cmd, config, depth, cwd, pathTampered, scriptDirs);
 }
 
 // Specialized evaluators: trusted remote contexts, subcommand runners (uv/xargs/find/npx),
 // and script-safety scanning (python/node/perl/ruby/php). Real evaluations, not defaults.
 const specializedLayer: DecisionLayer = (ctx) => {
-  const { cmd, config, cwd, pathTampered } = ctx;
+  const { cmd, config, cwd, pathTampered, scriptDirs } = ctx;
   // A lint input is data. Leave its decision to policy instead of scanning it as executed PHP.
   if (cmd.readOnlyCheck) return null;
-  const result = judgeInnerCommand(ctx) ?? tryScriptEval(cmd, config, cwd);
+  const result = judgeInnerCommand(ctx) ?? tryScriptEval(cmd, config, cwd, scriptDirs);
   if (cmd.command !== 'warden' || !result) return result;
   const policy = configuredRule(cmd, config);
   if (policy && DECISION_RANK[policy.decision] > DECISION_RANK[result.decision]) return applyMark(policy, result.unreadable);
@@ -473,10 +464,10 @@ const RESOLVE_LAYERS: DecisionLayer[] = [specializedLayer, commandRulesLayer];
 // AUTO_ALLOW_LAYERS — one boolean decides whether either group participates.
 const POST_RESOLVE_AUTO_ALLOW_LAYERS: DecisionLayer[] = [projectCliLayer];
 
-export function evaluateCommand(cmd: ParsedCommand, config: WardenConfig, depth: number = 0, chainAssignments?: AssignmentLookup, cwd?: string, chainTampered: boolean = false): CommandEvalDetail {
+export function evaluateCommand(cmd: ParsedCommand, config: WardenConfig, depth: number = 0, chainAssignments?: AssignmentLookup, cwd?: string, chainTampered: boolean = false, scriptDirs: ScriptDirs = startDirs(cwd)): CommandEvalDetail {
   if (depth === 0) resetRemoteCaches();
   const pathTampered = chainTampered || cmd.envPrefixes.some(p => /^PATH=/.test(p));
-  const ctx: EvalContext = { cmd, config, depth, chain: chainAssignments, cwd, pathTampered };
+  const ctx: EvalContext = { cmd, config, depth, chain: chainAssignments, cwd, pathTampered, scriptDirs };
 
   const autoAllowGated = config.defaultDecision === 'deny';
   const autoAllow = autoAllowGated ? [] : AUTO_ALLOW_LAYERS;

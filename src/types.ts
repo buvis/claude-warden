@@ -61,6 +61,9 @@ export interface ParseResult {
   quotedBacktickCommands?: string[];
   /** True when the parse failed on an unclosed backtick inside double quotes. Paired with `parseError: true`. */
   unclosedQuotedBacktick?: boolean;
+  /** True when `commands` may not run once each in list order (a loop or a function body), or when a
+   *  nested `-c` body set variables, which `chainAssignments` does not hold. */
+  repeats?: boolean;
 }
 
 export type Decision = 'allow' | 'deny' | 'ask';

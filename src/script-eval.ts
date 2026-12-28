@@ -1,7 +1,10 @@
+import { statSync } from 'fs';
+import { isAbsolute, resolve } from 'path';
 import type { ParsedCommand, WardenConfig, CommandEvalDetail } from './types';
 import { scanScriptCode, readScriptFile, MAX_SCAN_LENGTH, type Language } from './script-scanner';
 import { readInterpreterArgs, type Interpreter } from './script-args';
 import { collectMergedRule, rulesAreStricter } from './evaluator';
+import { startDirs, type ScriptDirs } from './script-dirs';
 
 /** Characters scanned per top-level `evaluate` call; keeps many scripts in one command under the hook timeout. */
 export const MAX_TOTAL_SCAN_LENGTH = 262144;
@@ -94,20 +97,43 @@ function allowUnlessDenied(cmd: ParsedCommand, reason: string, rule: string, con
   return { command: cmd.command, args: cmd.args, decision: 'allow', reason, matchedRule: rule };
 }
 
-/** Read and scan every script file. The first one that is unreadable or not safe decides. */
+function isMissing(path: string): boolean {
+  try {
+    statSync(path);
+    return false;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT';
+  }
+}
+
+/** The directories to read `file` from, or null when one of them is unknown. */
+function readDirs(file: string, dirs: ScriptDirs): string[] | null {
+  if (isAbsolute(file)) return ['/'];
+  const known = (list: (string | null)[]) => list.filter((d): d is string => d !== null);
+  const must = known(dirs.must);
+  const may = known(dirs.may);
+  if (must.length < dirs.must.length || may.length < dirs.may.length) return null;
+  return [...must, ...may.filter(dir => !isMissing(resolve(dir, file)))];
+}
+
+/** Read and scan every script file, in every directory. The first one that is unreadable or not safe decides. */
 function scanScriptFiles(
   cmd: ParsedCommand,
   files: string[],
   language: Language,
   rule: string,
   config: WardenConfig,
-  cwd?: string,
+  dirs: ScriptDirs,
 ): CommandEvalDetail | null {
   for (const file of files) {
-    const fileResult = readScriptFile(file, cwd || process.cwd());
-    if ('error' in fileResult) return ask(cmd, fileResult.error, rule);
-    const scan = scanWithinBudget(fileResult.content, language);
-    if (scan.verdict !== 'safe') return mapScanResult(cmd, scan, rule, config);
+    const from = readDirs(file, dirs);
+    if (!from) return askUnlessStricter(cmd, 'script directory is unknown', rule, config);
+    for (const dir of from) {
+      const fileResult = readScriptFile(file, dir);
+      if ('error' in fileResult) return ask(cmd, fileResult.error, rule);
+      const scan = scanWithinBudget(fileResult.content, language);
+      if (scan.verdict !== 'safe') return mapScanResult(cmd, scan, rule, config);
+    }
   }
   return allowUnlessDenied(cmd, 'script content is safe', rule, config);
 }
@@ -184,7 +210,7 @@ const SCRIPT_INTERPRETERS = new Map<string, ScriptInterpreter>([
  * php). Returns null when the command is not a script interpreter or it defers to
  * normal rules.
  */
-export function tryScriptEval(cmd: ParsedCommand, config: WardenConfig, cwd?: string): CommandEvalDetail | null {
+export function tryScriptEval(cmd: ParsedCommand, config: WardenConfig, cwd?: string, dirs: ScriptDirs = startDirs(cwd)): CommandEvalDetail | null {
   const interpreter = SCRIPT_INTERPRETERS.get(cmd.command);
   if (!interpreter) return null;
   const { name, language, scriptFile, codeFlag, inline } = interpreter;
@@ -214,7 +240,7 @@ export function tryScriptEval(cmd: ParsedCommand, config: WardenConfig, cwd?: st
   }
   if (files.length > 0) {
     const unscannable = files.find(file => !scriptFile.test(file));
-    if (unscannable === undefined) return scanScriptFiles(cmd, files, language, rule, config, cwd);
+    if (unscannable === undefined) return scanScriptFiles(cmd, files, language, rule, config, dirs);
     return testMode ? askUnlessStricter(cmd, `cannot scan test file: ${unscannable}`, rule, config) : null;
   }
   if (cmd.args.length > 0) return null;

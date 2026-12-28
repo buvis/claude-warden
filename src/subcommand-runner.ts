@@ -6,6 +6,7 @@ import { makeCommand, skipLeadingFlags } from './args';
 import { isSignalCommand } from './process-signals';
 import { isProbe, mayRunProbe } from './probe';
 import { SHELL_INTERPRETERS } from './shells';
+import { startDirs, UNKNOWN_DIRS, type ScriptDirs } from './script-dirs';
 
 /** Wrap a single ParsedCommand as a standalone ParseResult for recursive evaluation. */
 function asParseResult(cmd: ParsedCommand): ParseResult {
@@ -68,7 +69,7 @@ function parseUvRunSubcommand(args: string[]): { subcommand: ParsedCommand | nul
   };
 }
 
-function evaluateUvCommand(cmd: ParsedCommand, config: WardenConfig, depth: number = 0, cwd?: string, pathTampered: boolean = false): CommandEvalDetail | null {
+function evaluateUvCommand(cmd: ParsedCommand, config: WardenConfig, depth: number = 0, cwd?: string, pathTampered: boolean = false, scriptDirs: ScriptDirs = startDirs(cwd)): CommandEvalDetail | null {
   const { command, args } = cmd;
   if (args[0] !== 'run') return null;
 
@@ -87,7 +88,7 @@ function evaluateUvCommand(cmd: ParsedCommand, config: WardenConfig, depth: numb
     return null;
   }
 
-  const result = evaluate(asParseResult(subcommand), config, depth + 1, cwd, pathTampered);
+  const result = evaluate(asParseResult(subcommand), config, depth + 1, cwd, pathTampered, scriptDirs);
 
   return applyMark({
     command, args,
@@ -187,7 +188,7 @@ function parseXargsSubcommand(args: string[]): { subcommand: ParsedCommand | nul
   };
 }
 
-function evaluateXargsCommand(cmd: ParsedCommand, config: WardenConfig, depth: number = 0, cwd?: string, pathTampered: boolean = false): CommandEvalDetail {
+function evaluateXargsCommand(cmd: ParsedCommand, config: WardenConfig, depth: number = 0, cwd?: string, pathTampered: boolean = false, scriptDirs: ScriptDirs = startDirs(cwd)): CommandEvalDetail {
   const { command, args } = cmd;
   const { subcommand, unresolved } = parseXargsSubcommand(args);
 
@@ -203,7 +204,7 @@ function evaluateXargsCommand(cmd: ParsedCommand, config: WardenConfig, depth: n
 
   // Handle sh/bash/zsh/dash/ksh/mksh/ash -c "..." - recursively parse inner command
   const { parsed, unparseable, bodyMark } = extractInnerCommand(subcommand, config, depth, cwd);
-  const result = evaluate(parsed, config, depth + 1, cwd, pathTampered);
+  const result = evaluate(parsed, config, depth + 1, cwd, pathTampered, scriptDirs);
   const mark = strongerMark(result.unreadable, bodyMark);
 
   if (unparseable && result.decision !== 'deny') {
@@ -267,13 +268,13 @@ function parseExecCommands(args: string[], execFlags: ReadonlySet<string>): Pars
  * hidden behind an earlier clause. Returns the first deny, else the first ask,
  * else an ask when a clause is unreadable, else null. The returned detail
  * carries the strongest mark of all clauses. */
-function judgeExecCommands(cmd: ParsedCommand, execCommands: ParsedCommand[], label: string, config: WardenConfig, depth: number, cwd?: string, pathTampered: boolean = false): CommandEvalDetail | null {
+function judgeExecCommands(cmd: ParsedCommand, execCommands: ParsedCommand[], label: string, config: WardenConfig, depth: number, cwd?: string, pathTampered: boolean = false, scriptDirs: ScriptDirs = startDirs(cwd)): CommandEvalDetail | null {
   const { command, args } = cmd;
   let firstDeny: CommandEvalDetail | null = null;
   let firstAsk: CommandEvalDetail | null = null;
   let mark: Unreadable | undefined;
   for (const execCmd of execCommands) {
-    const result = evaluate(asParseResult(execCmd), config, depth + 1, cwd, pathTampered);
+    const result = evaluate(asParseResult(execCmd), config, depth + 1, cwd, pathTampered, scriptDirs);
     mark = strongerMark(mark, result.unreadable, shellBodyMark(execCmd, config, depth + 1, cwd));
     if (result.decision === 'allow') continue;
     const detail: CommandEvalDetail = {
@@ -293,27 +294,31 @@ function judgeExecCommands(cmd: ParsedCommand, execCommands: ParsedCommand[], la
 }
 
 // fd -x/-X runs every following argument (up to `;`) as a command, like find -exec.
-function evaluateFdCommand(cmd: ParsedCommand, config: WardenConfig, depth: number = 0, cwd?: string, pathTampered: boolean = false): CommandEvalDetail {
+function evaluateFdCommand(cmd: ParsedCommand, config: WardenConfig, depth: number = 0, cwd?: string, pathTampered: boolean = false, scriptDirs: ScriptDirs = startDirs(cwd)): CommandEvalDetail {
   const { command, args } = cmd;
   // An inline or bundled exec flag (`--exec=cmd`, `-Hx cmd`) is not parsed: fail safe.
   if (args.some(a => /^--exec(-batch)?=/.test(a) || (/^-[A-Za-z]{2,}$/.test(a) && /[xX]/.test(a)))) {
     return unresolvedAskDetail(command, args, 'fd --exec');
   }
   const execCommands = parseExecCommands(args, FD_EXEC_FLAGS);
-  const judged = judgeExecCommands(cmd, execCommands, 'fd --exec', config, depth, cwd, pathTampered);
+  // `-C <dir>` in any spelling, also behind other short flags, and `--base-directory`.
+  const changesDir = args.some(a => /^-(?!-).*C/.test(a) || a.startsWith('--base-directory'));
+  const judged = judgeExecCommands(cmd, execCommands, 'fd --exec', config, depth, cwd, pathTampered, changesDir ? UNKNOWN_DIRS : scriptDirs);
   if (judged) return judged;
   return execCommands.length === 0
     ? { command, args, decision: 'allow', reason: 'fd without --exec', matchedRule: 'fd:safe' }
     : { command, args, decision: 'allow', reason: 'fd --exec commands are safe', matchedRule: 'fd:exec' };
 }
 
-function evaluateFindCommand(cmd: ParsedCommand, config: WardenConfig, depth: number = 0, cwd?: string, pathTampered: boolean = false): CommandEvalDetail {
+function evaluateFindCommand(cmd: ParsedCommand, config: WardenConfig, depth: number = 0, cwd?: string, pathTampered: boolean = false, scriptDirs: ScriptDirs = startDirs(cwd)): CommandEvalDetail {
   const { command, args } = cmd;
 
   // Every -exec/-execdir is judged before any ask returns, so a later deny is
   // never hidden behind an earlier ask, -delete or -ok.
   const execCommands = parseExecCommands(args, FIND_EXEC_FLAGS);
-  const firstAsk = judgeExecCommands(cmd, execCommands, 'find -exec', config, depth, cwd, pathTampered);
+  // -execdir/-okdir run in the directory of each match.
+  const dirs = args.some(a => a === '-execdir' || a === '-okdir') ? UNKNOWN_DIRS : scriptDirs;
+  const firstAsk = judgeExecCommands(cmd, execCommands, 'find -exec', config, depth, cwd, pathTampered, dirs);
   if (firstAsk?.decision === 'deny') return firstAsk;
 
   // -delete, -ok, -okdir are inherently dangerous
@@ -338,11 +343,14 @@ const COMMANDS_WITH_SCRIPT_EVALUATORS = new Set(['node', 'tsx', 'ts-node', 'pyth
 
 /** npx/bunx/pnpx flags that consume the next argument. */
 const PKG_RUNNER_FLAGS_WITH_VALUE = new Set(['--package', '-p', '--call', '-c']);
+const NPX_FLAGS_WITH_VALUE = new Set([...PKG_RUNNER_FLAGS_WITH_VALUE, '--workspace', '-w']);
+/** `--workspace`, `--workspaces`, `-w`, `-ws`, with or without `=`: run in a workspace directory. */
+const WORKSPACE_FLAG = /^(--workspaces?|-ws?)(=|$)/;
 
-function evaluatePkgRunnerSubcommand(cmd: ParsedCommand, config: WardenConfig, depth: number, cwd?: string, pathTampered: boolean = false): CommandEvalDetail | null {
+function evaluatePkgRunnerSubcommand(cmd: ParsedCommand, config: WardenConfig, depth: number, cwd?: string, pathTampered: boolean = false, scriptDirs: ScriptDirs = startDirs(cwd)): CommandEvalDetail | null {
   const { command, args } = cmd;
 
-  const { index } = skipLeadingFlags(args, { withValue: PKG_RUNNER_FLAGS_WITH_VALUE });
+  const { index } = skipLeadingFlags(args, { withValue: command === 'npx' ? NPX_FLAGS_WITH_VALUE : PKG_RUNNER_FLAGS_WITH_VALUE });
   if (index >= args.length) return null;
 
   const subcmd = args[index];
@@ -350,7 +358,8 @@ function evaluatePkgRunnerSubcommand(cmd: ParsedCommand, config: WardenConfig, d
 
   // Build a subcommand and recursively evaluate through evaluateCommand
   const subArgs = args.slice(index + 1);
-  const subResult = evaluateCommand(makeCommand(subcmd, subArgs), config, depth + 1, undefined, cwd, pathTampered);
+  const dirs = args.slice(0, index).some(a => WORKSPACE_FLAG.test(a)) ? UNKNOWN_DIRS : scriptDirs;
+  const subResult = evaluateCommand(makeCommand(subcmd, subArgs), config, depth + 1, undefined, cwd, pathTampered, dirs);
 
   return applyMark({
     command, args,
@@ -568,7 +577,7 @@ function resolveRunnerIndex(spec: RunnerSpec, args: string[]): { index: number; 
   return { index: durationResult.index, execMode, envPathTampered };
 }
 
-function evaluateRunnerCommand(cmd: ParsedCommand, spec: RunnerSpec, config: WardenConfig, depth: number = 0, cwd?: string, pathTampered: boolean = false): CommandEvalDetail | null {
+function evaluateRunnerCommand(cmd: ParsedCommand, spec: RunnerSpec, config: WardenConfig, depth: number = 0, cwd?: string, pathTampered: boolean = false, scriptDirs: ScriptDirs = startDirs(cwd)): CommandEvalDetail | null {
   const { command, args } = cmd;
 
   const lookupAllow = checkCommandLookup(cmd);
@@ -588,7 +597,8 @@ function evaluateRunnerCommand(cmd: ParsedCommand, spec: RunnerSpec, config: War
   if (UNRESOLVABLE_INNER_TOKEN.test(args[index])) return unresolvedAskDetail(command, args, command);
 
   const { parsed, unparseable, bodyMark } = resolveInnerParsed(spec, execMode, args, index, config, depth, cwd);
-  const result = evaluate(parsed, config, depth + 1, cwd, pathTampered || envPathTampered);
+  const changesDir = command === 'env' && args.slice(0, index).some(a => /^-(?!-).*C/.test(a));
+  const result = evaluate(parsed, config, depth + 1, cwd, pathTampered || envPathTampered, changesDir ? UNKNOWN_DIRS : scriptDirs);
   const mark = strongerMark(result.unreadable, bodyMark);
   if (unparseable && result.decision !== 'deny') {
     return applyMark(unresolvedAskDetail(command, args, command), mark);
@@ -614,27 +624,27 @@ function evaluateRunnerCommand(cmd: ParsedCommand, spec: RunnerSpec, config: War
  * and the seven transparent runners: command/env/time/timeout/nohup/nice/watch).
  * Returns null when the command is not a runner or the runner defers to normal rules.
  */
-export function trySubcommandRunner(cmd: ParsedCommand, config: WardenConfig, depth: number, cwd?: string, pathTampered: boolean = false): CommandEvalDetail | null {
+export function trySubcommandRunner(cmd: ParsedCommand, config: WardenConfig, depth: number, cwd?: string, pathTampered: boolean = false, scriptDirs: ScriptDirs = startDirs(cwd)): CommandEvalDetail | null {
   switch (cmd.command) {
-    case 'uv': return evaluateUvCommand(cmd, config, depth, cwd, pathTampered);
-    case 'xargs': return evaluateXargsCommand(cmd, config, depth, cwd, pathTampered);
-    case 'find': return evaluateFindCommand(cmd, config, depth, cwd, pathTampered);
-    case 'fd': return evaluateFdCommand(cmd, config, depth, cwd, pathTampered);
+    case 'uv': return evaluateUvCommand(cmd, config, depth, cwd, pathTampered, scriptDirs);
+    case 'xargs': return evaluateXargsCommand(cmd, config, depth, cwd, pathTampered, scriptDirs);
+    case 'find': return evaluateFindCommand(cmd, config, depth, cwd, pathTampered, scriptDirs);
+    case 'fd': return evaluateFdCommand(cmd, config, depth, cwd, pathTampered, scriptDirs);
     case 'npx':
     case 'bunx':
-    case 'pnpx': return evaluatePkgRunnerSubcommand(cmd, config, depth, cwd, pathTampered);
+    case 'pnpx': return evaluatePkgRunnerSubcommand(cmd, config, depth, cwd, pathTampered, scriptDirs);
     case 'warden':
       if (!mayRunProbe(cmd.args)) return null;
       if (!isProbe(cmd.args)) return unresolvedAskDetail(cmd.command, cmd.args, 'probe');
       if (!/^[a-zA-Z0-9_./][a-zA-Z0-9_./+:-]*$/.test(cmd.args[2])) return unresolvedAskDetail(cmd.command, cmd.args, 'probe');
-      return evaluateRunnerCommand({ ...cmd, args: cmd.args.slice(2) }, RUNNER_SPECS.command, config, depth, cwd, pathTampered);
+      return evaluateRunnerCommand({ ...cmd, args: cmd.args.slice(2) }, RUNNER_SPECS.command, config, depth, cwd, pathTampered, scriptDirs);
     case 'command':
     case 'env':
     case 'time':
     case 'timeout':
     case 'nohup':
     case 'nice':
-    case 'watch': return evaluateRunnerCommand(cmd, RUNNER_SPECS[cmd.command], config, depth, cwd, pathTampered);
+    case 'watch': return evaluateRunnerCommand(cmd, RUNNER_SPECS[cmd.command], config, depth, cwd, pathTampered, scriptDirs);
   }
   return null;
 }

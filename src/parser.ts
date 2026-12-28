@@ -38,6 +38,7 @@ export interface WalkResult {
   incompleteNodeTypes?: string[];
   tooDeep?: boolean;
   quotedBacktickCommands?: string[];
+  repeats?: boolean;
 }
 
 /**
@@ -449,6 +450,7 @@ function redirectCommand(writes: string[], reads: string[]): ParsedCommand | nul
  * number of outer commands before the body, so the owner indexes stay right. */
 function mergeShellBody(inner: ParseResult, offset: number, result: WalkResult): void {
   if (inner.tooDeep) result.tooDeep = true;
+  if (inner.repeats || inner.chainAssignments.size > 0) result.repeats = true;
   if (inner.hasSubshell) result.hasSubshell = true;
   result.subshellCommands.push(...inner.subshellCommands);
   if (inner.subshellIndexes) {
@@ -676,6 +678,7 @@ export function walkNode(node: Node, result: WalkResult): void {
 
     case 'While': {
       const loop = node as While;
+      result.repeats = true;
       walkCompoundList(loop.clause, result);
       walkCompoundList(loop.body, result);
       break;
@@ -688,6 +691,7 @@ export function walkNode(node: Node, result: WalkResult): void {
 
     case 'For': {
       const f = node as For;
+      result.repeats = true;
       for (const w of f.wordlist) collectExpansionsFromWord(w, result);
       walkCompoundList(f.body, result);
       break;
@@ -704,6 +708,7 @@ export function walkNode(node: Node, result: WalkResult): void {
     }
 
     case 'Function': {
+      result.repeats = true;
       walkNode((node as UnbashFunction).body, result);
       break;
     }
@@ -729,6 +734,7 @@ export function walkNode(node: Node, result: WalkResult): void {
 
     case 'Select': {
       const s = node as Select;
+      result.repeats = true;
       for (const w of s.wordlist) collectExpansionsFromWord(w, result);
       walkCompoundList(s.body, result);
       break;
@@ -742,6 +748,7 @@ export function walkNode(node: Node, result: WalkResult): void {
 
     case 'ArithmeticFor': {
       const loop = node as ArithmeticFor;
+      result.repeats = true;
       // unbash keeps each header operand as raw text, so a command sub there
       // (`for (( i=0; i<$(cmd); i++ ))`) cannot be extracted: mark incomplete -> ask,
       // with the same test as the ArithmeticCommand case below.
@@ -958,5 +965,6 @@ export function parseCommand(input: string, copies: CopyCount = { used: 0 }): Pa
     incompleteNodeTypes: result.incompleteNodeTypes,
     ...(result.tooDeep ? { tooDeep: true } : {}),
     ...(result.quotedBacktickCommands ? { quotedBacktickCommands: result.quotedBacktickCommands } : {}),
+    ...(result.repeats ? { repeats: true } : {}),
   };
 }
