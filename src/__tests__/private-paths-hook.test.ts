@@ -692,6 +692,62 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
     });
   });
 
+  describe('when the rules evaluation throws in a mode that skips the ask', () => {
+    const TOO_DEEP_CMD = '('.repeat(201) + 'true' + ')'.repeat(201);
+    let sessionId: string;
+
+    beforeEach(() => {
+      sessionId = `test-pp-guard-fallback-${randomUUID()}`;
+    });
+
+    afterEach(() => {
+      deactivateYolo(sessionId);
+    });
+
+    function throwingEnv(): NodeJS.ProcessEnv {
+      const env = throwIn(HOOK_BIN, 'wardenEvalWithConfig', homeDir);
+      // Attended and without a private hit the simulated error reaches the user, so the throw is active.
+      const control = runHook({ tool_name: 'Bash', tool_input: { command: 'ls' } }, env);
+      expect(parseOutput(control.stdout).hookSpecificOutput.permissionDecisionReason)
+        .toBe('[warden] fatal: simulated wardenEvalWithConfig failure');
+      return env;
+    }
+
+    it.each<[string, NodeJS.ProcessEnv, Record<string, unknown>, boolean]>([
+      ['bypassPermissions', {}, { permission_mode: 'bypassPermissions' }, false],
+      ['WARDEN_YOLO', { WARDEN_YOLO: '1' }, {}, false],
+      ['session yolo', {}, {}, true],
+    ])('denies a too-deep command under %s', (_mode, env, input, sessionYolo) => {
+      const throwing = throwingEnv();
+      if (sessionYolo) activateYolo(sessionId, null);
+
+      const { stdout, exitCode } = runHook(
+        { tool_name: 'Bash', tool_input: { command: TOO_DEEP_CMD }, session_id: sessionId, ...input },
+        { ...throwing, ...env },
+      );
+
+      expect(exitCode).toBe(2);
+      const output = parseOutput(stdout);
+      expect(output.hookSpecificOutput.permissionDecision).toBe('deny');
+      expect(output.hookSpecificOutput.permissionDecisionReason).toContain("nests deeper than the parser's depth cap");
+    });
+
+    it('still denies a private Bash read under bypassPermissions', () => {
+      const { stdout, stderr, exitCode } = runHook({
+        tool_name: 'Bash',
+        tool_input: { command: `cat ${vaultDir}/secret.md` },
+        permission_mode: 'bypassPermissions',
+      } as Partial<HookInput> & Pick<HookInput, 'tool_name'>, throwingEnv());
+
+      expect(exitCode).toBe(2);
+      const output = parseOutput(stdout);
+      expect(output.hookSpecificOutput.permissionDecision).toBe('deny');
+      expect(output.hookSpecificOutput.permissionDecisionReason)
+        .toMatch(/^\[warden\] private-path: .*touches a private root/);
+      expect(stderr).toContain('private-path');
+    });
+  });
+
   it('leaves bim create to the existing rules', () => {
     // No privatePaths hit (outside the vault) - the existing Bash rules
     // pipeline (not the private gate) decides this, exactly as before.
