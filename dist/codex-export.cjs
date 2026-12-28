@@ -5711,7 +5711,7 @@ var require_lexer = __commonJS({
     var flowIndicatorChars = new Set(",[]{}");
     var invalidAnchorChars = new Set(" ,[]{}\n\r	");
     var isNotAnchorChar = (ch) => !ch || invalidAnchorChars.has(ch);
-    var Lexer2 = class {
+    var Lexer3 = class {
       constructor() {
         this.atEnd = false;
         this.blockScalarIndent = -1;
@@ -6264,7 +6264,7 @@ var require_lexer = __commonJS({
         return yield* this.pushToIndex(i, false);
       }
     };
-    exports2.Lexer = Lexer2;
+    exports2.Lexer = Lexer3;
   }
 });
 
@@ -7316,8 +7316,8 @@ var require_dist = __commonJS({
 });
 
 // src/codex-export.ts
-var import_fs7 = require("fs");
-var import_path12 = require("path");
+var import_fs8 = require("fs");
+var import_path13 = require("path");
 
 // node_modules/.pnpm/unbash@2.2.0/node_modules/unbash/dist/chars.js
 var CH_TAB = 9;
@@ -11669,6 +11669,7 @@ function redirectCommand(writes, reads) {
 }
 function mergeShellBody(inner, offset, result) {
   if (inner.tooDeep) result.tooDeep = true;
+  if (inner.repeats || inner.chainAssignments.size > 0) result.repeats = true;
   if (inner.hasSubshell) result.hasSubshell = true;
   result.subshellCommands.push(...inner.subshellCommands);
   if (inner.subshellIndexes) {
@@ -11845,6 +11846,7 @@ function walkNode(node, result) {
     }
     case "While": {
       const loop = node;
+      result.repeats = true;
       walkCompoundList(loop.clause, result);
       walkCompoundList(loop.body, result);
       break;
@@ -11855,6 +11857,7 @@ function walkNode(node, result) {
     }
     case "For": {
       const f = node;
+      result.repeats = true;
       for (const w of f.wordlist) collectExpansionsFromWord(w, result);
       walkCompoundList(f.body, result);
       break;
@@ -11869,6 +11872,7 @@ function walkNode(node, result) {
       break;
     }
     case "Function": {
+      result.repeats = true;
       walkNode(node.body, result);
       break;
     }
@@ -11886,6 +11890,7 @@ function walkNode(node, result) {
     }
     case "Select": {
       const s = node;
+      result.repeats = true;
       for (const w of s.wordlist) collectExpansionsFromWord(w, result);
       walkCompoundList(s.body, result);
       break;
@@ -11897,6 +11902,7 @@ function walkNode(node, result) {
     }
     case "ArithmeticFor": {
       const loop = node;
+      result.repeats = true;
       if ([loop.initialize, loop.test, loop.update].some(hasArithmeticCommandSub)) {
         result.incomplete = true;
         result.incompleteNodeTypes ??= [];
@@ -12059,7 +12065,8 @@ function parseCommand(input, copies = { used: 0 }) {
     incomplete: result.incomplete === true,
     incompleteNodeTypes: result.incompleteNodeTypes,
     ...result.tooDeep ? { tooDeep: true } : {},
-    ...result.quotedBacktickCommands ? { quotedBacktickCommands: result.quotedBacktickCommands } : {}
+    ...result.quotedBacktickCommands ? { quotedBacktickCommands: result.quotedBacktickCommands } : {},
+    ...result.repeats ? { repeats: true } : {}
   };
 }
 
@@ -12138,6 +12145,174 @@ var import_path7 = require("path");
 var import_os3 = require("os");
 var import_path3 = require("path");
 
+// src/script-args.ts
+var INFO_FLAGS = {
+  python: ["--version", "-V", "--help", "-h"],
+  node: ["--version", "-v", "--help", "-h"],
+  perl: ["--version", "-v", "--help", "-h"],
+  ruby: ["--version", "-v", "--help", "-h"],
+  php: ["--version", "-v", "--help", "-h"]
+};
+var PYTHON_SWITCHES = new Set("BbdEIOPqsSuv");
+var PYTHON_VALUE_FLAGS = new Set("cmWX");
+var PYTHON_X_VALUES = /* @__PURE__ */ new Set(["dev", "utf8", "importtime", "faulthandler"]);
+var NODE_SWITCHES = /* @__PURE__ */ new Set([
+  "--no-warnings",
+  "--no-deprecation",
+  "--trace-warnings",
+  "--trace-uncaught",
+  "--enable-source-maps",
+  "--expose-gc",
+  "--preserve-symlinks",
+  "--experimental-strip-types",
+  "--experimental-transform-types",
+  "--test-only"
+]);
+var NODE_TEXT_FLAGS = /* @__PURE__ */ new Set(["-e", "--eval", "-p", "--print", "-pe"]);
+var ANY_VALUE = /^/;
+var NODE_VALUE_FLAGS = /* @__PURE__ */ new Map([
+  ["--input-type", ANY_VALUE],
+  ["--disable-warning", ANY_VALUE],
+  ["--max-old-space-size", ANY_VALUE],
+  ["--stack-trace-limit", ANY_VALUE],
+  ["--test-name-pattern", ANY_VALUE],
+  ["--test-concurrency", ANY_VALUE],
+  ["--test-reporter", /^(?:spec|tap|dot|junit|lcov)$/]
+]);
+var NODE_OPTIONS_VALUE = /^[\w.,:-]+$/;
+var PERL_SWITCHES = new Set("npaw");
+var PERL_SPLIT = /^(?:[^'"($@/\\\s]|\/(?:[^($@/\\\s]|\\[^($@/\s])+\/)$/;
+var PERL_MODULE = /^(?:strict|warnings|utf8|feature|List::Util)(?:=[\w,]+)?$/;
+var PERL_BAD_OPERAND = /[|<>]|^\s|\s$/;
+var unknownFlag = (flag) => ({ kind: "unknownFlag", flag });
+var missing = (flag) => ({ kind: "missing", flag });
+var readPythonFlag = (args, index, run) => {
+  const arg = args[index];
+  if (arg.startsWith("--")) return unknownFlag(arg);
+  for (let at = 1; at < arg.length; at++) {
+    const flag = `-${arg[at]}`;
+    if (PYTHON_SWITCHES.has(arg[at])) continue;
+    if (!PYTHON_VALUE_FLAGS.has(arg[at])) return unknownFlag(flag);
+    const attached = arg.slice(at + 1);
+    const value = attached || args[index + 1];
+    if (value === void 0) return missing(flag);
+    if (flag === "-c") return { ...run, texts: [value] };
+    if (flag === "-m") return { ...run, module: value };
+    const harmless = flag === "-W" ? !value.includes(".") : PYTHON_X_VALUES.has(value);
+    if (!harmless) return unknownFlag(flag);
+    return attached ? index + 1 : index + 2;
+  }
+  return index + 1;
+};
+function splitNodeFlag(words, index) {
+  const word = words[index];
+  const equals = word.indexOf("=");
+  if (word.startsWith("--") && equals !== -1) {
+    return { flag: word.slice(0, equals), value: word.slice(equals + 1), next: index + 1 };
+  }
+  const following = words[index + 1];
+  return { flag: word, value: following?.startsWith("-") ? void 0 : following, next: index + 2 };
+}
+var readNodeFlag = (args, index, run) => {
+  if (args[index] === "--test") {
+    if (run.texts.length > 0) return unknownFlag("--test");
+    run.testMode = true;
+    return index + 1;
+  }
+  if (NODE_SWITCHES.has(args[index])) return index + 1;
+  if (args[index].startsWith("--print=")) return unknownFlag("--print");
+  const { flag, value, next } = splitNodeFlag(args, index);
+  const isText = NODE_TEXT_FLAGS.has(flag);
+  const allowedValue = isText ? ANY_VALUE : NODE_VALUE_FLAGS.get(flag);
+  if (!allowedValue) return unknownFlag(flag);
+  if (!value) return missing(flag);
+  if (!allowedValue.test(value)) return unknownFlag(flag);
+  if (isText) {
+    if (run.testMode) return unknownFlag("--test");
+    run.texts.push(value);
+  }
+  return next;
+};
+var readPerlFlag = (args, index, run) => {
+  const arg = args[index];
+  if (arg.startsWith("--")) return unknownFlag(arg);
+  for (let at = 1; at < arg.length; at++) {
+    const letter = arg[at];
+    if (letter === "i") return { kind: "inPlace" };
+    if (PERL_SWITCHES.has(letter)) continue;
+    if (letter === "0" || letter === "l") {
+      while (/^\d$/.test(arg.charAt(at + 1))) at++;
+      continue;
+    }
+    const rest = arg.slice(at + 1);
+    if (letter === "F" && PERL_SPLIT.test(rest)) return index + 1;
+    if (letter === "M" && PERL_MODULE.test(rest)) return index + 1;
+    if (letter !== "e" && letter !== "E") return unknownFlag(`-${letter}`);
+    const text = rest || args[index + 1];
+    if (text === void 0) return missing(`-${letter}`);
+    run.texts.push(text);
+    return rest ? index + 1 : index + 2;
+  }
+  return index + 1;
+};
+var readTextFlagOnly = (textFlags) => (args, index, run) => {
+  const flag = args[index];
+  if (!textFlags.includes(flag)) return unknownFlag(flag);
+  if (index + 1 >= args.length) return missing(flag);
+  run.texts.push(args[index + 1]);
+  return index + 2;
+};
+var FLAG_READERS = {
+  python: readPythonFlag,
+  node: readNodeFlag,
+  perl: readPerlFlag,
+  ruby: readTextFlagOnly(["-e", "--eval"]),
+  php: readTextFlagOnly(["-r"])
+};
+function readOperands(interpreter, operands2, run) {
+  if (interpreter === "perl") {
+    const operand = operands2.find((candidate) => PERL_BAD_OPERAND.test(candidate));
+    if (operand !== void 0) return { kind: "badOperand", operand };
+  }
+  if (interpreter === "node" && operands2[0] === "inspect") return unknownFlag("inspect");
+  if (run.testMode) {
+    return operands2.length === 0 ? { kind: "testWithoutFile" } : { ...run, files: operands2 };
+  }
+  if (run.texts.length > 0 || operands2.length === 0 || operands2[0] === "-") return run;
+  return { ...run, files: [operands2[0]] };
+}
+function readInterpreterArgs(interpreter, args) {
+  if (args.length === 1 && INFO_FLAGS[interpreter].includes(args[0])) return { kind: "info" };
+  const run = { kind: "run", texts: [], files: [], testMode: false };
+  let index = 0;
+  while (index < args.length && args[index].startsWith("-") && args[index] !== "-") {
+    if (args[index] === "--") {
+      if (interpreter === "php") return unknownFlag("--");
+      index++;
+      break;
+    }
+    const step = FLAG_READERS[interpreter](args, index, run);
+    if (typeof step !== "number") return step;
+    index = step;
+  }
+  return readOperands(interpreter, args.slice(index), run);
+}
+function isHarmlessNodeOptions(value) {
+  const words = value.split(" ");
+  let index = 0;
+  while (index < words.length) {
+    if (NODE_SWITCHES.has(words[index])) {
+      index++;
+      continue;
+    }
+    const { flag, value: flagValue, next } = splitNodeFlag(words, index);
+    if (!flagValue || !NODE_OPTIONS_VALUE.test(flagValue)) return false;
+    if (!NODE_VALUE_FLAGS.get(flag)?.test(flagValue)) return false;
+    index = next;
+  }
+  return true;
+}
+
 // src/env-danger.ts
 var DANGEROUS_EXEC_ENV = /* @__PURE__ */ new Set([
   "LD_PRELOAD",
@@ -12162,15 +12337,34 @@ var DANGEROUS_EXEC_ENV = /* @__PURE__ */ new Set([
   "PYTHONSTARTUP",
   "FZF_DEFAULT_OPTS",
   "FZF_DEFAULT_COMMAND",
-  "RIPGREP_CONFIG_PATH"
+  "RIPGREP_CONFIG_PATH",
+  "RUBYOPT",
+  "RUBYLIB",
+  "PERL5LIB",
+  "PYTHONHOME"
 ]);
 function matchesDangerousEnv(token) {
   const idx = token.indexOf("=");
   if (idx === -1) return null;
-  const name = token.slice(0, idx);
+  const appends = token[idx - 1] === "+";
+  const name = token.slice(0, appends ? idx - 1 : idx);
+  if (name === "NODE_OPTIONS") {
+    if (appends) return name;
+    const value = token.slice(idx + 1).replace(/^(["'])(.*)\1$/s, "$2");
+    return isHarmlessNodeOptions(value) ? null : name;
+  }
   return DANGEROUS_EXEC_ENV.has(name) ? name : null;
 }
-var DANGEROUS_EXEC_ENV_PATTERN = `^(${[...DANGEROUS_EXEC_ENV].join("|")})=`;
+var NODE_OPTIONS_WORD = `(?:${[
+  ...NODE_SWITCHES,
+  ...[...NODE_VALUE_FLAGS].map(([flag, allowed]) => {
+    const value = allowed === ANY_VALUE ? NODE_OPTIONS_VALUE : allowed;
+    return `${flag}(?:=| (?!-))${value.source.slice(1, -1)}`;
+  })
+].join("|")})`;
+var NODE_OPTIONS_WORDS = `${NODE_OPTIONS_WORD}(?: ${NODE_OPTIONS_WORD})*`;
+var HARMLESS_NODE_OPTIONS = `(?:${NODE_OPTIONS_WORDS}|"${NODE_OPTIONS_WORDS}"|'${NODE_OPTIONS_WORDS}')$`;
+var DANGEROUS_EXEC_ENV_PATTERN = `^(?:(?:${[...DANGEROUS_EXEC_ENV].join("|")})\\+?=|NODE_OPTIONS(?:\\+=|=(?!${HARMLESS_NODE_OPTIONS})))`;
 
 // src/defaults.ts
 var SAFE_DEV_TOOLS = [
@@ -14790,6 +14984,102 @@ function describeSignals(details, read = readProcesses) {
   }));
 }
 
+// src/script-dirs.ts
+var UNKNOWN_DIRS = { must: [null], may: [] };
+var MAX_DIRS = 64;
+function startDirs(cwd) {
+  return { must: [cwd ?? process.cwd()], may: [] };
+}
+function unwrapCommandBuiltin(name, args) {
+  let i = 0;
+  while (name === "command") {
+    for (; i < args.length && args[i].startsWith("-") && args[i] !== "--"; i++) {
+      if (/[vV]/.test(args[i])) return ["", []];
+    }
+    if (args[i] === "--") i++;
+    if (i >= args.length) return ["", []];
+    name = args[i++];
+  }
+  return [name, args.slice(i)];
+}
+function unwrapCommand(cmd) {
+  let [name, args] = unwrapCommandBuiltin(cmd.command, cmd.args);
+  while (name === "builtin" || name === "time") {
+    const i = args.findIndex((a) => !a.startsWith("-"));
+    if (i === -1) return makeCommand("", []);
+    [name, args] = unwrapCommandBuiltin(args[i], args.slice(i + 1));
+  }
+  return { ...cmd, command: name, args };
+}
+var DIR_CHANGES = /* @__PURE__ */ new Set(["cd", "pushd", "popd"]);
+var DIR_CHANGE_WORD = /\b(cd|pushd|popd)\b/;
+function namesSetByCommands(commands) {
+  const names = /* @__PURE__ */ new Set();
+  for (const cmd of commands) {
+    for (const word of [...cmd.args, ...cmd.envPrefixes]) {
+      for (const m of word.matchAll(/(?:^|=|-v)([A-Za-z_]\w*)(?=\+?=|\[|$)/g)) names.add(m[1]);
+    }
+  }
+  return names;
+}
+function nestsDirChange(parsed) {
+  return [...parsed.commands.map((c) => c.raw), ...parsed.subshellCommands].some((text) => DIR_CHANGE_WORD.test(text.replace(/[\\'"]/g, "")));
+}
+var PLAIN_DIR = /^(?![-+=]|$)(?:~(?=\/|$))?[\p{L}\p{N}_.\/@%+,:= -]*$/u;
+var VARIABLE = /^(?!\$\{?(?:OLD)?PWD\b)\$(?:([A-Za-z]\w*)|\{([A-Za-z]\w*)\})$/;
+function readDirChange(cmd, index, parsed, setNames, env) {
+  const args = cmd.args[0] === "--" ? cmd.args.slice(1) : cmd.args;
+  if (cmd.command === "popd" || args.length > 1) return null;
+  if (args.length === 0) return cmd.command === "cd" ? [makeCommand("cd", [])] : null;
+  if (PLAIN_DIR.test(args[0])) return [makeCommand(cmd.command, args)];
+  const variable = VARIABLE.exec(args[0]);
+  if (!variable) return null;
+  const name = variable[1] ?? variable[2];
+  const assignment = parsed.chainAssignments.get(name);
+  if (!assignment || assignment.isDynamic || assignment.value === null) return null;
+  if (assignment.earlier || (assignment.from ?? 0) > index || env[name] !== void 0 || setNames.has(name)) return null;
+  if (!PLAIN_DIR.test(assignment.value) || /[~ ]/.test(assignment.value)) return null;
+  return [makeCommand(cmd.command, [assignment.value]), makeCommand("cd", [])];
+}
+function reachableDirs(start, changes, env) {
+  const all = new Set(start);
+  for (const change of changes.flat()) {
+    for (const dir of [...all]) {
+      if (dir !== null) all.add(cdChainBases([change, makeCommand("", [])], dir, env, /* @__PURE__ */ new Map(), MAX_DIRS)[1]);
+    }
+    if (all.size > MAX_DIRS) return null;
+  }
+  return all;
+}
+function dirsPerCommand(parsed, start, env) {
+  const same = (dirs) => Array.from({ length: parsed.commands.length + 1 }, () => dirs);
+  const setNames = namesSetByCommands(parsed.commands);
+  const commands = parsed.commands.map(unwrapCommand);
+  const changesDir = commands.some((c) => DIR_CHANGES.has(c.command));
+  const movesTargets = ["CDPATH", "HOME"].some((name) => setNames.has(name) || parsed.chainAssignments.has(name));
+  if (movesTargets && (changesDir || nestsDirChange(parsed))) return same(UNKNOWN_DIRS);
+  if (!changesDir) return same(start);
+  if (parsed.repeats || env.CDPATH) return same(UNKNOWN_DIRS);
+  const changes = [];
+  for (const [i, cmd] of commands.entries()) {
+    if (!DIR_CHANGES.has(cmd.command)) continue;
+    const forms = readDirChange(cmd, i, parsed, setNames, env);
+    if (!forms) return same(UNKNOWN_DIRS);
+    changes.push(forms);
+    commands[i] = forms[0];
+  }
+  const known = (dirs) => dirs.filter((d) => d !== null);
+  const starts = known([...start.must, ...start.may]);
+  if (starts.length < start.must.length + start.may.length) return same(UNKNOWN_DIRS);
+  const all = reachableDirs(starts, changes, env);
+  if (!all) return same(UNKNOWN_DIRS);
+  const chains = known(start.must).map((dir) => cdChainBases([...commands, makeCommand("", [])], dir, env, /* @__PURE__ */ new Map(), Infinity));
+  return same(start).map((_, i) => {
+    const must = [...new Set(chains.map((bases) => bases[i]))];
+    return { must, may: [...all].filter((dir) => !must.includes(dir)) };
+  });
+}
+
 // src/subcommand-runner.ts
 function asParseResult(cmd) {
   return {
@@ -14848,7 +15138,7 @@ function parseUvRunSubcommand(args) {
     }
   };
 }
-function evaluateUvCommand(cmd, config, depth = 0, cwd, pathTampered = false) {
+function evaluateUvCommand(cmd, config, depth = 0, cwd, pathTampered = false, scriptDirs = startDirs(cwd)) {
   const { command, args } = cmd;
   if (args[0] !== "run") return null;
   const { subcommand, unresolved } = parseUvRunSubcommand(args);
@@ -14864,7 +15154,7 @@ function evaluateUvCommand(cmd, config, depth = 0, cwd, pathTampered = false) {
     }
     return null;
   }
-  const result = evaluate(asParseResult(subcommand), config, depth + 1, cwd, pathTampered);
+  const result = evaluate(asParseResult(subcommand), config, depth + 1, cwd, pathTampered, scriptDirs);
   return applyMark({
     command,
     args,
@@ -14951,7 +15241,7 @@ function parseXargsSubcommand(args) {
     subcommand: makeCommand(args[i], args.slice(i + 1))
   };
 }
-function evaluateXargsCommand(cmd, config, depth = 0, cwd, pathTampered = false) {
+function evaluateXargsCommand(cmd, config, depth = 0, cwd, pathTampered = false, scriptDirs = startDirs(cwd)) {
   const { command, args } = cmd;
   const { subcommand, unresolved } = parseXargsSubcommand(args);
   if (unresolved || !subcommand) {
@@ -14964,7 +15254,7 @@ function evaluateXargsCommand(cmd, config, depth = 0, cwd, pathTampered = false)
     };
   }
   const { parsed, unparseable, bodyMark } = extractInnerCommand(subcommand, config, depth, cwd);
-  const result = evaluate(parsed, config, depth + 1, cwd, pathTampered);
+  const result = evaluate(parsed, config, depth + 1, cwd, pathTampered, scriptDirs);
   const mark = strongerMark(result.unreadable, bodyMark);
   if (unparseable && result.decision !== "deny") {
     return applyMark({
@@ -15013,13 +15303,13 @@ function parseExecCommands(args, execFlags) {
   }
   return commands;
 }
-function judgeExecCommands(cmd, execCommands, label, config, depth, cwd, pathTampered = false) {
+function judgeExecCommands(cmd, execCommands, label, config, depth, cwd, pathTampered = false, scriptDirs = startDirs(cwd)) {
   const { command, args } = cmd;
   let firstDeny = null;
   let firstAsk = null;
   let mark;
   for (const execCmd of execCommands) {
-    const result = evaluate(asParseResult(execCmd), config, depth + 1, cwd, pathTampered);
+    const result = evaluate(asParseResult(execCmd), config, depth + 1, cwd, pathTampered, scriptDirs);
     mark = strongerMark(mark, result.unreadable, shellBodyMark(execCmd, config, depth + 1, cwd));
     if (result.decision === "allow") continue;
     const detail = {
@@ -15039,20 +15329,22 @@ function judgeExecCommands(cmd, execCommands, label, config, depth, cwd, pathTam
   if (!mark) return null;
   return applyMark({ command, args, decision: "allow", reason: `${label} commands are safe`, matchedRule: `${command}:exec` }, mark);
 }
-function evaluateFdCommand(cmd, config, depth = 0, cwd, pathTampered = false) {
+function evaluateFdCommand(cmd, config, depth = 0, cwd, pathTampered = false, scriptDirs = startDirs(cwd)) {
   const { command, args } = cmd;
   if (args.some((a) => /^--exec(-batch)?=/.test(a) || /^-[A-Za-z]{2,}$/.test(a) && /[xX]/.test(a))) {
     return unresolvedAskDetail(command, args, "fd --exec");
   }
   const execCommands = parseExecCommands(args, FD_EXEC_FLAGS);
-  const judged = judgeExecCommands(cmd, execCommands, "fd --exec", config, depth, cwd, pathTampered);
+  const changesDir = args.some((a) => /^-(?!-).*C/.test(a) || a.startsWith("--base-directory"));
+  const judged = judgeExecCommands(cmd, execCommands, "fd --exec", config, depth, cwd, pathTampered, changesDir ? UNKNOWN_DIRS : scriptDirs);
   if (judged) return judged;
   return execCommands.length === 0 ? { command, args, decision: "allow", reason: "fd without --exec", matchedRule: "fd:safe" } : { command, args, decision: "allow", reason: "fd --exec commands are safe", matchedRule: "fd:exec" };
 }
-function evaluateFindCommand(cmd, config, depth = 0, cwd, pathTampered = false) {
+function evaluateFindCommand(cmd, config, depth = 0, cwd, pathTampered = false, scriptDirs = startDirs(cwd)) {
   const { command, args } = cmd;
   const execCommands = parseExecCommands(args, FIND_EXEC_FLAGS);
-  const firstAsk = judgeExecCommands(cmd, execCommands, "find -exec", config, depth, cwd, pathTampered);
+  const dirs = args.some((a) => a === "-execdir" || a === "-okdir") ? UNKNOWN_DIRS : scriptDirs;
+  const firstAsk = judgeExecCommands(cmd, execCommands, "find -exec", config, depth, cwd, pathTampered, dirs);
   if (firstAsk?.decision === "deny") return firstAsk;
   if (args.some((a) => a === "-delete")) {
     return applyMark({ command, args, decision: "ask", reason: "find -delete can remove files", matchedRule: "find:delete" }, firstAsk?.unreadable);
@@ -15068,14 +15360,17 @@ function evaluateFindCommand(cmd, config, depth = 0, cwd, pathTampered = false) 
 }
 var COMMANDS_WITH_SCRIPT_EVALUATORS = /* @__PURE__ */ new Set(["node", "tsx", "ts-node", "python", "python3", "perl"]);
 var PKG_RUNNER_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set(["--package", "-p", "--call", "-c"]);
-function evaluatePkgRunnerSubcommand(cmd, config, depth, cwd, pathTampered = false) {
+var NPX_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set([...PKG_RUNNER_FLAGS_WITH_VALUE, "--workspace", "-w"]);
+var WORKSPACE_FLAG = /^(--workspaces?|-ws?)(=|$)/;
+function evaluatePkgRunnerSubcommand(cmd, config, depth, cwd, pathTampered = false, scriptDirs = startDirs(cwd)) {
   const { command, args } = cmd;
-  const { index } = skipLeadingFlags(args, { withValue: PKG_RUNNER_FLAGS_WITH_VALUE });
+  const { index } = skipLeadingFlags(args, { withValue: command === "npx" ? NPX_FLAGS_WITH_VALUE : PKG_RUNNER_FLAGS_WITH_VALUE });
   if (index >= args.length) return null;
   const subcmd = args[index];
   if (!COMMANDS_WITH_SCRIPT_EVALUATORS.has(subcmd)) return null;
   const subArgs = args.slice(index + 1);
-  const subResult = evaluateCommand(makeCommand(subcmd, subArgs), config, depth + 1, void 0, cwd, pathTampered);
+  const dirs = args.slice(0, index).some((a) => WORKSPACE_FLAG.test(a)) ? UNKNOWN_DIRS : scriptDirs;
+  const subResult = evaluateCommand(makeCommand(subcmd, subArgs), config, depth + 1, void 0, cwd, pathTampered, dirs);
   return applyMark({
     command,
     args,
@@ -15222,7 +15517,7 @@ function resolveRunnerIndex(spec, args) {
   if ("ask" in durationResult) return { ask: true };
   return { index: durationResult.index, execMode, envPathTampered };
 }
-function evaluateRunnerCommand(cmd, spec, config, depth = 0, cwd, pathTampered = false) {
+function evaluateRunnerCommand(cmd, spec, config, depth = 0, cwd, pathTampered = false, scriptDirs = startDirs(cwd)) {
   const { command, args } = cmd;
   const lookupAllow = checkCommandLookup(cmd);
   if (lookupAllow) return lookupAllow;
@@ -15237,7 +15532,8 @@ function evaluateRunnerCommand(cmd, spec, config, depth = 0, cwd, pathTampered =
   }
   if (UNRESOLVABLE_INNER_TOKEN.test(args[index])) return unresolvedAskDetail(command, args, command);
   const { parsed, unparseable, bodyMark } = resolveInnerParsed(spec, execMode, args, index, config, depth, cwd);
-  const result = evaluate(parsed, config, depth + 1, cwd, pathTampered || envPathTampered);
+  const changesDir = command === "env" && args.slice(0, index).some((a) => /^-(?!-).*C/.test(a));
+  const result = evaluate(parsed, config, depth + 1, cwd, pathTampered || envPathTampered, changesDir ? UNKNOWN_DIRS : scriptDirs);
   const mark = strongerMark(result.unreadable, bodyMark);
   if (unparseable && result.decision !== "deny") {
     return applyMark(unresolvedAskDetail(command, args, command), mark);
@@ -15254,25 +15550,25 @@ function evaluateRunnerCommand(cmd, spec, config, depth = 0, cwd, pathTampered =
     ...result.fromProjectConfig && { fromProjectConfig: true }
   }, mark);
 }
-function trySubcommandRunner(cmd, config, depth, cwd, pathTampered = false) {
+function trySubcommandRunner(cmd, config, depth, cwd, pathTampered = false, scriptDirs = startDirs(cwd)) {
   switch (cmd.command) {
     case "uv":
-      return evaluateUvCommand(cmd, config, depth, cwd, pathTampered);
+      return evaluateUvCommand(cmd, config, depth, cwd, pathTampered, scriptDirs);
     case "xargs":
-      return evaluateXargsCommand(cmd, config, depth, cwd, pathTampered);
+      return evaluateXargsCommand(cmd, config, depth, cwd, pathTampered, scriptDirs);
     case "find":
-      return evaluateFindCommand(cmd, config, depth, cwd, pathTampered);
+      return evaluateFindCommand(cmd, config, depth, cwd, pathTampered, scriptDirs);
     case "fd":
-      return evaluateFdCommand(cmd, config, depth, cwd, pathTampered);
+      return evaluateFdCommand(cmd, config, depth, cwd, pathTampered, scriptDirs);
     case "npx":
     case "bunx":
     case "pnpx":
-      return evaluatePkgRunnerSubcommand(cmd, config, depth, cwd, pathTampered);
+      return evaluatePkgRunnerSubcommand(cmd, config, depth, cwd, pathTampered, scriptDirs);
     case "warden":
       if (!mayRunProbe(cmd.args)) return null;
       if (!isProbe(cmd.args)) return unresolvedAskDetail(cmd.command, cmd.args, "probe");
       if (!/^[a-zA-Z0-9_./][a-zA-Z0-9_./+:-]*$/.test(cmd.args[2])) return unresolvedAskDetail(cmd.command, cmd.args, "probe");
-      return evaluateRunnerCommand({ ...cmd, args: cmd.args.slice(2) }, RUNNER_SPECS.command, config, depth, cwd, pathTampered);
+      return evaluateRunnerCommand({ ...cmd, args: cmd.args.slice(2) }, RUNNER_SPECS.command, config, depth, cwd, pathTampered, scriptDirs);
     case "command":
     case "env":
     case "time":
@@ -15280,7 +15576,7 @@ function trySubcommandRunner(cmd, config, depth, cwd, pathTampered = false) {
     case "nohup":
     case "nice":
     case "watch":
-      return evaluateRunnerCommand(cmd, RUNNER_SPECS[cmd.command], config, depth, cwd, pathTampered);
+      return evaluateRunnerCommand(cmd, RUNNER_SPECS[cmd.command], config, depth, cwd, pathTampered, scriptDirs);
   }
   return null;
 }
@@ -15743,9 +16039,695 @@ function tryRemoteExec(cmd, config, depth) {
   return null;
 }
 
+// src/script-eval.ts
+var import_fs7 = require("fs");
+var import_path12 = require("path");
+
 // src/script-scanner.ts
 var import_fs6 = require("fs");
 var import_path11 = require("path");
+
+// src/script-names.ts
+var setOf = (text) => new Set(text.trim().split(/\s+/));
+var UnknownName = class extends Error {
+};
+function fail(name) {
+  throw new UnknownName(name);
+}
+function findUnknownName(code, language) {
+  try {
+    if (code.includes("\0")) fail("null character");
+    if (language === "python") checkPython(code);
+    else if (language === "typescript") checkJavaScript(code);
+    else new PerlChecker(code).check();
+    return null;
+  } catch (err) {
+    if (err instanceof UnknownName) return err.message;
+    throw err;
+  }
+}
+var NUMBER = /0[xXoObB][\da-fA-F_]+n?|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d[\d_]*)?[jJn]?/y;
+var WORD = /[A-Za-z_]\w*/y;
+var LINE_ENDS = "\n\r\u2028\u2029";
+var CLOSERS = { "(": ")", "[": "]", "{": "}", "${": "}" };
+var textAt = (tokens, i) => tokens[i]?.text ?? "";
+var Lexer2 = class {
+  // indexes of the open brackets
+  constructor(code) {
+    this.code = code;
+  }
+  pos = 0;
+  tokens = [];
+  stack = [];
+  run() {
+    while (this.pos < this.code.length) this.next();
+    if (this.stack.length > 0) fail("open bracket");
+    return this.tokens;
+  }
+  take(regex) {
+    regex.lastIndex = this.pos;
+    const match = regex.exec(this.code);
+    if (!match) return null;
+    this.pos = regex.lastIndex;
+    return match[0];
+  }
+  takeNumber() {
+    const number = this.take(NUMBER);
+    if (number !== null && /[\w$]/.test(this.code.charAt(this.pos))) fail(number + this.code[this.pos]);
+    return number;
+  }
+  push(kind, text) {
+    this.tokens.push({ kind, text });
+  }
+  pushBracket(text) {
+    this.push("op", text);
+    const i = this.tokens.length - 1;
+    if (text in CLOSERS) this.stack.push(i);
+    else if (CLOSERS[textAt(this.tokens, this.stack[this.stack.length - 1])] !== text) fail(text);
+    else this.tokens[i].open = this.stack.pop();
+  }
+  /** Reads to the closing quote and returns the text between the quotes. */
+  takeQuoted(quote2, multiline) {
+    const start = this.pos;
+    while (this.pos < this.code.length) {
+      if (this.code.startsWith(quote2, this.pos)) {
+        this.pos += quote2.length;
+        return this.code.slice(start, this.pos - quote2.length);
+      }
+      const char = this.code[this.pos];
+      if (!multiline && LINE_ENDS.includes(char)) break;
+      this.pos += char === "\\" ? 2 : 1;
+    }
+    return fail("unterminated string");
+  }
+};
+var PY_ATTRIBUTES = setOf(`
+  Counter DOTALL DictReader I IGNORECASE JSONDecodeError M MULTILINE OrderedDict Path PurePath S SequenceMatcher VERBOSE X absolute abspath accumulate
+  add append argv as_integer_ratio as_posix ascii_letters ascii_lowercase ascii_uppercase b64decode b64encode basename bit_length blake2b blake2s
+  byteorder calcsize capitalize casefold category ceil center chain choice choices comb combinations commonpath compile conjugate copy cos count
+  cpu_count cwd cycle date datetime day days decode dedent defaultdict deque difference digest digits dirname discard dumps e elements encode end
+  endswith environ escape executable exists exit exp expanduser extend factorial fieldnames fill find findall finditer flags floor format fragment
+  fromhex fromisoformat fromtimestamp fsum fullmatch gcd get getcwd getenv getmtime getpid getsize getsizeof glob gmtime group groupby groupdict
+  groups hex hexdigest hexlify home hostname hour hypot imag implementation indent index inf intersection ip_address ip_network is_dir is_file
+  is_integer is_symlink isalnum isalpha isclose isdigit isdir isfile islice islink isoformat isspace issubset issuperset items iterdir join keys lcm
+  line_num linesep listdir ljust load loads localtime log log10 log2 lower lstrip machine major match maxsize md5 mean median micro minor minute mode
+  monotonic month most_common name nan ndiff netloc node normalize normpath now pack parent parents parse parse_qs parse_qsl partition parts path
+  perf_counter permutations pformat pi platform pop port pprint prefix processor prod product pstdev punctuation python_version query quote quote_plus
+  randint random ratio read read_bytes read_text reader readline readlines real realpath reduce relative_to release relpath removeprefix removesuffix
+  repeat resolve reverse rfind rglob rjust rpartition rsplit rstrip sample scandir scheme search second seconds seed sep setdefault sha1 sha224 sha256
+  sha384 sha512 shorten shuffle sin sort span split splitext splitlines sqrt st_mode st_mtime st_size starmap start startswith stat stderr stdev stdin
+  stdout stem strftime strip strptime sub subn suffix suffixes tan time timedelta timestamp timezone title today token_bytes token_hex token_urlsafe
+  total_seconds unescape unhexlify unified_diff uniform union unpack unpack_from unquote unquote_plus update upper urlencode urljoin urlparse
+  urlsafe_b64decode urlsafe_b64encode urlsplit urlunparse utc utcnow uuid1 uuid3 uuid4 uuid5 values variance version version_info walk weekday wrap
+  year zfill zip_longest
+`);
+var PY_MODULES = setOf(`
+  json re math cmath datetime time calendar collections itertools functools statistics string textwrap decimal fractions random secrets hashlib base64
+  binascii uuid urllib.parse html csv pprint struct unicodedata difflib ipaddress colorsys tomllib locale platform pathlib sys os os.path __future__
+`);
+var PY_KEYWORDS = setOf(`
+  False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not
+  or pass raise return try while with yield
+`);
+var PY_CALLS = setOf(`
+  print len str int float bool bytes sorted min max sum abs round range list dict set tuple enumerate zip repr type any all reversed ord hex bin oct
+  isinstance hasattr divmod pow hash format map filter next iter open Path Counter defaultdict OrderedDict deque datetime date timedelta Decimal
+  Fraction
+`);
+var PY_BANNED = setOf("eval exec compile breakpoint input globals locals vars setattr delattr getattr builtins help memoryview");
+var PY_DUNDERS = setOf("__file__ __name__ __version__ __doc__");
+var PY_PATH_WORDS = setOf("Path PurePath pathlib");
+var PY_READ_MODES = setOf(`'r' 'rb' 'rt' "r" "rb" "rt"`);
+var PY_OPEN_KEYWORDS = setOf("encoding errors newline");
+var PythonLexer = class extends Lexer2 {
+  expressions = [];
+  // the code of each f-string expression
+  line = 1;
+  next() {
+    if (this.take(/[ \t\f]+/y) !== null) return;
+    if (this.take(/\r\n|\r|\n/y) !== null) {
+      this.line++;
+      if (this.stack.length === 0) this.push("newline", "\n");
+      return;
+    }
+    const comment = this.take(/#[^\r\n]*/y);
+    if (comment === null) return this.takeToken();
+    if (this.line > 2) return;
+    for (const [cookie, name] of comment.matchAll(/coding[:=][ \t]*([-\w.]*)/g)) {
+      if (!/^utf-?8$/i.test(name)) fail(cookie);
+    }
+  }
+  /** `own` is the quote of the f-string around the code, if any. */
+  takeToken(own) {
+    const prefix = this.take(/(?:[bBuU]|[bB]?[rR]|[rR][bB]|[fFtT][rR]?|[rR][fFtT])?(?=['"])/y);
+    if (prefix !== null) return this.takeString(prefix, own);
+    const name = this.take(WORD);
+    if (name !== null) return this.push("name", name);
+    const number = this.takeNumber();
+    if (number !== null) return this.push("number", number);
+    const bracket = this.take(/[()[\]{}]/y);
+    if (bracket !== null) return this.pushBracket(bracket);
+    this.push("op", this.take(/\.\.\.|[.,:;+\-*/%@&|^~<>=!]/y) ?? fail(this.code[this.pos]));
+  }
+  takeString(prefix, own) {
+    const quote2 = this.take(/"""|'''|"|'/y) ?? fail("string");
+    const formatted = /[ft]/i.test(prefix);
+    if (own !== void 0) {
+      if (formatted || quote2.length > 1 || quote2 === own) fail("nested string");
+      const text = this.takeQuoted(quote2, false);
+      if (text.includes("\\") || text.includes(own)) fail("nested string");
+      this.push("string", prefix + quote2 + text + quote2);
+    } else if (formatted) {
+      this.takeFormatted(quote2);
+      this.push("string", 'f""');
+    } else {
+      this.push("string", prefix + quote2 + this.takeQuoted(quote2, quote2.length > 1) + quote2);
+    }
+  }
+  takeFormatted(quote2) {
+    while (!this.code.startsWith(quote2, this.pos)) {
+      const char = this.code[this.pos];
+      const next = this.code[this.pos + 1];
+      if (char === void 0 || quote2.length === 1 && LINE_ENDS.includes(char)) fail("unterminated string");
+      if (char === "\\") {
+        if (next === "N") fail("\\N");
+        this.pos += next === "{" || next === "}" ? 1 : 2;
+      } else if (char === "{" && next !== "{") {
+        this.pos++;
+        this.takeExpression(quote2[0], false);
+      } else if (char === "}" && next !== "}") {
+        fail("}");
+      } else {
+        this.pos += char === "{" || char === "}" ? 2 : 1;
+      }
+    }
+    this.pos += quote2.length;
+  }
+  takeExpression(own, inSpec) {
+    const { tokens, stack } = this;
+    this.tokens = [];
+    this.stack = [];
+    for (; ; ) {
+      const char = this.code[this.pos];
+      if (char === void 0 || char === own || "#\\\r\n".includes(char)) fail("f-string expression");
+      if (this.stack.length === 0 && (char === "}" || char === ":")) break;
+      if (this.take(/[ \t]+/y) === null) this.takeToken(own);
+    }
+    this.expressions.push(this.tokens);
+    this.tokens = tokens;
+    this.stack = stack;
+    if (this.code[this.pos++] === ":") this.takeFormatSpec(own, inSpec);
+  }
+  takeFormatSpec(own, inSpec) {
+    for (; ; ) {
+      const char = this.code[this.pos++];
+      if (char === "}") return;
+      if (char === void 0 || char === own || "\\\r\n".includes(char)) fail("format specification");
+      if (char !== "{") continue;
+      if (inSpec) fail("format specification");
+      this.takeExpression(own, true);
+    }
+  }
+};
+function readArguments(tokens) {
+  const result = /* @__PURE__ */ new Map();
+  const stack = [];
+  tokens.forEach(({ kind, text }, i) => {
+    if (kind !== "op") return;
+    const top = stack[stack.length - 1];
+    const argument = () => tokens.slice(top.start, Math.min(i, top.start + 3));
+    if (text in CLOSERS) {
+      stack.push({ open: i, start: i + 1, args: [] });
+    } else if (text === "," && top) {
+      top.args.push(argument());
+      top.start = i + 1;
+    } else if (")]}".includes(text)) {
+      if (top.start < i) top.args.push(argument());
+      result.set(top.open, top.args);
+      stack.pop();
+    }
+  });
+  return result;
+}
+var isKeywordArgument = (arg) => arg[0]?.kind === "name" && textAt(arg, 1) === "=" && textAt(arg, 2) !== "=";
+var isPositional = (arg) => arg.length > 0 && arg[0].text !== "*" && !isKeywordArgument(arg);
+function isReadOnlyOpen(args) {
+  if (!args || args.length === 0 || !isPositional(args[0])) return false;
+  const hasMode = args.length > 1 && args[1].length === 1 && PY_READ_MODES.has(args[1][0].text);
+  return args.slice(hasMode ? 2 : 1).every((arg) => isKeywordArgument(arg) && PY_OPEN_KEYWORDS.has(arg[0].text));
+}
+var PythonChecker = class {
+  constructor(tokens, imported, hasPath) {
+    this.tokens = tokens;
+    this.imported = imported;
+    this.hasPath = hasPath;
+    this.args = readArguments(tokens);
+  }
+  args;
+  check() {
+    for (let i = 0; i < this.tokens.length; i++) {
+      const { kind, text } = this.tokens[i];
+      if (kind !== "name") continue;
+      const before = textAt(this.tokens, i - 1);
+      if (before === ".") this.checkAttribute(i, text);
+      else if (text === "import") i = this.checkImport(i);
+      else if (text === "from" && ["", "\n", ";", ":"].includes(before)) i = this.checkFromImport(i);
+      else this.checkName(i, text);
+    }
+  }
+  checkAttribute(i, name) {
+    if (PY_ATTRIBUTES.has(name)) return;
+    const owner = [5, 4, 3, 2].map((back) => textAt(this.tokens, i - back));
+    if (name === "write" && owner[0] !== "." && /^sys \. std(?:out|err)$/.test(owner.slice(1).join(" "))) return;
+    const args = this.args.get(i + 1);
+    const isText = !this.hasPath && owner[3] !== "os";
+    if (name === "replace" && isText && args?.length === 2 && args.every(isPositional)) return;
+    fail(name);
+  }
+  checkName(i, name) {
+    if (PY_BANNED.has(name) || name.startsWith("_") && !PY_DUNDERS.has(name)) fail(name);
+    const next = textAt(this.tokens, i + 1);
+    if (name === "os" && (next !== "." || this.tokens[i + 2]?.kind !== "name")) fail(name);
+    if (name === "open" && (next !== "(" || !isReadOnlyOpen(this.args.get(i + 1)))) fail(name);
+    if (next === "(" && !PY_KEYWORDS.has(name) && !PY_CALLS.has(name) && !this.imported.has(name)) fail(name);
+  }
+  checkStatementEnd(i) {
+    const text = textAt(this.tokens, i);
+    return ["", "\n", ";"].includes(text) ? i : fail(text);
+  }
+  /** Reads a dotted module name and returns the index behind it. */
+  checkModule(i) {
+    let module2 = textAt(this.tokens, i);
+    for (i++; textAt(this.tokens, i) === "."; i += 2) module2 += `.${textAt(this.tokens, i + 1)}`;
+    if (!PY_MODULES.has(module2)) fail(module2);
+    return i;
+  }
+  checkImport(i) {
+    do
+      i = this.checkModule(i + 1);
+    while (textAt(this.tokens, i) === ",");
+    return this.checkStatementEnd(i);
+  }
+  checkFromImport(i) {
+    i = this.checkModule(i + 1);
+    if (textAt(this.tokens, i) !== "import") fail("from");
+    do {
+      const name = textAt(this.tokens, i + 1);
+      if (!PY_CALLS.has(name) && !PY_ATTRIBUTES.has(name)) fail(name || "import");
+      this.imported.add(name);
+      i += 2;
+    } while (textAt(this.tokens, i) === ",");
+    return this.checkStatementEnd(i);
+  }
+};
+function checkPython(code) {
+  const lexer = new PythonLexer(code);
+  const sequences = [lexer.run(), ...lexer.expressions];
+  const hasPath = sequences.some((tokens) => tokens.some(({ text }) => PY_PATH_WORDS.has(text)));
+  const imported = /* @__PURE__ */ new Set();
+  for (const tokens of sequences) new PythonChecker(tokens, imported, hasPath).check();
+}
+var JS_WORDS = setOf(`
+  constructor Function eval mainModule getBuiltinModule binding dlopen _load Reflect globalThis global module WebAssembly __proto__ getPrototypeOf
+  setPrototypeOf getOwnPropertyDescriptor getOwnPropertyDescriptors getOwnPropertyNames setEngine
+`);
+var JS_WORD_PATTERN = new RegExp(`\\b(?:${[...JS_WORDS].join("|")})\\b`);
+var JS_BANNED = setOf(`
+  this arguments root self window Bun Deno async_hooks cluster dgram diagnostics_channel dns domain http http2 https inspector net perf_hooks repl
+  sqlite sys tls trace_events v8 vm wasi worker_threads
+`);
+var JS_MODULES = setOf("path url util os assert crypto fs buffer events querystring string_decoder");
+var JS_OPERATOR_WORDS = setOf("return typeof instanceof in new delete void throw case do else");
+var JS_AMBIGUOUS_WORDS = setOf("of yield await default extends break continue debugger");
+var JS_CALL_KEYWORDS = setOf("if for while switch catch function super of yield await return typeof instanceof in new delete void throw case do else");
+var JS_CALLS = setOf(`
+  String Number Boolean BigInt parseInt parseFloat isNaN isFinite Array Object Date Symbol Map Set require encodeURIComponent decodeURIComponent
+  encodeURI decodeURI
+`);
+var JS_FS = setOf("readFileSync readFile existsSync statSync lstatSync readdirSync realpathSync");
+var JS_FS_PROMISES = setOf("readFile stat lstat readdir realpath access");
+var JS_PROCESS = setOf("version versions argv env cwd platform arch memoryUsage uptime pid hrtime");
+var JS_IMPORT_CLAUSE = /^(?:[\w$]+|(?:[\w$]+ , )?(?:\* as [\w$]+|\{(?: [\w$]+(?: as [\w$]+)? ,)*(?: [\w$]+(?: as [\w$]+)?)? \}))$/;
+var isAttribute = (tokens, i) => [".", "?."].includes(textAt(tokens, i - 1));
+function endsValue(tokens, i) {
+  let last = i;
+  while (textAt(tokens, last) === "!") last--;
+  if (last !== i) return endsValue(tokens, last) === "no" ? "no" : "maybe";
+  const token = tokens[i];
+  if (!token) return "no";
+  if (token.kind === "name") {
+    if (isAttribute(tokens, i)) return "yes";
+    if (JS_OPERATOR_WORDS.has(token.text)) return "no";
+    return JS_AMBIGUOUS_WORDS.has(token.text) ? "maybe" : "yes";
+  }
+  if (token.kind !== "op") return "yes";
+  if (token.text === ")") {
+    const callee = (token.open ?? 0) - 1;
+    const isName = tokens[callee]?.kind === "name";
+    return isName && (isAttribute(tokens, callee) || JS_CALLS.has(tokens[callee].text)) ? "yes" : "maybe";
+  }
+  return ["]", "}", "++", "--"].includes(token.text) ? "maybe" : "no";
+}
+var JavaScriptLexer = class extends Lexer2 {
+  newline = false;
+  marks = null;
+  noRegexBefore = 0;
+  push(kind, text) {
+    this.tokens.push({ kind, text, newline: this.newline });
+    this.newline = false;
+  }
+  next() {
+    if (this.take(/[ \t\v\f]+/y) !== null || this.take(/\/\/[^\n\r\u2028\u2029]*/y) !== null) return;
+    if (this.take(/[\r\n]+/y) !== null) {
+      this.newline = true;
+      return;
+    }
+    if (this.code.startsWith("/*", this.pos)) return this.skipBlockComment();
+    const char = this.code[this.pos];
+    if (char === "/") return this.takeSlash();
+    if (char === "<") return this.takeLess();
+    if (char === '"' || char === "'") return this.takeString(char);
+    if (char === "`") {
+      this.pos++;
+      this.push("template", "`");
+      return this.takeTemplateText();
+    }
+    const name = this.take(/[A-Za-z_$][\w$]*/y);
+    if (name !== null) return this.push("name", name);
+    const number = this.takeNumber();
+    if (number !== null) return this.push("number", number);
+    this.takeOperator();
+  }
+  takeOperator() {
+    if (this.code.startsWith("-->", this.pos)) fail("-->");
+    const bracket = this.take(/[()[\]{}]/y);
+    if (bracket === null) {
+      const operator = this.take(/=>|\+\+|--|\?\.(?!\d)|\.\.\.|[.,;:?+\-*%&|^~!=>]/y);
+      return this.push("op", operator ?? fail(this.code[this.pos]));
+    }
+    this.pushBracket(bracket);
+    const { open } = this.tokens[this.tokens.length - 1];
+    if (open !== void 0 && textAt(this.tokens, open) === "${") this.takeTemplateText();
+  }
+  skipBlockComment() {
+    const end = this.code.indexOf("*/", this.pos + 2);
+    if (end < 0) fail("unterminated comment");
+    if (/[\n\r\u2028\u2029]/.test(this.code.slice(this.pos, end))) this.newline = true;
+    this.pos = end + 2;
+  }
+  checkEscapes(text) {
+    for (const [escape, char] of text.matchAll(/\\([\s\S])/g)) {
+      if (/[\w\n\r\u2028\u2029]/.test(char) && !"nrtbfv".includes(char)) fail(escape);
+    }
+  }
+  takeString(quote2) {
+    this.pos++;
+    const text = this.takeQuoted(quote2, false);
+    this.checkEscapes(text);
+    this.push("string", quote2 + text + quote2);
+  }
+  /** Reads template text to the closing backtick or to the next expression. */
+  takeTemplateText() {
+    const start = this.pos;
+    for (; ; ) {
+      const char = this.code[this.pos];
+      if (char === void 0) fail("unterminated template");
+      if (char === "`" || this.code.startsWith("${", this.pos)) break;
+      this.pos += char === "\\" ? 2 : 1;
+    }
+    this.checkEscapes(this.code.slice(start, this.pos));
+    if (this.take(/`/y) !== null) return this.push("template", "`end");
+    this.pos += 2;
+    this.pushBracket("${");
+  }
+  valueBefore() {
+    const value = endsValue(this.tokens, this.tokens.length - 1);
+    return value === "yes" && this.newline ? "maybe" : value;
+  }
+  takeLess() {
+    const value = this.valueBefore();
+    if (value === "no" || this.code.startsWith("<!--", this.pos)) fail("<");
+    const operator = this.take(value === "yes" ? /<<?/y : /<<?(?==?\s*[\d(])/y);
+    this.push("op", operator ?? fail("<"));
+  }
+  takeSlash() {
+    const value = this.valueBefore();
+    if (value === "no") return this.takeRegex();
+    if (value === "maybe") {
+      const { end, quote: quote2, slash, bracket, endsWithSlash } = this.readLineMarks();
+      if (quote2 > this.pos || slash > this.pos && (bracket > this.pos || endsWithSlash)) fail("/");
+      this.noRegexBefore = end;
+    }
+    this.pos++;
+    this.push("op", "/");
+  }
+  readLineMarks() {
+    if (this.marks && this.marks.end > this.pos) return this.marks;
+    const start = this.pos;
+    const [text] = this.code.slice(start).split(/[\r\n]/, 1);
+    const lastOf = (regex) => [...text.matchAll(regex)].reduce((_, match) => start + match.index, -1);
+    this.marks = {
+      end: start + text.length,
+      quote: lastOf(/['"`]|\/(?=[*/])/g),
+      slash: lastOf(/\//g),
+      bracket: lastOf(/[[\]{}]/g),
+      endsWithSlash: text.trimEnd().endsWith("/")
+    };
+    return this.marks;
+  }
+  takeRegex() {
+    if (this.pos < this.noRegexBefore) fail("/");
+    let inClass = false;
+    for (this.pos++; ; this.pos++) {
+      const char = this.code[this.pos];
+      if (char === void 0 || LINE_ENDS.includes(char)) fail("unterminated regex");
+      if (char === "/" && !inClass) break;
+      if (char === "[") inClass = true;
+      else if (char === "]") inClass = false;
+      else if (char === "\\" && !LINE_ENDS.includes(this.code.charAt(this.pos + 1))) this.pos++;
+    }
+    this.pos++;
+    this.take(/[\w$]*/y);
+    this.push("regex", "/regex/");
+  }
+};
+var JavaScriptChecker = class {
+  constructor(tokens) {
+    this.tokens = tokens;
+  }
+  check() {
+    for (let i = 0; i < this.tokens.length; i++) {
+      const { kind, text } = this.tokens[i];
+      if (kind === "name") i = this.checkName(i, text);
+      else if (text === "(") this.checkCall(i);
+      else if (text === "[") this.checkIndex(i);
+      else if (text === "]") this.checkComputedKey(i);
+      else if (text === "`" && (this.isBehindValue(i) || this.at(i - 1) === ">")) fail("tagged template");
+    }
+  }
+  at(i) {
+    return textAt(this.tokens, i);
+  }
+  isBehindValue(i) {
+    return this.at(i - 1) === "?." || endsValue(this.tokens, i - 1) !== "no";
+  }
+  checkCall(i) {
+    const before = this.tokens[i - 1];
+    if (before?.kind === "name") {
+      const { text } = before;
+      if (!isAttribute(this.tokens, i - 1) && !JS_CALL_KEYWORDS.has(text) && !JS_CALLS.has(text)) fail(text);
+    } else if (before?.text === ">" || this.isBehindValue(i)) {
+      fail(`${before?.text}(`);
+    }
+  }
+  startsArray(i) {
+    if (!this.isBehindValue(i)) return true;
+    if (this.tokens[i - 1].kind !== "name" || isAttribute(this.tokens, i - 1)) return false;
+    const word = this.at(i - 1);
+    if (word === "of") return !this.tokens[i - 1].newline && endsValue(this.tokens, i - 2) === "yes";
+    return ["const", "let", "var"].includes(word);
+  }
+  checkIndex(i) {
+    if (this.startsArray(i)) return;
+    const key = this.tokens[i + 1];
+    if (this.at(i + 2) === "]") {
+      if (key.kind === "number") return;
+      const text = key.text.slice(1, -1);
+      const isPlain = key.kind === "string" && !text.includes("\\");
+      if (isPlain && !JS_WORDS.has(text) && !["require", "process", "fs"].includes(text)) return;
+    }
+    fail(`${this.at(i - 1)}[`);
+  }
+  checkComputedKey(i) {
+    const open = this.tokens[i].open ?? 0;
+    if (this.at(i + 1) === ":" && ["{", ","].includes(this.at(open - 1))) fail("computed key");
+  }
+  /** Returns the index of the last token that it read. */
+  checkName(i, name) {
+    if (name === "require") this.checkRequire(i);
+    else if (name === "fs") this.checkFs(i);
+    else if (name === "process") this.checkProcess(i);
+    else if (!isAttribute(this.tokens, i)) {
+      if (JS_BANNED.has(name)) fail(name);
+      const isBinding = /^(?:[[{]|(?!(?:in|of|instanceof)$)[A-Za-z_$][\w$]*)$/.test(this.at(i + 1));
+      if (name === "let" && !isBinding) fail(name);
+      if (name === "import") return this.checkImport(i);
+      if (name === "from" && this.tokens[i + 1]?.kind === "string" && this.readModule(i + 1) === "fs") fail("fs");
+    }
+    return i;
+  }
+  readModule(i) {
+    const text = this.tokens[i]?.kind === "string" ? this.at(i).slice(1, -1) : fail("import");
+    const module2 = text.replace(/^node:/, "");
+    return JS_MODULES.has(module2) ? module2 : fail(text);
+  }
+  checkImport(i) {
+    const clause = [];
+    for (i++; this.tokens[i] && this.tokens[i].kind !== "string"; i++) {
+      if (["from", ";", "("].includes(this.at(i))) break;
+      clause.push(this.at(i));
+    }
+    const binding = clause.join(" ");
+    if (clause.length > 0 && (this.at(i++) !== "from" || !JS_IMPORT_CLAUSE.test(binding))) fail("import");
+    const module2 = this.readModule(i);
+    if (module2 === "fs" && !["", "fs", "* as fs"].includes(binding)) fail("fs");
+    const next = this.tokens[i + 1];
+    if (next && next.text !== ";" && !next.newline) fail("import");
+    return i;
+  }
+  checkRequire(i) {
+    const isCall = this.at(i + 1) === "(" && this.tokens[i + 2]?.kind === "string" && this.at(i + 3) === ")";
+    if (!isCall || isAttribute(this.tokens, i)) fail("require");
+    if (/^['"]\.\.?\/[^\\]*\.json['"]$/.test(this.at(i + 2))) return;
+    if (this.readModule(i + 2) !== "fs" || this.isFsMember(i + 3)) return;
+    const next = this.tokens[i + 4];
+    const isEnd = !next || next.text === ";" || next.text === "," || next.newline && next.kind === "name";
+    if (!isEnd || !this.isFsBinding(i - 2)) fail("fs");
+  }
+  /** `const fs = require('fs')`, where token `i` is the name `fs`. */
+  isFsBinding(i) {
+    const words = [-1, 0, 1, 2, 3].map((offset) => this.at(i + offset)).join(" ");
+    return words === "const fs = require (" && /^['"](?:node:)?fs['"]$/.test(this.at(i + 4));
+  }
+  /** Token `i` is the fs module: tells if a listed member follows. */
+  isFsMember(i) {
+    if (this.at(i + 1) !== ".") return false;
+    if (this.at(i + 2) !== "promises") return JS_FS.has(this.at(i + 2));
+    return this.at(i + 3) === "." && JS_FS_PROMISES.has(this.at(i + 4));
+  }
+  checkFs(i) {
+    if (isAttribute(this.tokens, i) || !(this.isFsMember(i) || this.isFsBinding(i))) fail("fs");
+  }
+  checkProcess(i) {
+    const member = this.at(i + 2);
+    const isWrite = /^std(?:out|err)$/.test(member) && this.at(i + 3) === "." && this.at(i + 4) === "write";
+    const isKnown = this.at(i + 1) === "." && (JS_PROCESS.has(member) || isWrite);
+    if (isAttribute(this.tokens, i) || !isKnown) fail("process");
+  }
+};
+function checkJavaScript(code) {
+  const word = JS_WORD_PATTERN.exec(code);
+  if (word) fail(word[0]);
+  new JavaScriptChecker(new JavaScriptLexer(code).run()).check();
+}
+var PERL_WORDS = setOf("print my join uc lc ucfirst lcfirst length sprintf scalar reverse substr abs int");
+var PERL_USE = /use[ \t\r\n]+(?:strict|warnings|utf8|feature|List::Util)(?:[ \t\r\n]+(?:'[\w:.]*'|"[\w:.]*"|qw\([\w \t\r\n]*\)))?[ \t\r\n]*(?=;|$)/y;
+var PERL_SHEBANG = /^#![\w./]*(?:\/env )?perl[\d.]*(?: -w)?[ \t\r]*(?:\n|$)/;
+function checkPerlSigils(text, inRegex) {
+  const variable = /(?:[A-Za-z_]\w*|\d+)(?!\w|\[|\{|->|'|::)/y;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (char === "\\") {
+      if (text[i + 1] === "c") fail("\\c");
+      i++;
+    } else if (char === "$" || char === "@") {
+      if (inRegex && char === "$" && /^[|)]?$/.test(text.charAt(i + 1))) continue;
+      variable.lastIndex = i + 1;
+      if (!variable.test(text)) fail(text.slice(i, i + 2));
+      i = variable.lastIndex - 1;
+    }
+  }
+}
+var PerlChecker = class extends Lexer2 {
+  atStatementStart = true;
+  hasSlash = false;
+  // a division stands in this statement
+  // What stands before the current character. `maybe`: behind `}`, `++` or `--`.
+  last = "none";
+  check() {
+    if (this.code.startsWith("#!") && !PERL_SHEBANG.test(this.code)) fail("#!");
+    if (this.code.startsWith("=")) fail("=");
+    this.run();
+  }
+  next() {
+    if (this.take(/[ \t\r\f]+|\n(?!=)/y) !== null) return;
+    if (this.code.startsWith("\n=", this.pos)) fail("=");
+    if (this.hasSlash && this.code[this.pos] === "#") fail("#");
+    if (this.take(/#[^\n]*/y) !== null) return;
+    if (this.atStatementStart && (this.take(PERL_USE) !== null || this.takePrintIf())) return;
+    this.atStatementStart = false;
+    this.takeCode();
+  }
+  takePrintIf() {
+    if (this.take(/print[ \t]+if[ \t]*\//y) === null) return false;
+    const regex = this.takeQuoted("/", false);
+    if (/\(\?[?p]?\{|\(\*/.test(regex)) fail("code in a regex");
+    checkPerlSigils(regex, true);
+    if (this.take(/[msixpodualngc]*[ \t\r\n]*(?=;|$)/y) === null) fail("if");
+    return true;
+  }
+  takeCode() {
+    const char = this.code[this.pos];
+    if (char === '"' || char === "'") return this.takeString(char);
+    if (char === "$" || char === "@") return this.takeVariable();
+    if (char === "%") return this.takePercent();
+    if (char === "/") return this.takeSlash();
+    const word = this.take(WORD);
+    if (word !== null) {
+      if (!PERL_WORDS.has(word) || this.code[this.pos] === "'") fail(word);
+      this.last = "none";
+      return;
+    }
+    if (this.takeNumber() === null) return this.takeOperator();
+    this.last = "value";
+  }
+  takeString(quote2) {
+    if (this.hasSlash) fail("/");
+    this.pos++;
+    const text = this.takeQuoted(quote2, true);
+    if (quote2 === '"') checkPerlSigils(text, false);
+    this.last = "value";
+  }
+  takeVariable() {
+    if (this.take(/[$@](?:[A-Za-z_]\w*|\d+)(?!\w|'|::)/y) === null) fail(this.code.slice(this.pos, this.pos + 2));
+    this.last = "variable";
+  }
+  takePercent() {
+    const isHash = this.last === "none";
+    if (this.take(isHash ? /%[A-Za-z_]\w*(?!\w|'|::)/y : /%(?=[ \d])/y) === null) fail("%");
+    this.last = isHash ? "variable" : "none";
+  }
+  takeSlash() {
+    if (this.last === "none" || this.last === "maybe" || this.hasSlash) fail("/");
+    if (this.last === "variable" && !/[ \t]/.test(this.code.charAt(this.pos + 1))) fail("/");
+    this.pos++;
+    this.hasSlash = true;
+    this.last = "none";
+  }
+  takeOperator() {
+    const operator = this.take(/&&(?!&)|\+\+|--|->(?=[[{])|\*(?!\{)|-(?!>)|[()[\]{},.;:?+|^!=>]/y);
+    if (operator === null || operator === "?" && this.last === "none") fail(operator ?? this.code[this.pos]);
+    if (operator === ")" || operator === "]") this.last = "value";
+    else if (operator === "}" || (operator === "++" || operator === "--") && this.last !== "none") this.last = "maybe";
+    else this.last = "none";
+    if (operator === ";") {
+      this.atStatementStart = true;
+      this.hasSlash = false;
+    }
+  }
+};
+
+// src/script-scanner.ts
 var PYTHON_PATTERNS = [
   // Dangerous
   { regex: /\bos\.system\s*\(/, level: "dangerous", reason: "os.system() executes shell commands" },
@@ -15881,7 +16863,7 @@ var EVASION_SIGNALS_BY_LANGUAGE = {
 var SAFE_SHAPE_PATTERNS = {
   python: [
     /^print\s*\(/,
-    /^\w+\s*=\s*[^()]*$/,
+    /^\w+\s*=[^()]*$/,
     // no-call assignment (no parens in RHS)
     /^(import|from)\s+\w/,
     /\bjson\.(loads|load|dumps|dump)\s*\(/,
@@ -15901,7 +16883,7 @@ var SAFE_SHAPE_PATTERNS = {
   ],
   perl: [
     /^print\b/,
-    /^my\s+[\$@%]\w+\s*=\s*[^()]*$/,
+    /^my\s+[\$@%]\w+\s*=[^()]*$/,
     /^use\s+\w/
   ]
 };
@@ -15930,6 +16912,8 @@ function scanScriptCode(code, language) {
   if (safePatterns && safePatterns.length > 0) {
     const statements = code.split(/\n|;/g).map((s) => s.trim()).filter((s) => s.length > 0 && !s.startsWith("#") && !s.startsWith("//"));
     if (statements.length > 0 && statements.every((stmt) => safePatterns.some((p) => p.test(stmt)))) {
+      const name = language === "ruby" || language === "php" ? null : findUnknownName(code, language);
+      if (name !== null) return { verdict: "unknown", reason: `unknown name: ${name}` };
       return { verdict: "safe", reason: "recognized read-only / compute / safe-shape script" };
     }
   }
@@ -15952,6 +16936,20 @@ function readScriptFile(filePath, cwd) {
 }
 
 // src/script-eval.ts
+var MAX_TOTAL_SCAN_LENGTH = 262144;
+var scannedLength = 0;
+function resetScanBudget() {
+  scannedLength = 0;
+}
+function scanWithinBudget(code, language) {
+  if (code.length <= MAX_SCAN_LENGTH) {
+    scannedLength += code.length;
+    if (scannedLength > MAX_TOTAL_SCAN_LENGTH) {
+      return { verdict: "unknown", reason: "too much script text to scan" };
+    }
+  }
+  return scanScriptCode(code, language);
+}
 function userRulesWouldRestrict(cmd, config) {
   const rule = collectMergedRule(cmd, config);
   return !!rule && rule.default === "deny";
@@ -15976,21 +16974,44 @@ function mapScanResult(cmd, scanResult, matchedRule, config, inline) {
   if (userRulesWouldRestrict(cmd, config)) return null;
   return { command: cmd.command, args: cmd.args, decision: "allow", reason: "script content is safe", matchedRule };
 }
-function scanScriptFile(cmd, filePath, language, matchedRule, config, cwd) {
-  const fileResult = readScriptFile(filePath, cwd || process.cwd());
-  if ("error" in fileResult) {
-    return { command: cmd.command, args: cmd.args, decision: "ask", reason: fileResult.error, matchedRule };
-  }
-  return mapScanResult(cmd, scanScriptCode(fileResult.content, language), matchedRule, config);
+function ask(cmd, reason, rule) {
+  return { command: cmd.command, args: cmd.args, decision: "ask", reason, matchedRule: rule };
 }
-function allowIfVersionFlag(cmd, flags2, rule) {
-  if (cmd.args.some((a) => flags2.includes(a))) {
-    return { command: cmd.command, args: cmd.args, decision: "allow", reason: "version/help flag", matchedRule: rule };
-  }
-  return null;
+function askUnlessStricter(cmd, reason, rule, config) {
+  return rulesAreStricter(cmd, config) ? null : ask(cmd, reason, rule);
 }
-function askRepl(cmd, rule) {
-  return { command: cmd.command, args: cmd.args, decision: "ask", reason: "opens interactive REPL", matchedRule: rule };
+function allowUnlessDenied(cmd, reason, rule, config) {
+  if (userRulesWouldRestrict(cmd, config)) return null;
+  return { command: cmd.command, args: cmd.args, decision: "allow", reason, matchedRule: rule };
+}
+function isMissing(path) {
+  try {
+    (0, import_fs7.statSync)(path);
+    return false;
+  } catch (err) {
+    return err.code === "ENOENT";
+  }
+}
+function readDirs(file, dirs) {
+  if ((0, import_path12.isAbsolute)(file)) return ["/"];
+  const known = (list) => list.filter((d) => d !== null);
+  const must = known(dirs.must);
+  const may = known(dirs.may);
+  if (must.length < dirs.must.length || may.length < dirs.may.length) return null;
+  return [...must, ...may.filter((dir) => !isMissing((0, import_path12.resolve)(dir, file)))];
+}
+function scanScriptFiles(cmd, files, language, rule, config, dirs) {
+  for (const file of files) {
+    const from = readDirs(file, dirs);
+    if (!from) return askUnlessStricter(cmd, "script directory is unknown", rule, config);
+    for (const dir of from) {
+      const fileResult = readScriptFile(file, dir);
+      if ("error" in fileResult) return ask(cmd, fileResult.error, rule);
+      const scan = scanWithinBudget(fileResult.content, language);
+      if (scan.verdict !== "safe") return mapScanResult(cmd, scan, rule, config);
+    }
+  }
+  return allowUnlessDenied(cmd, "script content is safe", rule, config);
 }
 function evalHeredocScan(cmd, language, rule, config) {
   const hd = cmd.heredoc;
@@ -16004,7 +17025,7 @@ function evalHeredocScan(cmd, language, rule, config) {
       matchedRule: rule
     };
   }
-  return mapScanResult(cmd, scanScriptCode(hd.content, language), rule, config);
+  return mapScanResult(cmd, scanWithinBudget(hd.content, language), rule, config);
 }
 var SAFE_PYTHON_MODULES = /* @__PURE__ */ new Set([
   "pytest",
@@ -16013,9 +17034,6 @@ var SAFE_PYTHON_MODULES = /* @__PURE__ */ new Set([
   "pip",
   "json.tool",
   "compileall",
-  "pydoc",
-  "doctest",
-  "timeit",
   "py_compile",
   "black",
   "ruff",
@@ -16024,171 +17042,70 @@ var SAFE_PYTHON_MODULES = /* @__PURE__ */ new Set([
   "ensurepip",
   "zipfile",
   "site",
-  "cProfile",
-  "pdb",
   "dis",
   "ast",
   "tokenize",
   "sysconfig"
 ]);
-function evaluatePythonCommand(cmd, config, cwd) {
-  const { command, args } = cmd;
-  const rule = "python:script";
-  const version = allowIfVersionFlag(cmd, ["--version", "--help", "-V"], rule);
-  if (version) return version;
-  const cIdx = args.indexOf("-c");
-  if (cIdx !== -1) {
-    const code = args[cIdx + 1];
-    if (!code) {
-      return { command, args, decision: "ask", reason: "missing code after -c", matchedRule: rule };
-    }
-    return mapScanResult(cmd, scanScriptCode(code, "python"), rule, config, { lang: "Python", ext: "py" });
+var PYTHON = {
+  name: "python",
+  language: "python",
+  scriptFile: /\.py$/,
+  codeFlag: "-c",
+  inline: { lang: "Python", ext: "py" }
+};
+var NODE = {
+  name: "node",
+  language: "typescript",
+  scriptFile: /\.(js|mjs|cjs|ts|mts|cts|tsx|jsx)$/,
+  codeFlag: "eval flag",
+  inline: { lang: "JavaScript", ext: "js" }
+};
+var SCRIPT_INTERPRETERS = /* @__PURE__ */ new Map([
+  ["python", PYTHON],
+  ["python3", PYTHON],
+  ["node", NODE],
+  ["tsx", NODE],
+  ["ts-node", NODE],
+  ["perl", { name: "perl", language: "perl", scriptFile: /\.(pl|pm)$/, codeFlag: "-e", inline: { lang: "Perl", ext: "pl" } }],
+  ["ruby", { name: "ruby", language: "ruby", scriptFile: /\.rb$/, codeFlag: "eval flag", inline: { lang: "Ruby", ext: "rb" } }],
+  ["php", { name: "php", language: "php", scriptFile: /\.php$/, codeFlag: "-r", inline: { lang: "PHP", ext: "php" } }]
+]);
+function tryScriptEval(cmd, config, cwd, dirs = startDirs(cwd)) {
+  const interpreter = SCRIPT_INTERPRETERS.get(cmd.command);
+  if (!interpreter) return null;
+  const { name, language, scriptFile, codeFlag, inline } = interpreter;
+  const rule = `${name}:script`;
+  const parsed = readInterpreterArgs(name, cmd.args);
+  switch (parsed.kind) {
+    case "info":
+      return allowUnlessDenied(cmd, "version/help flag", rule, config);
+    case "unknownFlag":
+      return askUnlessStricter(cmd, `unknown interpreter flag ${parsed.flag}`, rule, config);
+    case "inPlace":
+      return ask(cmd, "Perl `-i` does in-place file edits. Save the script to scripts/*.pl and run it.", rule);
+    case "missing":
+      return ask(cmd, parsed.flag === "-m" ? "missing module after -m" : `missing code after ${codeFlag}`, rule);
+    case "badOperand":
+      return askUnlessStricter(cmd, `operand can run a command: ${parsed.operand}`, rule, config);
+    case "testWithoutFile":
+      return askUnlessStricter(cmd, "node --test without a file", rule, config);
   }
-  const mIdx = args.indexOf("-m");
-  if (mIdx !== -1) {
-    const mod = args[mIdx + 1];
-    if (!mod) {
-      return { command, args, decision: "ask", reason: "missing module after -m", matchedRule: rule };
-    }
-    if (SAFE_PYTHON_MODULES.has(mod)) {
-      if (userRulesWouldRestrict(cmd, config)) return null;
-      return { command, args, decision: "allow", reason: `safe module: ${mod}`, matchedRule: rule };
-    }
-    return { command, args, decision: "ask", reason: `unknown module: ${mod}`, matchedRule: rule };
+  const { texts, files, module: module2, testMode } = parsed;
+  if (texts.length > 0) {
+    const scans = texts.map((text) => scanWithinBudget(text, language));
+    return mapScanResult(cmd, scans.find((scan) => scan.verdict !== "safe") ?? scans[0], rule, config, inline);
   }
-  const scriptArg = args.find((a) => !a.startsWith("-") && a.endsWith(".py"));
-  if (scriptArg) {
-    return scanScriptFile(cmd, scriptArg, "python", rule, config, cwd);
+  if (module2 !== void 0) {
+    return SAFE_PYTHON_MODULES.has(module2) ? allowUnlessDenied(cmd, `safe module: ${module2}`, rule, config) : ask(cmd, `unknown module: ${module2}`, rule);
   }
-  if (args.length === 0) {
-    return cmd.heredoc ? evalHeredocScan(cmd, "python", rule, config) : askRepl(cmd, rule);
+  if (files.length > 0) {
+    const unscannable = files.find((file) => !scriptFile.test(file));
+    if (unscannable === void 0) return scanScriptFiles(cmd, files, language, rule, config, dirs);
+    return testMode ? askUnlessStricter(cmd, `cannot scan test file: ${unscannable}`, rule, config) : null;
   }
-  return null;
-}
-var NODE_SCRIPT_EXTENSIONS = /\.(js|mjs|cjs|ts|mts|cts|tsx|jsx)$/;
-function evaluateNodeCommand(cmd, config, cwd) {
-  const { command, args } = cmd;
-  const rule = "node:script";
-  const version = allowIfVersionFlag(cmd, ["--version", "--help", "-v", "-h"], rule);
-  if (version) return version;
-  const inlineJs = { lang: "JavaScript", ext: "js" };
-  const evalIdx = args.findIndex((a) => a === "-e" || a === "--eval" || a === "-p" || a === "--print");
-  if (evalIdx !== -1) {
-    const code = args[evalIdx + 1];
-    if (!code) {
-      return { command, args, decision: "ask", reason: "missing code after eval flag", matchedRule: rule };
-    }
-    return mapScanResult(cmd, scanScriptCode(code, "typescript"), rule, config, inlineJs);
-  }
-  const evalEqArg = args.find((a) => a.startsWith("--eval=") || a.startsWith("--print="));
-  if (evalEqArg) {
-    const code = evalEqArg.slice(evalEqArg.indexOf("=") + 1);
-    if (!code) {
-      return { command, args, decision: "ask", reason: "missing code after eval flag", matchedRule: rule };
-    }
-    return mapScanResult(cmd, scanScriptCode(code, "typescript"), rule, config, inlineJs);
-  }
-  const scriptArg = args.find((a) => !a.startsWith("-") && NODE_SCRIPT_EXTENSIONS.test(a));
-  if (scriptArg) {
-    return scanScriptFile(cmd, scriptArg, "typescript", rule, config, cwd);
-  }
-  if (args.length === 0) {
-    return cmd.heredoc ? evalHeredocScan(cmd, "typescript", rule, config) : askRepl(cmd, rule);
-  }
-  return null;
-}
-function evaluatePerlCommand(cmd, config, cwd) {
-  const { command, args } = cmd;
-  const rule = "perl:script";
-  const version = allowIfVersionFlag(cmd, ["--version", "--help", "-v"], rule);
-  if (version) return version;
-  if (args.some((a) => /^-[a-z]*i/.test(a))) {
-    return {
-      command,
-      args,
-      decision: "ask",
-      reason: "Perl `-i` does in-place file edits. Save the script to scripts/*.pl and run it.",
-      matchedRule: rule
-    };
-  }
-  const eIdx = args.findIndex((a) => /^-[npa]*[eE]$/.test(a));
-  if (eIdx !== -1) {
-    const code = args[eIdx + 1];
-    if (!code) {
-      return { command, args, decision: "ask", reason: "missing code after -e", matchedRule: rule };
-    }
-    return mapScanResult(cmd, scanScriptCode(code, "perl"), rule, config, { lang: "Perl", ext: "pl" });
-  }
-  const scriptArg = args.find((a) => !a.startsWith("-") && (a.endsWith(".pl") || a.endsWith(".pm")));
-  if (scriptArg) {
-    return scanScriptFile(cmd, scriptArg, "perl", rule, config, cwd);
-  }
-  if (args.length === 0) {
-    return cmd.heredoc ? evalHeredocScan(cmd, "perl", rule, config) : askRepl(cmd, rule);
-  }
-  return null;
-}
-function evaluateRubyCommand(cmd, config, cwd) {
-  const { command, args } = cmd;
-  const rule = "ruby:script";
-  const version = allowIfVersionFlag(cmd, ["--version", "--help", "-v", "-h"], rule);
-  if (version) return version;
-  const evalIdx = args.findIndex((a) => a === "-e" || a === "--eval");
-  if (evalIdx !== -1) {
-    const code = args[evalIdx + 1];
-    if (!code) {
-      return { command, args, decision: "ask", reason: "missing code after eval flag", matchedRule: rule };
-    }
-    return mapScanResult(cmd, scanScriptCode(code, "ruby"), rule, config, { lang: "Ruby", ext: "rb" });
-  }
-  const scriptArg = args.find((a) => !a.startsWith("-") && a.endsWith(".rb"));
-  if (scriptArg) {
-    return scanScriptFile(cmd, scriptArg, "ruby", rule, config, cwd);
-  }
-  if (args.length === 0) {
-    return cmd.heredoc ? evalHeredocScan(cmd, "ruby", rule, config) : askRepl(cmd, rule);
-  }
-  return null;
-}
-function evaluatePhpCommand(cmd, config, cwd) {
-  const { command, args } = cmd;
-  const rule = "php:script";
-  const version = allowIfVersionFlag(cmd, ["--version", "--help", "-v", "-h"], rule);
-  if (version) return version;
-  const rIdx = args.indexOf("-r");
-  if (rIdx !== -1) {
-    const code = args[rIdx + 1];
-    if (!code) {
-      return { command, args, decision: "ask", reason: "missing code after -r", matchedRule: rule };
-    }
-    return mapScanResult(cmd, scanScriptCode(code, "php"), rule, config, { lang: "PHP", ext: "php" });
-  }
-  const scriptArg = args.find((a) => !a.startsWith("-") && a.endsWith(".php"));
-  if (scriptArg) {
-    return scanScriptFile(cmd, scriptArg, "php", rule, config, cwd);
-  }
-  if (args.length === 0) {
-    return cmd.heredoc ? evalHeredocScan(cmd, "php", rule, config) : askRepl(cmd, rule);
-  }
-  return null;
-}
-function tryScriptEval(cmd, config, cwd) {
-  switch (cmd.command) {
-    case "python":
-    case "python3":
-      return evaluatePythonCommand(cmd, config, cwd);
-    case "node":
-    case "tsx":
-    case "ts-node":
-      return evaluateNodeCommand(cmd, config, cwd);
-    case "perl":
-      return evaluatePerlCommand(cmd, config, cwd);
-    case "ruby":
-      return evaluateRubyCommand(cmd, config, cwd);
-    case "php":
-      return evaluatePhpCommand(cmd, config, cwd);
-  }
-  return null;
+  if (cmd.args.length > 0) return null;
+  return cmd.heredoc ? evalHeredocScan(cmd, language, rule, config) : ask(cmd, "opens interactive REPL", rule);
 }
 
 // src/suggest.ts
@@ -16246,8 +17163,11 @@ function applyMark(result, mark) {
   if ("rawReason" in marked) marked.rawReason = reason;
   return marked;
 }
-function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false) {
-  if (depth === 0) resetRemoteCaches();
+function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false, scriptDirs = startDirs(cwd)) {
+  if (depth === 0) {
+    resetRemoteCaches();
+    resetScanBudget();
+  }
   if (depth > MAX_RECURSION_DEPTH) {
     return { decision: "ask", reason: "too many nested commands", rawReason: "too many nested commands", details: [], unreadable: "too-deep" };
   }
@@ -16265,9 +17185,11 @@ function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false)
   const scope = writeScopeState(sessionCwd);
   const breach = scope.armed ? writeScopeBreach(parsed.commands, scope.roots, sessionCwd, process.env, parsed.chainAssignments) : null;
   const pathTampered = inheritedPathTampered || chainPathTampered(parsed.commands, parsed.chainAssignments);
+  const dirs = dirsPerCommand(parsed, scriptDirs, process.env);
   const quotedBackticks = new Set(parsed.quotedBacktickCommands);
-  const subResults = parsed.hasSubshell ? parsed.subshellCommands.map((subCmd) => {
-    const subResult = evaluate(parseCommand(subCmd), config, depth + 1, cwd, pathTampered);
+  const subResults = parsed.hasSubshell ? parsed.subshellCommands.map((subCmd, k) => {
+    const subDirs = dirs[parsed.subshellIndexes?.[k] ?? parsed.commands.length];
+    const subResult = evaluate(parseCommand(subCmd), config, depth + 1, cwd, pathTampered, subDirs);
     const quotedBacktick = subResult.quotedBacktick || quotedBackticks.has(subCmd);
     return {
       decision: subResult.decision,
@@ -16281,7 +17203,7 @@ function evaluate(parsed, config, depth = 0, cwd, inheritedPathTampered = false)
   }) : [];
   const details = [];
   for (const [i, cmd] of parsed.commands.entries()) {
-    details.push(evaluateCommand(cmd, config, depth, assignmentLookup(parsed.chainAssignments, i), cwd, pathTampered));
+    details.push(evaluateCommand(cmd, config, depth, assignmentLookup(parsed.chainAssignments, i), cwd, pathTampered, dirs[i]));
   }
   const mark = [...subResults, ...details].reduce(
     (strongest, r) => strongerMark(strongest, r.unreadable),
@@ -16339,18 +17261,6 @@ function chainPathTampered(commands, chainAssignments) {
     const [name, args] = unwrapCommandBuiltin(c.command, c.args);
     return name === "hash" || name === "export" && args.some((a) => /^PATH\+?=/.test(a)) || name === "unset" && args.includes("PATH");
   });
-}
-function unwrapCommandBuiltin(name, args) {
-  let i = 0;
-  while (name === "command") {
-    for (; i < args.length && args[i].startsWith("-") && args[i] !== "--"; i++) {
-      if (/[vV]/.test(args[i])) return ["", []];
-    }
-    if (args[i] === "--") i++;
-    if (i >= args.length) return ["", []];
-    name = args[i++];
-  }
-  return [name, args.slice(i)];
 }
 var scopedAlwaysPolicy = ({ cmd, config }) => {
   const lastIndex = config.layers.length - 1;
@@ -16450,13 +17360,13 @@ var readOnlyCheckLayer = ({ cmd, config, pathTampered }) => {
 };
 var tempDirRmLayer = ({ cmd, config }) => cmd.command === "rm" && cmd.effectiveCwd ? evaluateRmTempDir(cmd, config) : null;
 var chainLocalRmLayer = ({ cmd, config, chain, cwd }) => cmd.command === "rm" && chain ? evaluateRmChainLocal(cmd, chain, config, cwd) : null;
-function judgeInnerCommand({ cmd, config, depth, cwd, pathTampered }) {
-  return tryRemoteExec(cmd, config, depth) ?? trySubcommandRunner(cmd, config, depth, cwd, pathTampered);
+function judgeInnerCommand({ cmd, config, depth, cwd, pathTampered, scriptDirs }) {
+  return tryRemoteExec(cmd, config, depth) ?? trySubcommandRunner(cmd, config, depth, cwd, pathTampered, scriptDirs);
 }
 var specializedLayer = (ctx) => {
-  const { cmd, config, cwd, pathTampered } = ctx;
+  const { cmd, config, cwd, pathTampered, scriptDirs } = ctx;
   if (cmd.readOnlyCheck) return null;
-  const result = judgeInnerCommand(ctx) ?? tryScriptEval(cmd, config, cwd);
+  const result = judgeInnerCommand(ctx) ?? tryScriptEval(cmd, config, cwd, scriptDirs);
   if (cmd.command !== "warden" || !result) return result;
   const policy = configuredRule(cmd, config);
   if (policy && DECISION_RANK[policy.decision] > DECISION_RANK[result.decision]) return applyMark(policy, result.unreadable);
@@ -16489,10 +17399,10 @@ function withInnerResult(early, inner) {
 }
 var RESOLVE_LAYERS = [specializedLayer, commandRulesLayer];
 var POST_RESOLVE_AUTO_ALLOW_LAYERS = [projectCliLayer];
-function evaluateCommand(cmd, config, depth = 0, chainAssignments, cwd, chainTampered = false) {
+function evaluateCommand(cmd, config, depth = 0, chainAssignments, cwd, chainTampered = false, scriptDirs = startDirs(cwd)) {
   if (depth === 0) resetRemoteCaches();
   const pathTampered = chainTampered || cmd.envPrefixes.some((p) => /^PATH=/.test(p));
-  const ctx = { cmd, config, depth, chain: chainAssignments, cwd, pathTampered };
+  const ctx = { cmd, config, depth, chain: chainAssignments, cwd, pathTampered, scriptDirs };
   const autoAllowGated = config.defaultDecision === "deny";
   const autoAllow = autoAllowGated ? [] : AUTO_ALLOW_LAYERS;
   const postResolveAutoAllow = autoAllowGated ? [] : POST_RESOLVE_AUTO_ALLOW_LAYERS;
@@ -16715,6 +17625,11 @@ function evaluateRule(cmd, rule) {
     ...rule.defaultFromProject && { fromProjectConfig: true }
   };
 }
+function rulesAreStricter(cmd, config) {
+  const merged = collectMergedRule(cmd, config);
+  const result = merged && evaluateRule(cmd, merged);
+  return result?.decision === "deny" || result?.decision === "ask" && !!result.fromProjectConfig;
+}
 function anyRuleDenies(cmd, config) {
   for (const layer of config.layers) {
     const rule = layer.rules.find((r) => commandMatchesName(cmd, r.command));
@@ -16870,7 +17785,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--cwd" && argv[i + 1]) {
-      cwd = (0, import_path12.resolve)(argv[i + 1]);
+      cwd = (0, import_path13.resolve)(argv[i + 1]);
       i += 1;
       continue;
     }
@@ -16906,14 +17821,14 @@ function main() {
   const options = parseArgs(process.argv.slice(2));
   const config = loadConfig(options.cwd);
   const rules = generateCodexRules(config);
-  const target = options.outPath ?? (0, import_path12.join)(options.cwd, ".codex", "rules", "warden.rules");
+  const target = options.outPath ?? (0, import_path13.join)(options.cwd, ".codex", "rules", "warden.rules");
   if (target === "-") {
     process.stdout.write(rules);
     return;
   }
-  const resolvedTarget = (0, import_path12.isAbsolute)(target) ? target : (0, import_path12.resolve)(options.cwd, target);
-  (0, import_fs7.mkdirSync)((0, import_path12.dirname)(resolvedTarget), { recursive: true });
-  (0, import_fs7.writeFileSync)(resolvedTarget, rules, "utf-8");
+  const resolvedTarget = (0, import_path13.isAbsolute)(target) ? target : (0, import_path13.resolve)(options.cwd, target);
+  (0, import_fs8.mkdirSync)((0, import_path13.dirname)(resolvedTarget), { recursive: true });
+  (0, import_fs8.writeFileSync)(resolvedTarget, rules, "utf-8");
   process.stderr.write(`[warden] Wrote Codex rules to ${resolvedTarget}
 `);
 }
