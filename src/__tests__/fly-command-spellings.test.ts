@@ -6,6 +6,19 @@ import type { TrustedTarget, WardenConfig } from '../types';
 
 const S = '"sudo ls"';
 const BOX = 'fly ssh console -a box';
+// --app is left out: its value is the app name
+const LONG_VALUE_FLAGS = [
+  '--access-token',
+  '--address',
+  '--config',
+  '--container',
+  '--group',
+  '--machine',
+  '--org',
+  '--process-group',
+  '--region',
+  '--user',
+];
 
 function flyConfig(target: Partial<TrustedTarget> = {}): WardenConfig {
   return {
@@ -37,8 +50,19 @@ describe('fly ssh console judges every spelling of the command flag on a trusted
       // a second forbidden command, so the string itself must be judged
       `${BOX} --command="shutdown now"`,
       `${BOX} -C"shutdown now"`,
+      // the value is a whole shell line, not a list of words
+      `${BOX} --command="ls && sudo ls"`,
       // the last command flag wins
       `${BOX} -C ls --command=${S}`,
+      `${BOX} -Cls -C${S}`,
+      `${BOX} --command=ls --command=${S}`,
+      // the C in -gCls is part of the value of -g
+      `${BOX} -C${S} -gCls`,
+      // boolean flags take no value, alone or in a group
+      `${BOX} --pty --command=${S}`,
+      `${BOX} --select --command=${S}`,
+      `${BOX} -ssC${S}`,
+      `${BOX} -qC${S}`,
       // the -- is the value of -g, so it does not end the flags
       `${BOX} -C ls -g -- --command=${S}`,
       `${BOX} -C ls -g -- -C${S}`,
@@ -65,20 +89,21 @@ describe('fly ssh console judges every spelling of the command flag on a trusted
       expectReadable(command, 'deny');
     });
 
-    it.each([
-      '--access-token',
-      '--address',
-      '--config',
-      '--container',
-      '--group',
-      '--machine',
-      '--org',
-      '--process-group',
-      '--region',
-      '--user',
-    ])('reads the argument after %s as its value, not as a flag', (flag) => {
+    it.each(LONG_VALUE_FLAGS)('reads the argument after %s as its value, not as a flag', (flag) => {
       expectReadable(`${BOX} ${flag} -u -C ${S}`, 'deny');
     });
+
+    it.each(LONG_VALUE_FLAGS)('reads the command flag after %s=x', (flag) => {
+      expectReadable(`${BOX} ${flag}=x --command=${S}`, 'deny');
+    });
+
+    // -a is left out: its value is the app name
+    it.each(['-A', '-c', '-g', '-o', '-r', '-t', '-u'])(
+      'reads the -- after %s as its value, not as the end of the flags',
+      (flag) => {
+        expectReadable(`${BOX} -C ls ${flag} -- --command=${S}`, 'deny');
+      },
+    );
   });
 
   describe('allows a safe command or no command', () => {
@@ -86,6 +111,7 @@ describe('fly ssh console judges every spelling of the command flag on a trusted
       // flyctl runs the last command
       `${BOX} -C ${S} -C ls`,
       `${BOX} --command=${S} -C ls`,
+      `${BOX} -C${S} -Cls`,
       `${BOX} -C'echo "' -C ls`,
       `fly --command ${S} ssh console -a box -C ls`,
       // the value of -u is a user name, not a command
@@ -118,6 +144,8 @@ describe('fly ssh console judges every spelling of the command flag on a trusted
     it.each([
       `${BOX} -C my-tool`,
       `${BOX} -Cmy-tool`,
+      // a later command flag counts also when it only asks
+      `${BOX} -C ls --command=my-tool`,
       // pflag reads the value "="
       `${BOX} -C=`,
       'fly ssh console -abox -C ls',
@@ -130,6 +158,8 @@ describe('fly ssh console judges every spelling of the command flag on a trusted
   describe('keeps the unreadable mark of a command string', () => {
     it.each([
       [`${BOX} -C'echo "'`, 'ask'],
+      [`${BOX} --command='echo "'`, 'ask'],
+      [`${BOX} -C ls --command='echo "'`, 'ask'],
       [`${BOX} -C 'echo "' --command=${S}`, 'deny'],
     ])('marks %s and gives %s', (command, decision) => {
       const r = judge(command);
