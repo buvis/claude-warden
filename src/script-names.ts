@@ -224,10 +224,12 @@ class PythonChecker {
       const isSys = textAt(this.tokens, i - 2) === 'sys' && textAt(this.tokens, i - 3) !== '.';
       if (name !== 'platform' || !isSys) fail(name);
     }
+    const args = this.args.get(i + 1);
+    // `Path.copy(target)` writes files on Python 3.14 and later. Without a target it raises an error.
+    if (name === 'copy' && (textAt(this.tokens, i + 1) !== '(' || args?.length !== 0)) fail(name);
     if (PY_ATTRIBUTES.has(name)) return;
     const owner = [5, 4, 3, 2].map((back) => textAt(this.tokens, i - back));
     if (name === 'write' && owner[0] !== '.' && /^sys \. std(?:out|err)$/.test(owner.slice(1).join(' '))) return;
-    const args = this.args.get(i + 1);
     const isText = !this.hasPath && owner[3] !== 'os';
     if (name === 'replace' && isText && args?.length === 2 && args.every(isPositional)) return;
     fail(name);
@@ -285,7 +287,8 @@ class PythonChecker {
       const isListed = module === 'platform' ? name === 'python_version' : PY_CALLS.has(name) || PY_ATTRIBUTES.has(name);
       const isSysPlatform = module === 'sys' && name === 'platform';
       const isSysPath = module === 'sys' && name === 'path';
-      if (!isListed || isSysPath || (PY_STARTS_PROGRAM.has(name) && !isSysPlatform)) fail(name || 'import');
+      // An imported `copy` could be called with a target.
+      if (!isListed || name === 'copy' || isSysPath || (PY_STARTS_PROGRAM.has(name) && !isSysPlatform)) fail(name || 'import');
       this.imported.add(name);
       i += 2;
     } while (textAt(this.tokens, i) === ',');
