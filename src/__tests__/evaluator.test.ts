@@ -4319,12 +4319,19 @@ describe('a script that hides an effect from the name check asks', () => {
     `node -e "console.log(x.domain, x.http)"`,
     `python3 -c "import sys; print(sys.path)"`,
     `python3 -c "import platform; print(platform.python_version())"`,
+    `python3 -c "print([1].copy())"`,
   ])('allows %s', (cmd) => {
     expect(eval_(cmd).decision).toBe('allow');
   });
 
   it('names the unknown construct for a typeglob behind a filehandle variable', () => {
     const r = eval_(`perl -ne 'my $x="STDOUT"; print $x *int="ARGV"; print @int=("echo hi |"); print $_'`);
+    expect(r.decision).toBe('ask');
+    expect(r.details.some(d => d.reason.includes('unknown name:'))).toBe(true);
+  });
+
+  it('names the unknown attribute for a Python copy with a target', () => {
+    const r = eval_(`python3 -c "from pathlib import Path; print(Path('a').copy('b'))"`);
     expect(r.decision).toBe('ask');
     expect(r.details.some(d => d.reason.includes('unknown name:'))).toBe(true);
   });

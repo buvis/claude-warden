@@ -154,7 +154,9 @@ describe('PY_ATTRIBUTES', () => {
   it('makes every listed attribute known, called or not', () => {
     // These start a program, so they are unknown where they are used.
     const startsProgram = ['platform', 'processor', 'uuid1'];
-    const rejected = EXPECTED_ATTRIBUTES.filter((name) => !startsProgram.includes(name)).filter(
+    // Path.copy(target) writes files, so copy is known only as a call without arguments.
+    const leftOut = [...startsProgram, 'copy'];
+    const rejected = EXPECTED_ATTRIBUTES.filter((name) => !leftOut.includes(name)).filter(
       (name) =>
         findUnknownName(`print(x.${name})`, 'python') !== null ||
         findUnknownName(`print(x.${name}(1))`, 'python') !== null,
@@ -553,5 +555,31 @@ describe('findUnknownName: Python match patterns', () => {
     ['a case clause inside a string', "print('''\ncase x:''')"],
     ['case as a loop variable', 'for case in [1]:\n    print(case)'],
     ['case in a sum', 'print(case + 1)'],
+  ]);
+});
+
+describe('findUnknownName: Python copy', () => {
+  expectKnown('python', [
+    ['copy of a list without arguments', 'print([1].copy())'],
+    ['copy of a dict without arguments', 'print({}.copy())'],
+    ['copy with a space between the parentheses', 'print(x.copy( ))'],
+    ['a listed call behind copy', "print(x.copy().get('a'))"],
+    ['copy without arguments in an f-string', "print(f'{x.copy()}')"],
+    ['a variable named copy', 'print(copy)'],
+    ['another listed attribute with an argument', 'print(x.count(1))'],
+  ]);
+
+  expectUnknown('python', [
+    ['copy with a target', "print(Path('a').copy('b'))"],
+    ['copy with a keyword target', "print(Path('a').copy(target='b'))"],
+    ['copy with a starred argument', 'print(x.copy(*a))'],
+    ['copy with keyword expansion', 'print(x.copy(**a))'],
+    ['copy without a call', 'print(x.copy)'],
+    ['copy as a function value', "print(list(map(Path.copy, [Path('a')], [Path('b')])))"],
+    ['a from-import of copy', 'from pathlib import copy'],
+    ['a from-import of copy behind a listed name', 'from pathlib import Path, copy'],
+    ['copy with a target behind copy without arguments', "print(x.copy().copy('b'))"],
+    ['copy under another name', 'c = x.copy'],
+    ['copy with an argument in an f-string', "print(f'{x.copy(a)}')"],
   ]);
 });
