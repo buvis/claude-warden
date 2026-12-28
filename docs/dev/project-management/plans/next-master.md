@@ -25,6 +25,7 @@ Scope: drain the PRD backlog of claude-warden on master, and close the custody e
   Option 1 (recommended): treat warden as a filter for mistakes, and the sandbox as the protection. Repair what is worse than v0.14.3 and the simple faults, and close the rest as known limits.
   Option 2: write smaller PRDs from the open design blockers, and run the loop again.
   Option 3: allow only commands that warden understands completely, and ask for all others.
+  Also useful in each option: judge `python3.12`, `python3.15` and similar names like `python3`. Today they are unknown commands, and reviews in other repositories stopped on them three times on 2026-12-28.
   Needed in each option before a release: product check findings 2 (`man`) and 6 (hook timeout), and finding R2 of PRD 00189. They are new since v0.14.3.
 - [ ] Close the custody entries of PRDs 00110 and 00113 (waiting for PRDs 00178 and 00179)
   Wait check: `ls docs/dev/project-management/prds/done/00178-* docs/dev/project-management/prds/done/00179-*`
