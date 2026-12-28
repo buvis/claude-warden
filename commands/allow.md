@@ -40,7 +40,9 @@ Look at the most recent warden block or flagged message in the conversation. It 
 - Option A / Option B suggestions for allowing the command, or
 - A line that says a rule in the project's `.claude/warden.yaml` stops the command
 
-If the message shows both options (Option A for the full command, Option B for a specific sub-command), ask the user which they prefer. The message holds no YAML for them: after the user picks, get it from the Mode 1 `snippet` command, and follow the Mode 1 rules for wrappers, refusals and usage errors. Otherwise, use the snippet provided.
+If the message shows both options (Option A for the full command, Option B for a specific sub-command), ask the user which they prefer.
+
+If the message holds a YAML snippet, use it. If it holds only `/warden:allow` options, it holds no YAML: for the chosen or only option, get the YAML from the Mode 1 `snippet` command, and follow the Mode 1 rules for wrappers, refusals and usage errors.
 
 For a project rule line:
 - Long line (it also offers `alwaysAllow` of a `trustedProjects` entry): write a `trustedProjects` entry with `alwaysAllow` for that command and project.
