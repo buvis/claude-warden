@@ -1,8 +1,9 @@
+import { basename } from 'path';
 import { runProbe } from './probe';
 import { wardenEval } from './core';
 import { setQuiet, loadConfig } from './rules';
 import { readAuditLog, aggregateAsks, parseDurationMs } from './audit-analyze';
-import { formatSuggestionReport } from './suggest';
+import { buildCommandSnippet, formatSuggestionReport } from './suggest';
 import { runDiagnostics } from './diagnose';
 import type { CheckResult } from './diagnose';
 import type { Decision } from './types';
@@ -17,6 +18,7 @@ function printHelp(): void {
       'Usage: warden eval [options] <command>',
       '       warden probe <seconds> <command> [args...]',
       '       warden suggest [options]',
+      '       warden snippet <command> [<subcommand>]',
       '       warden validate [options]',
       '       warden diagnose [options]',
       '       warden doctor [options]',
@@ -29,6 +31,7 @@ function printHelp(): void {
       '  eval       Evaluate a shell command',
       '  probe      Run a disposable foreground command for up to 1-86400 seconds',
       '  suggest    Suggest rules from audit log',
+      '  snippet    Print the yaml that allows a command',
       '  validate   Validate warden.yaml config files',
       '  diagnose   Run diagnostics health-check',
       '  doctor     Alias for diagnose',
@@ -42,6 +45,7 @@ function printHelp(): void {
       '  probe:        child status, 124 on timeout, 126/127 on launch failure',
       '  eval:         0 = allow, 1 = ask, 2 = deny',
       '  suggest:      0 = report printed, 1 = usage or read error',
+      '  snippet:      0 = yaml printed, 1 = usage error or no subcommand rule possible',
       '  validate:     0 = no warnings, 1 = warnings found',
       '  diagnose:     0 = all checks pass, 1 = fail/unknown found',
       '',
@@ -293,6 +297,29 @@ function runSuggest(argv: string[]): void {
   process.exit(0);
 }
 
+function runSnippet(argv: string[]): void {
+  if (argv[0] === '-h' || argv[0] === '--help') {
+    printHelp();
+    process.exit(0);
+  }
+
+  const validWords = argv.every(word => /^[A-Za-z0-9_.@:\/+=,~-]+$/.test(word) && !word.endsWith(':'));
+  if (argv.length < 1 || argv.length > 2 || !validWords || argv[0].includes('=')) {
+    process.stderr.write('Usage: warden snippet <command> [<subcommand>]\n');
+    process.exit(1);
+  }
+
+  const command = basename(argv[0]);
+  const subcommand: string | undefined = argv[1];
+  const snippet = buildCommandSnippet(command, subcommand);
+  if (snippet === null) {
+    process.stderr.write(`a built-in rule covers ${command} ${subcommand}; only the full command can be allowed\n`);
+    process.exit(1);
+  }
+  process.stdout.write(snippet + '\n');
+  process.exit(0);
+}
+
 function main(): void {
   const argv = process.argv.slice(2);
 
@@ -310,6 +337,8 @@ function main(): void {
     runEval(rest);
   } else if (subcommand === 'suggest') {
     runSuggest(rest);
+  } else if (subcommand === 'snippet') {
+    runSnippet(rest);
   } else if (subcommand === 'validate') {
     runValidate(rest);
   } else if (subcommand === 'diagnose' || subcommand === 'doctor') {

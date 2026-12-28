@@ -1,8 +1,13 @@
+import { parse as parseYaml } from 'yaml';
 import type { CommandEvalDetail } from './types';
 import type { AskGroup } from './audit-analyze';
+import { makeCommand } from './args';
 import { mayRunProbe } from './probe';
 import { hasSignalTarget } from './process-signals';
 import { DEFAULT_CONFIG } from './defaults';
+// evaluator.ts imports this file too: use these inside functions only.
+import { commandMatchesName, evaluate } from './evaluator';
+import { parseCommand } from './parser';
 
 // A user rule only replaces a built-in rule for the same command when it sets
 // override: true; without it the built-in argPatterns still apply.
@@ -152,6 +157,24 @@ export function generateMultiSubcommandSnippet(command: string, subs: string[]):
     lines.push(`        description: Allow ${command} ${sub}`);
   }
   return lines.join('\n');
+}
+
+// The yaml that allows a command, or one subcommand of it. Null when a built-in
+// rule still stops the subcommand with the snippet in place.
+export function buildCommandSnippet(command: string, subcommand?: string): string | null {
+  if (subcommand === undefined) {
+    const cmd = makeCommand(command, []);
+    return DEFAULT_CONFIG.layers[0].alwaysDeny.some(p => commandMatchesName(cmd, p))
+      ? `alwaysAllow:\n  - "${command}"`
+      : generateFullAllowSnippet(command);
+  }
+  const snippet = generateSubcommandSnippet(command, subcommand);
+  const { rules } = parseYaml(snippet);
+  const config = {
+    ...DEFAULT_CONFIG,
+    layers: [{ alwaysAllow: [], alwaysDeny: [], rules }, ...DEFAULT_CONFIG.layers],
+  };
+  return evaluate(parseCommand(`${command} ${subcommand}`), config).decision === 'allow' ? snippet : null;
 }
 
 export interface FormattedMessage {

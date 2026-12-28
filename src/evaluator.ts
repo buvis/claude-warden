@@ -44,7 +44,7 @@ function expandTilde(path: string): string {
  * Glob patterns (* and **) are supported in path-based names.
  * Otherwise, match against the basename (current behavior).
  */
-function commandMatchesName(cmd: ParsedCommand, name: string): boolean {
+export function commandMatchesName(cmd: ParsedCommand, name: string): boolean {
   if (name.includes('*')) {
     const expanded = expandTilde(name);
     const regexStr = pathGlobToRegex(expanded);

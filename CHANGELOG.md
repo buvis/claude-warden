@@ -8,6 +8,7 @@
 - **evaluator**: allow common local `rsync` previews and copies to new paths or empty directories under the working or temp directory
 - **evaluator**: allow syntax checks and read-only queries with `dash`, `php -n` and `luac`, formatting previews with `gofmt` and `shfmt`, and selected `pmset -g` queries without prompting
 - **processes**: show target names, ages, parents and signals in kill prompts, allow literal `kill -0` checks, and stop disposable commands automatically with `warden probe`
+- **cli**: new `warden snippet <command> [<subcommand>]` prints the yaml that allows a command
 
 ### Changed
 
