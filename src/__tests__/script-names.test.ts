@@ -506,3 +506,38 @@ describe('findUnknownName: Python f-strings', () => {
     ['an open nested literal at the closing quote', `print(f'{x["a}')`],
   ]);
 });
+
+describe('findUnknownName: Python match patterns', () => {
+  const clause = (text: string, comment = '') =>
+    `match Path('p'):${comment}\n    ${text}${comment}\n        print(1)`;
+
+  expectUnknown('python', [
+    ['a class pattern that reads write_text', clause('case Path(write_text=w):')],
+    ['a class pattern that reads unlink', clause('case Path(unlink=u):')],
+    ['a class pattern in a list', clause('case [Path(unlink=u)]:')],
+    ['a class pattern in a mapping', clause("case {'a': Path(unlink=u)}:")],
+    ['a class pattern in parentheses', clause('case (Path(unlink=u)):')],
+    ['a class pattern behind an alternative', clause('case 1 | Path(unlink=u):')],
+    ['a negative number pattern', clause('case -1:')],
+    ['a wildcard pattern', clause('case _:')],
+    ['a string pattern', clause('case "a":')],
+    ['a capture pattern', clause('case x:')],
+    ['a write_text pattern behind comments', clause('case Path(write_text=w):', '  # .read(')],
+    ['an unlink pattern behind comments', clause('case Path(unlink=u):', '  # .read(')],
+    ['a case that starts the code', 'case x:'],
+    ['a case behind a semicolon', 'x = 1; case x:'],
+    ['a case behind a colon', 'match x: case y:'],
+    ['a case clause behind a variable named case', 'case = 1\nmatch case:\n    case x:\n        print(1)'],
+  ]);
+
+  expectKnown('python', [
+    ['an assignment to case', 'case = 1'],
+    ['case as an assigned and printed variable', 'case = 1\nprint(case)'],
+    ['case in a comparison', 'print(case == 1)'],
+    ['a listed method of case', 'case.sort()'],
+    ['case as a value', 'x = case'],
+    ['match as an assigned and printed variable', 'match = 1\nprint(match)'],
+    ['a statement that starts with a longer name', 'cases\ncasex'],
+    ['a case clause inside a string', "print('''\ncase x:''')"],
+  ]);
+});

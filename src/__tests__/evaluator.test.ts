@@ -4367,6 +4367,49 @@ describe('a script that hides an effect from the name check asks', () => {
     });
   });
 
+  describe('a Python case clause that reads an attribute by keyword', () => {
+    let root: string;
+
+    beforeEach(() => {
+      root = realpathSync(mkdtempSync(join(tmpdir(), 'warden-eval-case-')));
+    });
+
+    afterEach(() => {
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    // The comments make both lines look like a safe shape, so only the name check can ask.
+    const patternText = [
+      'from pathlib import Path',
+      "match Path('pwned.txt'):  # .read(",
+      '    case Path(write_text=w):  # .read(',
+      "        print(list(map(w, ['written'])))",
+    ].join('\n');
+    const variableText = 'case = 1  # .read(\nprint(case)';
+
+    function judgeFile(text: string) {
+      writeFileSync(join(root, 'match.py'), `${text}\n`);
+      return evaluate(parseCommand('python3 match.py'), structuredClone(DEFAULT_CONFIG), 0, root);
+    }
+
+    const judgeHeredoc = (text: string) => eval_(`python3 <<'EOF'\n${text}\nEOF`);
+
+    const routes: [string, (text: string) => ReturnType<typeof eval_>][] = [
+      ['a script file', judgeFile],
+      ['a quoted heredoc', judgeHeredoc],
+    ];
+
+    it.each(routes)('asks for a class pattern in %s', (_route, judge) => {
+      const r = judge(patternText);
+      expect(r.decision).toBe('ask');
+      expect(r.details.some(d => d.reason.includes('unknown name:'))).toBe(true);
+    });
+
+    it.each(routes)('allows a variable named case in %s', (_route, judge) => {
+      expect(judge(variableText).decision).toBe('allow');
+    });
+  });
+
   describe('a script path through a link', () => {
     let root: string;
 
