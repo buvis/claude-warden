@@ -206,6 +206,12 @@ describe('findUnknownName: Python imports', () => {
     ['the soft keyword lazy as a variable', 'lazy = 1\nprint(lazy)'],
     ['a variable that starts like import', 'important = 1\nprint(important)'],
     ['a from that belongs to a yield', 'def len(x):\n    yield from x'],
+    ['a from that belongs to a raise', 'raise x from err'],
+    ['a lazy import inside a string', "print('lazy import json')"],
+    ['a lazy from-import inside a comment', '# lazy from evil import json\nprint(1)'],
+    ['a from-import behind a line end', 'import json\nfrom math import sqrt'],
+    ['a from-import behind a semicolon', 'import json; from math import sqrt'],
+    ['a from-import behind a colon', 'if json: from math import sqrt'],
   ]);
 
   expectUnknown('python', [
@@ -236,6 +242,11 @@ describe('findUnknownName: Python imports', () => {
     ['a lazy from-import on a later line', 'import json\nlazy from evil import json'],
     ['a lazy from-import behind a colon', 'if json: lazy from evil import json'],
     ['a from-import behind another word', 'eager from evil import json'],
+    ['a plain import behind another word', 'eager import json'],
+    ['a lazy relative from-import', 'lazy from ... import json'],
+    ['a lazy from-import of a dotted module', 'lazy from evil.sub import json'],
+    ['a lazy from-import with a tab and wide spaces', 'lazy \tfrom  evil import json'],
+    ['a lazy import with wide spaces', 'lazy  import json'],
   ]);
 });
 
