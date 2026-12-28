@@ -3513,16 +3513,22 @@ describe('a trusted remote judges the parsed command and keeps its unreadable ma
     });
 
     it('denies a denied command at any position, also in a substitution', () => {
-      const denied = ['echo $(sudo ls)', 'echo $(date) $(shutdown now)', 'ls; ls; sudo ls', 'bash <<< "$(sudo ls)"'];
+      const denied = [
+        'echo $(sudo ls)', 'echo $(date) $(shutdown now)', 'ls; ls; sudo ls', 'bash <<< "$(sudo ls)"',
+        'v=$(sudo ls)', 'ls; echo $(sudo ls)',
+      ];
       expect(flyDecisions(denied)).toEqual(all(denied, 'deny'));
       const safe = ['echo $(date)', 'echo $(echo sudo)', 'ls; ls; echo sudo'];
       expect(flyDecisions(safe)).toEqual(all(safe, 'allow'));
     });
 
     it('judges redirects and env prefixes', () => {
-      const risky = ['echo x >> ~/.bashrc', 'LD_PRELOAD=/tmp/x.so bash', 'BASH_ENV=/tmp/x ls'];
+      const risky = [
+        'echo x >> ~/.bashrc', 'LD_PRELOAD=/tmp/x.so bash', 'BASH_ENV=/tmp/x ls',
+        'ls; echo x >> ~/.bashrc', 'ls; LD_PRELOAD=/tmp/x.so ls', 'ls; echo $(( $(id) ))',
+      ];
       expect(flyDecisions(risky)).toEqual(all(risky, 'ask'));
-      const safe = ['echo x >> ./notes.txt', 'FOO=1 ls'];
+      const safe = ['echo x >> ./notes.txt', 'FOO=1 ls', 'ls; echo x >> ./notes.txt', 'ls; FOO=1 ls'];
       expect(flyDecisions(safe)).toEqual(all(safe, 'allow'));
     });
 
@@ -3532,6 +3538,7 @@ describe('a trusted remote judges the parsed command and keeps its unreadable ma
       const other = [
         './bash', 'bin/bash', '/tmp/bash', '/tmp/bin/bash', '/usr/local/bin/bash', 'bashful',
         'bash x.sh', 'FOO=1 bash', 'bash < x.sh', 'bash <<< ls', 'bash <<EOF', 'bash $(date)',
+        '/opt/evil/bash', '~/bash', '../bash',
       ];
       expect(flyDecisions(other)).toEqual(all(other, 'ask'));
       expect(evalWith("fly ssh console -a box2 -C 'bash'", { trustedRemotes: toRemotes(['box'], 'fly') }).decision).toBe('ask');
@@ -3543,8 +3550,14 @@ describe('a trusted remote judges the parsed command and keeps its unreadable ma
       try {
         for (const sub of ['bin', 'scripts']) mkdirSync(join(dir, sub));
         for (const file of ['deploy.sh', 'bin/rails', 'scripts/wipe.sh', 'x.sh']) writeFileSync(join(dir, file), 'ls\n');
-        const lines = ['./deploy.sh', 'bin/rails db:drop', 'X=foo; $X', 'bash scripts/wipe.sh', 'bash -n x.sh'];
+        writeFileSync(join(dir, 'x.py'), 'print("hi")\n');
+        const lines = [
+          './deploy.sh', 'bin/rails db:drop', 'X=foo; $X', 'bash scripts/wipe.sh', 'bash -n x.sh',
+          'cd /app && ./deploy.sh', 'echo $(./deploy.sh)', 'python3 x.py',
+        ];
         const config = { ...structuredClone(DEFAULT_CONFIG), trustedRemotes: toRemotes(['box'], 'fly') };
+        // Control: the same script run locally is read and rated safe.
+        expect(evaluate(parseCommand('python3 x.py'), config, 0, dir).decision).toBe('allow');
         const inDir = lines.map(line => [
           line, evaluate(parseCommand(`fly ssh console -a box -C '${line}'`), config, 0, dir).decision,
         ]);
@@ -3564,6 +3577,32 @@ describe('a trusted remote judges the parsed command and keeps its unreadable ma
       expect(flyC('echo $(date)', { overrides: noDate }).decision).toBe('deny');
     });
 
+    it('marks an unreadable shell body after a readable command, also when the shell is trusted', () => {
+      const readable = flyC('ls; bash -c "echo hi"', { overrides: allowing('bash') });
+      expect([readable.decision, readable.unreadable]).toEqual(['allow', undefined]);
+      for (const target of [{}, { overrides: allowing('bash') }]) {
+        const r = flyC('ls; bash -c "echo \\""', target);
+        expect([r.decision, r.unreadable]).toEqual(['ask', 'syntax']);
+      }
+    });
+
+    it('keeps the mark of an unreadable shell body when another command is denied', () => {
+      const readable = flyC('sudo ls; bash -c "echo hi"');
+      expect([readable.decision, readable.unreadable]).toEqual(['deny', undefined]);
+      const r = flyC('sudo ls; bash -c "echo \\""');
+      expect([r.decision, r.unreadable]).toEqual(['deny', 'syntax']);
+    });
+
+    it('asks and marks a string nested past the depth limit', () => {
+      const cmd = "fly ssh console -a box -C 'ls'";
+      const config = { ...structuredClone(DEFAULT_CONFIG), trustedRemotes: toRemotes(['box'], 'fly') };
+      // Controls: depth 10 itself is within the limit, and the string is fine at depth 0.
+      expect(evaluate(parseCommand('ls'), config, 10).decision).toBe('allow');
+      expect(evaluate(parseCommand(cmd), config, 0).decision).toBe('allow');
+      const r = evaluate(parseCommand(cmd), config, 10);
+      expect([r.decision, r.unreadable]).toEqual(['ask', 'too-deep']);
+    });
+
     it('allows any string on an allowAll app', () => {
       for (const line of ['sudo ls; echo "', 'echo $(sudo ls)', './deploy.sh', '']) {
         expect(flyC(line, { allowAll: true }).decision, line).toBe('allow');
@@ -3581,11 +3620,21 @@ describe('a trusted remote judges the parsed command and keeps its unreadable ma
     const run = (inner: string, target: Partial<TrustedTarget> = {}) =>
       evalWith(`${prefix} ${inner}`, { trustedRemotes: toRemotes([{ name: 'box', ...target }], context) });
 
-    // Trusting bash must not turn an unreadable body into an allow.
-    const targets = [{}, { overrides: allowing('bash') }];
+    // Trusting the shell must not turn an unreadable body into an allow.
+    const targets = [{}, { overrides: allowing('bash', 'sh') }];
 
-    it.each(['bash -c', 'bash -lc', '/bin/bash -c'])('carries the mark of an unreadable body of %s', (shell) => {
-      for (const [body, mark] of [[NESTED_IFS, 'too-deep'], ['echo "', 'syntax']]) {
+    // Bodies go in single quotes, so they must not hold one.
+    const unreadable = [
+      [NESTED_IFS, 'too-deep'],
+      ['echo "', 'syntax'],
+      ['echo $(echo ")', 'syntax'],
+      ['ls; bash -c "echo \\""', 'syntax'],
+    ];
+
+    it.each([
+      'bash -c', 'bash -lc', '/bin/bash -c', 'sh -lc', '/usr/bin/bash -c', 'bash --norc -c',
+    ])('carries the mark of an unreadable body of %s', (shell) => {
+      for (const [body, mark] of unreadable) {
         for (const target of targets) {
           const r = run(`${shell} '${body}'`, target);
           expect([r.decision, r.unreadable]).toEqual(['ask', mark]);
@@ -3606,6 +3655,24 @@ describe('a trusted remote judges the parsed command and keeps its unreadable ma
       const opaque = [context === 'ssh' ? 'allow' : 'ask', 'allow'];
       expect(judge('bash -lc')).toEqual(opaque);
       expect(judge('/bin/bash -c')).toEqual(opaque);
+      expect(judge('sh -lc')).toEqual(opaque);
+      expect(judge('/usr/bin/bash -c')).toEqual(opaque);
+      expect(judge('bash --norc -c')).toEqual(opaque);
+    });
+
+    it('keeps the mark of an unreadable body when the shell is denied', () => {
+      const noBash = { overrides: { alwaysAllow: [], alwaysDeny: ['bash'], rules: [] } };
+      const r = run("bash -lc 'echo \"'", noBash);
+      expect([r.decision, r.unreadable]).toEqual(['deny', 'syntax']);
+    });
+
+    it('asks and marks a command nested past the depth limit', () => {
+      const config = { ...structuredClone(DEFAULT_CONFIG), trustedRemotes: toRemotes(['box'], context) };
+      // Controls: depth 10 itself is within the limit, and the command is fine at depth 0.
+      expect(evaluate(parseCommand('ls'), config, 10).decision).toBe('allow');
+      expect(evaluate(parseCommand(`${prefix} ls`), config, 0).decision).toBe('allow');
+      const r = evaluate(parseCommand(`${prefix} ls`), config, 10);
+      expect([r.decision, r.unreadable]).toEqual(['ask', 'too-deep']);
     });
   });
 });
