@@ -313,6 +313,17 @@ describe('findUnknownName: JavaScript text and regexes', () => {
     ['a less-than sign behind void', 'const x = 1 as void < (2)'],
     ['a less-than sign before a digit behind void', 'const x = 1 as void < 2'],
     ['a bracket behind a greater-than sign', 'x = a > [b]'],
+    ['a require between divisions when the first slash starts a line', 'x = a\n/require("evil")/ 1'],
+    ['a require between divisions behind void at the end of a union type', 'console.log(1 as number | void / require("evil") / 1)'],
+    ['a require between divisions behind a string type argument', 'console.log(1 as Array<"a"> / require("evil") / 1)'],
+    ['a require between divisions behind an array type argument', 'console.log(1 as Array<number[]> / require("evil") / 1)'],
+    ['a require between divisions behind a tuple type argument', 'console.log(1 as Array<[number]> / require("evil") / 1)'],
+    ['a require between divisions behind a non-null generic type', 'console.log(1 as Array<number>! / require("evil") / 1)'],
+    ['a require between divisions behind a non-null void', 'console.log(1 as void! / require("evil") / 1)'],
+    ['an unlisted call behind a regex that follows a condition', 'if (a) /=/.test(b), foo(1) / 2'],
+    ['an unlisted call on the line below a regex that ends its line', 'if (a) /b/\n/ foo(1) / 2'],
+    ['an unlisted call behind a brace in a regex in a template', 'x = `${function(){ {\nif (a) /}/.test(b)\n} }, foo(1)}`'],
+    ['an unlisted call behind a brace in a divided regex in a template', 'x = `${function(){ {\nif (a) /}/.test(b) / 1\n} }, foo(1)}`'],
   ]);
 });
 
