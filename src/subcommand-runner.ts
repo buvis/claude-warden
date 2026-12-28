@@ -1,7 +1,7 @@
 import { dirname } from 'path';
-import type { ParsedCommand, ParseResult, WardenConfig, CommandEvalDetail } from './types';
+import type { ParsedCommand, ParseResult, WardenConfig, CommandEvalDetail, Unreadable } from './types';
 import { parseCommand, findShellCommandStringIndex } from './parser';
-import { applyMark, evaluate, evaluateCommand } from './evaluator';
+import { applyMark, evaluate, evaluateCommand, strongerMark } from './evaluator';
 import { makeCommand, skipLeadingFlags } from './args';
 import { isSignalCommand } from './process-signals';
 import { isProbe, mayRunProbe } from './probe';
@@ -16,6 +16,16 @@ function asParseResult(cmd: ParsedCommand): ParseResult {
     parseError: false,
     chainAssignments: new Map(),
   };
+}
+
+/** The mark of a `<shell> -c` body whose shell is judged as one opaque command.
+ * Any shell path counts, because a mark only makes a decision stricter.
+ * `depth` is the depth the body is evaluated at. */
+export function shellBodyMark(cmd: ParsedCommand, config: WardenConfig, depth: number, cwd?: string): Unreadable | undefined {
+  if (!SHELL_INTERPRETERS.has(cmd.command)) return undefined;
+  const bodyIndex = findShellCommandStringIndex(cmd.args);
+  if (bodyIndex === -1 || bodyIndex >= cmd.args.length) return undefined;
+  return evaluate(parseCommand(cmd.args[bodyIndex]), config, depth, cwd).unreadable;
 }
 
 // ─── uv run recursive evaluation ───
@@ -79,14 +89,14 @@ function evaluateUvCommand(cmd: ParsedCommand, config: WardenConfig, depth: numb
 
   const result = evaluate(asParseResult(subcommand), config, depth + 1, cwd, pathTampered);
 
-  return {
+  return applyMark({
     command, args,
     decision: result.decision,
     reason: `uv run: ${result.rawReason}`,
     displayReason: `uv run: ${result.reason}`,
     matchedRule: 'uv:run',
     ...(result.fromProjectConfig && { fromProjectConfig: true }),
-  };
+  }, strongerMark(result.unreadable, shellBodyMark(subcommand, config, depth + 1, cwd)));
 }
 
 // ─── xargs recursive evaluation ───
@@ -192,30 +202,21 @@ function evaluateXargsCommand(cmd: ParsedCommand, config: WardenConfig, depth: n
   }
 
   // Handle sh/bash/zsh/dash/ksh/mksh/ash -c "..." - recursively parse inner command
-  const cmdStringIndex = isUnwrappableShell(subcommand)
-    ? findShellCommandStringIndex(subcommand.args)
-    : -1;
+  const { parsed, unparseable, bodyMark } = extractInnerCommand(subcommand, config, depth, cwd);
+  const result = evaluate(parsed, config, depth + 1, cwd, pathTampered);
+  const mark = strongerMark(result.unreadable, bodyMark);
 
-  let parsed: ParseResult;
-  if (cmdStringIndex !== -1 && cmdStringIndex < subcommand.args.length) {
-    const innerResult = parseCommand(subcommand.args[cmdStringIndex]);
-    if (innerResult.parseError) {
-      return {
-        command,
-        args,
-        decision: 'ask',
-        reason: 'xargs subcommand could not be resolved safely',
-        matchedRule: 'xargs:subcommand',
-      };
-    }
-    parsed = innerResult;
-  } else {
-    parsed = asParseResult(subcommand);
+  if (unparseable && result.decision !== 'deny') {
+    return applyMark({
+      command,
+      args,
+      decision: 'ask',
+      reason: 'xargs subcommand could not be resolved safely',
+      matchedRule: 'xargs:subcommand',
+    }, mark);
   }
 
-  const result = evaluate(parsed, config, depth + 1, cwd, pathTampered);
-
-  return {
+  return applyMark({
     command,
     args,
     decision: result.decision,
@@ -224,7 +225,7 @@ function evaluateXargsCommand(cmd: ParsedCommand, config: WardenConfig, depth: n
     displayReason: `xargs subcommand "${subcommand.command}": ${result.reason}`,
     matchedRule: 'xargs:subcommand',
     ...(result.fromProjectConfig && { fromProjectConfig: true }),
-  };
+  }, mark);
 }
 
 // ─── find -exec / fd --exec whitelisting ───
@@ -262,13 +263,18 @@ function parseExecCommands(args: string[], execFlags: ReadonlySet<string>): Pars
   return commands;
 }
 
-/** Judge every exec clause before returning, so a later deny is never hidden
- * behind an earlier ask. Returns the deny, else the first ask, else null. */
+/** Judge every exec clause before returning, so a later deny or mark is never
+ * hidden behind an earlier clause. Returns the first deny, else the first ask,
+ * else an ask when a clause is unreadable, else null. The returned detail
+ * carries the strongest mark of all clauses. */
 function judgeExecCommands(cmd: ParsedCommand, execCommands: ParsedCommand[], label: string, config: WardenConfig, depth: number, cwd?: string, pathTampered: boolean = false): CommandEvalDetail | null {
   const { command, args } = cmd;
+  let firstDeny: CommandEvalDetail | null = null;
   let firstAsk: CommandEvalDetail | null = null;
+  let mark: Unreadable | undefined;
   for (const execCmd of execCommands) {
     const result = evaluate(asParseResult(execCmd), config, depth + 1, cwd, pathTampered);
+    mark = strongerMark(mark, result.unreadable, shellBodyMark(execCmd, config, depth + 1, cwd));
     if (result.decision === 'allow') continue;
     const detail: CommandEvalDetail = {
       command, args, decision: result.decision,
@@ -277,10 +283,13 @@ function judgeExecCommands(cmd: ParsedCommand, execCommands: ParsedCommand[], la
       matchedRule: `${command}:exec`,
       ...(result.fromProjectConfig && { fromProjectConfig: true }),
     };
-    if (result.decision === 'deny') return detail;
-    firstAsk ??= detail;
+    if (result.decision === 'deny') firstDeny ??= detail;
+    else firstAsk ??= detail;
   }
-  return firstAsk;
+  const judged = firstDeny ?? firstAsk;
+  if (judged) return applyMark(judged, mark);
+  if (!mark) return null;
+  return applyMark({ command, args, decision: 'allow', reason: `${label} commands are safe`, matchedRule: `${command}:exec` }, mark);
 }
 
 // fd -x/-X runs every following argument (up to `;`) as a command, like find -exec.
@@ -309,10 +318,10 @@ function evaluateFindCommand(cmd: ParsedCommand, config: WardenConfig, depth: nu
 
   // -delete, -ok, -okdir are inherently dangerous
   if (args.some(a => a === '-delete')) {
-    return { command, args, decision: 'ask', reason: 'find -delete can remove files', matchedRule: 'find:delete' };
+    return applyMark({ command, args, decision: 'ask', reason: 'find -delete can remove files', matchedRule: 'find:delete' }, firstAsk?.unreadable);
   }
   if (args.some(a => a === '-ok' || a === '-okdir')) {
-    return { command, args, decision: 'ask', reason: 'find -ok/-okdir can execute commands interactively', matchedRule: 'find:ok' };
+    return applyMark({ command, args, decision: 'ask', reason: 'find -ok/-okdir can execute commands interactively', matchedRule: 'find:ok' }, firstAsk?.unreadable);
   }
   if (firstAsk) return firstAsk;
 
@@ -343,13 +352,13 @@ function evaluatePkgRunnerSubcommand(cmd: ParsedCommand, config: WardenConfig, d
   const subArgs = args.slice(index + 1);
   const subResult = evaluateCommand(makeCommand(subcmd, subArgs), config, depth + 1, undefined, cwd, pathTampered);
 
-  return {
+  return applyMark({
     command, args,
     decision: subResult.decision,
     reason: `${command} ${subcmd}: ${subResult.reason}`,
     matchedRule: `${command}:subcommand`,
     ...(subResult.fromProjectConfig && { fromProjectConfig: true }),
-  };
+  }, subResult.unreadable);
 }
 
 // evaluateCommand (used above via subResult) returns a CommandEvalDetail, not
@@ -438,23 +447,35 @@ export function isBareOrSystemCommand(cmd: ParsedCommand): boolean {
 
 /** True for an unqualified shell basename or a shell in a system dir - any other
  * path-qualified executable must never be unwrapped as if it were that shell,
- * since its actual behavior under -c is unknown. Shared by extractInnerCommand
- * and the xargs branch so both runner entry points preserve executable identity
- * the same way. */
+ * since its actual behavior under -c is unknown. */
 function isUnwrappableShell(cmd: ParsedCommand): boolean {
   return SHELL_INTERPRETERS.has(cmd.command) && isBareOrSystemCommand(cmd);
 }
 
-/** Build the ParsedCommand + ParseResult for the extracted inner command, unwrapping a shell -c body exactly like evaluateXargsCommand. */
-function extractInnerCommand(innerCommand: string, innerArgs: string[]): ParseResult {
-  const subcommand = makeCommand(innerCommand, innerArgs);
+interface InnerCommand {
+  /** What to evaluate for the runner's decision. */
+  parsed: ParseResult;
+  /** The body failed to parse: only a deny of `parsed` counts, else ask. */
+  unparseable: boolean;
+  /** Mark of a shell body that evaluating `parsed` does not look into. */
+  bodyMark?: Unreadable;
+}
+
+/** Resolve a runner's inner command, unwrapping a shell -c body. When the body
+ * fails to parse, `parsed` is the shell command itself, so a deny of the shell
+ * still applies. */
+function extractInnerCommand(subcommand: ParsedCommand, config: WardenConfig, depth: number, cwd?: string): InnerCommand {
   const cmdStringIndex = isUnwrappableShell(subcommand)
     ? findShellCommandStringIndex(subcommand.args)
     : -1;
 
-  if (cmdStringIndex === -1 || cmdStringIndex >= subcommand.args.length) return asParseResult(subcommand);
+  if (cmdStringIndex === -1 || cmdStringIndex >= subcommand.args.length) {
+    return { parsed: asParseResult(subcommand), unparseable: false, bodyMark: shellBodyMark(subcommand, config, depth + 1, cwd) };
+  }
 
-  return parseCommand(subcommand.args[cmdStringIndex]);
+  const body = parseCommand(subcommand.args[cmdStringIndex]);
+  if (!body.parseError) return { parsed: body, unparseable: false };
+  return { parsed: asParseResult(subcommand), unparseable: true, bodyMark: body.tooDeep ? 'too-deep' : 'syntax' };
 }
 
 /** Build the fixed "could not be resolved safely" ask detail every unresolvable-inner branch returns. */
@@ -497,14 +518,16 @@ function resolveDurationPositional(
   return spec.positionalShape.test(args[index]) ? { index: index + 1 } : { ask: true };
 }
 
-/** Resolve the runner's inner command into a ParseResult, choosing between
- * the singleStringArg join+reparse path (watch) and the default shell-aware
- * extraction (extractInnerCommand), exactly as evaluateRunnerCommand did
- * inline. The result has `parseError` set when the body fails to parse, so the
- * caller can fail safe to a marked ask. */
-function resolveInnerParsed(spec: RunnerSpec, execMode: boolean, args: string[], index: number): ParseResult {
-  if (spec.singleStringArg && !execMode) return parseCommand(args.slice(index).join(' '));
-  return extractInnerCommand(args[index], args.slice(index + 1));
+/** Resolve the runner's inner command, choosing between the singleStringArg
+ * join+reparse path (watch) and the default shell-aware extraction
+ * (extractInnerCommand). A joined string that fails to parse needs no
+ * bodyMark: evaluating it gives the mark. */
+function resolveInnerParsed(spec: RunnerSpec, execMode: boolean, args: string[], index: number, config: WardenConfig, depth: number, cwd?: string): InnerCommand {
+  if (spec.singleStringArg && !execMode) {
+    const parsed = parseCommand(args.slice(index).join(' '));
+    return { parsed, unparseable: parsed.parseError };
+  }
+  return extractInnerCommand(makeCommand(args[index], args.slice(index + 1)), config, depth, cwd);
 }
 
 function checkCommandLookup(cmd: ParsedCommand): CommandEvalDetail | null {
@@ -564,12 +587,13 @@ function evaluateRunnerCommand(cmd: ParsedCommand, spec: RunnerSpec, config: War
   }
   if (UNRESOLVABLE_INNER_TOKEN.test(args[index])) return unresolvedAskDetail(command, args, command);
 
-  const parsed = resolveInnerParsed(spec, execMode, args, index);
-  if (parsed.parseError) {
-    return applyMark(unresolvedAskDetail(command, args, command), parsed.tooDeep ? 'too-deep' : 'syntax');
+  const { parsed, unparseable, bodyMark } = resolveInnerParsed(spec, execMode, args, index, config, depth, cwd);
+  const result = evaluate(parsed, config, depth + 1, cwd, pathTampered || envPathTampered);
+  const mark = strongerMark(result.unreadable, bodyMark);
+  if (unparseable && result.decision !== 'deny') {
+    return applyMark(unresolvedAskDetail(command, args, command), mark);
   }
 
-  const result = evaluate(parsed, config, depth + 1, cwd, pathTampered || envPathTampered);
   const innerName = parsed.commands[0]?.command ?? args[index];
 
   return applyMark({
@@ -580,7 +604,7 @@ function evaluateRunnerCommand(cmd: ParsedCommand, spec: RunnerSpec, config: War
     matchedRule: `${command}:subcommand`,
     ...(isSignalCommand(makeCommand(args[index], []).command) ? { signalIndex: index } : {}),
     ...(result.fromProjectConfig && { fromProjectConfig: true }),
-  }, result.unreadable);
+  }, mark);
 }
 
 // ─── Dispatch ───

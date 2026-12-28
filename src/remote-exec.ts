@@ -4,9 +4,10 @@ import type {
 } from './types';
 import { parseCommand } from './parser';
 import { globToRegex } from './glob';
-import { evaluate } from './evaluator';
+import { applyMark, evaluate } from './evaluator';
 import { makeCommand, walkToTarget } from './args';
 import { SHELL_INTERPRETERS } from './shells';
+import { shellBodyMark } from './subcommand-runner';
 
 function findMatchingTarget(value: string, targets: TrustedTarget[]): TrustedTarget | null {
   return targets.find(t => globToRegex(t.name).test(value)) || null;
@@ -76,7 +77,10 @@ function evaluateRemoteCommand(
     parseError: false,
     chainAssignments: new Map(),
   };
-  return evaluate(parsed, overriddenConfig, depth + 1);
+  return applyMark(
+    evaluate(parsed, overriddenConfig, depth + 1),
+    shellBodyMark(parsed.commands[0], overriddenConfig, depth + 1),
+  );
 }
 
 // ─── SSH / scp / rsync ───
@@ -220,14 +224,14 @@ function evaluateDockerExec(cmd: ParsedCommand, config: WardenConfig, targets: T
   if (!matched) return null;
 
   const result = evaluateRemoteCommand(remoteArgs, config, matched, depth);
-  return {
+  return applyMark({
     command, args,
     decision: result.decision,
     reason: `Trusted Docker container "${containerName}" (${result.rawReason})`,
     displayReason: `Trusted Docker container "${containerName}" (${result.reason})`,
     matchedRule: 'trustedRemotes:docker',
     ...(result.fromProjectConfig && { fromProjectConfig: true }),
-  };
+  }, result.unreadable);
 }
 
 // ─── kubectl exec whitelisting ───
