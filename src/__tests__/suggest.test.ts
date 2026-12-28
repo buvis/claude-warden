@@ -5,7 +5,8 @@ import { evaluate } from '../evaluator';
 import { parseCommand } from '../parser';
 import { DEFAULT_CONFIG } from '../defaults';
 import type { CommandEvalDetail, CommandRule, ConfigLayer, WardenConfig } from '../types';
-import type { AskGroup } from '../audit-analyze';
+import { aggregateAsks } from '../audit-analyze';
+import type { AskGroup, AuditEntry } from '../audit-analyze';
 
 describe('generateAllowSnippet', () => {
   it('generates alwaysAllow for alwaysDeny match', () => {
@@ -840,6 +841,91 @@ describe('formatSuggestionReport', () => {
     expect(result).not.toContain('Top repeated asks:');
     expect(result).toMatch(/12x\s+mkdocs build\s+\[ask\]\s+\(needs review\)/);
     expect(result).toMatch(/2x\s+sudo\s+\[deny\]\s+\(blocked by policy\)/);
+  });
+
+  // A command seen with a flag first gets a comment, never an allow-all rule.
+  const flagComment = (cmd: string) =>
+    `# review manually: ${cmd} asked with a flag first; allow it by hand if all its flags are safe`;
+
+  function snippetLines(groups: AskGroup[]): string[] {
+    const { snippet } = JSON.parse(formatSuggestionReport(groups, { json: true }));
+    return snippet.split('\n').filter((line: string) => line.trim() !== '');
+  }
+
+  it('gives only the flag-first comment for a logged `foo --delete x`, and the full rule for a logged bare `foo`', () => {
+    const snippetFor = (args: string[]): string => {
+      const entry: AuditEntry = {
+        ts: '2024-01-01T00:00:00.000Z',
+        sid: 'session-abc1',
+        cmd: ['foo', ...args].join(' '),
+        decision: 'ask',
+        reason: 'no rule',
+        details: [{ command: 'foo', args, decision: 'ask', reason: 'no rule', matchedRule: 'default' }],
+        yolo: false,
+        elapsed_ms: 10,
+      };
+      return JSON.parse(formatSuggestionReport(aggregateAsks([entry]), { json: true })).snippet;
+    };
+
+    const flagged = snippetFor(['--delete', 'x']);
+    expect(flagged.split('\n')[0]).toBe(flagComment('foo'));
+    expect(flagged).not.toContain('command: "foo"');
+    expect(flagged).not.toMatch(/default: allow|decision: allow|alwaysAllow/);
+
+    const bare = snippetFor([]);
+    expect(bare).not.toContain('# review manually');
+    expect(parse(bare).rules).toEqual([{ command: 'foo', default: 'allow' }]);
+  });
+
+  it('gives each flag-first command its own comment and keeps the full rule of a bare command with a similar name', () => {
+    const lines = snippetLines([
+      makeGroup({ command: 'foo', argShape: '', count: 5, matchedRuleSample: 'default', flagFirst: true }),
+      makeGroup({ command: 'food', argShape: '', count: 4, matchedRuleSample: 'default' }),
+      makeGroup({ command: 'bar', argShape: '', count: 3, matchedRuleSample: 'default', flagFirst: true }),
+    ]);
+    expect(lines.filter((line) => line.startsWith('# review manually'))).toEqual([flagComment('foo'), flagComment('bar')]);
+    expect(parse(lines.join('\n')).rules).toEqual([{ command: 'food', default: 'allow' }]);
+  });
+
+  it('gives a scoped rule for the subcommand when the command was also seen with a flag first', () => {
+    const lines = snippetLines([
+      makeGroup({ command: 'foo', argShape: '', count: 5, matchedRuleSample: 'default', flagFirst: true }),
+      makeGroup({ command: 'foo', argShape: 'build', count: 3, matchedRuleSample: 'default' }),
+    ]);
+    expect(lines.filter((line) => line.startsWith('# review manually'))).toEqual([flagComment('foo')]);
+    const snippet = lines.join('\n');
+    expect(snippet).toContain('command: "foo"');
+    expect(snippet).toContain("argsMatch: ['^build( |$)']");
+    expect(snippet).not.toContain('default: allow');
+  });
+
+  // The remaining groups decide everything else: the flag-first group adds its comment
+  // on top and changes nothing below it, wherever it is in the input.
+  it.each<[string, string, Partial<AskGroup>[]]>([
+    ['a free subcommand when the flag-first group is rule-gated', 'foo:argPattern', [{ argShape: 'build', matchedRuleSample: 'default' }]],
+    ['two free subcommands', 'default', [{ argShape: 'build', matchedRuleSample: 'default' }, { argShape: 'test', matchedRuleSample: 'default' }]],
+    ['a rule-gated subcommand when the flag-first group is free', 'default', [{ argShape: 'push', matchedRuleSample: 'foo:argPattern' }]],
+    ['a bare deny', 'default', [{ argShape: '', matchedRuleSample: 'alwaysDeny', decisionSample: 'deny' }]],
+    ['a bare deny and a subcommand, both rule-gated', 'default', [
+      { argShape: '', matchedRuleSample: 'foo:default', decisionSample: 'deny' },
+      { argShape: 'build', matchedRuleSample: 'foo:default' },
+    ]],
+  ])('puts the flag-first comment above the unchanged advice for %s', (_label, flaggedRule, rest) => {
+    const flagged = makeGroup({ command: 'foo', argShape: '', count: 3, matchedRuleSample: flaggedRule, flagFirst: true });
+    const remaining = rest.map((group) => makeGroup({ command: 'foo', argShape: '', count: 3, ...group }));
+    const expected = [flagComment('foo'), ...snippetLines(remaining)];
+    expect(expected.length).toBeGreaterThan(1);
+    expect(snippetLines([flagged, ...remaining])).toEqual(expected);
+    expect(snippetLines([...remaining, flagged])).toEqual(expected);
+  });
+
+  it('shows the flag-first comment and no rule in the text report', () => {
+    const result = formatSuggestionReport([
+      makeGroup({ command: 'bar', argShape: '', count: 2, matchedRuleSample: 'default', flagFirst: true }),
+    ]);
+    expect(result).toContain(flagComment('bar'));
+    expect(result).not.toContain('command: "bar"');
+    expect(result).not.toContain('default: allow');
   });
 });
 
