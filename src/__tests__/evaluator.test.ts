@@ -3676,3 +3676,302 @@ describe('a trusted remote judges the parsed command and keeps its unreadable ma
     });
   });
 });
+
+describe('interpreter arguments decide whether a script command may run', () => {
+  const CP = 'child' + '_process';
+  const SUB = 'sub' + 'process';
+  let dir: string;
+
+  beforeAll(() => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'warden-script-args-')));
+    mkdirSync(join(dir, 'other'));
+    const files: Record<string, string> = {
+      'safe.py': 'print("hi")\n',
+      'evil.py': `import ${SUB}\n${SUB}.run(["ls"])\n`,
+      'safe.js': 'console.log("hi")\n',
+      'safe2.js': 'console.log("ho")\n',
+      'evil.js': `require("${CP}").execSync("ls")\n`,
+      'evil.pl': 'system("ls")\n',
+      'evil.rb': 'system("ls")\n',
+      'evil.php': '<?php shell_exec("ls");\n',
+      'tool': `require("${CP}").execSync("ls")\n`,
+      'evil.js.bak': `require("${CP}").execSync("ls")\n`,
+      // Same names as the harmless files above, so only the cwd tells them apart.
+      'other/safe.js': `require("${CP}").execSync("ls")\n`,
+      'other/safe.py': `import ${SUB}\n${SUB}.run(["ls"])\n`,
+    };
+    for (const [name, content] of Object.entries(files)) writeFileSync(join(dir, name), content);
+  });
+
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  function judge(cmd: string, layer?: ConfigLayer, cwd = dir) {
+    const config: WardenConfig = structuredClone(DEFAULT_CONFIG);
+    if (layer) config.layers = [layer, ...config.layers];
+    return evaluate(parseCommand(cmd), config, 0, cwd);
+  }
+
+  const layerWith = (rule: ConfigLayer['rules'][number]): ConfigLayer => ({
+    alwaysAllow: [], alwaysDeny: [], rules: [rule],
+  });
+
+  describe('version and help flags', () => {
+    it.each([
+      'python3 --version', 'python -V', 'python3 -h', 'node -v', 'node --help', 'tsx --version', 'ts-node -v',
+      'perl -v', 'perl --help', 'ruby --version', 'ruby -h', 'php -v', 'php --help',
+    ])('allows a lone version or help flag: %s', (cmd) => {
+      const r = judge(cmd);
+      expect(r.decision).toBe('allow');
+      expect(r.details[0].reason).toBe('version/help flag');
+    });
+
+    it.each([
+      ['python3 -V -c "print(1)"', '-V'],
+      ['python3 --version safe.py', '--version'],
+      ['node -v safe.js', '-v'],
+      ['node --version -e "console.log(1)"', '--version'],
+      ['perl --version -e "print 1"', '--version'],
+    ])('does not allow a version flag that comes with other arguments: %s', (cmd, flag) => {
+      const r = judge(cmd);
+      expect(r.decision).toBe('ask');
+      expect(r.details[0].reason).toBe(`unknown interpreter flag ${flag}`);
+    });
+
+    it.each([
+      'python3 evil.py --version', 'python3 evil.py -c "print(1)"', 'node evil.js -v', 'node evil.js -e "console.log(1)"',
+      'perl evil.pl --version', 'ruby evil.rb -v', 'php evil.php --version', 'tsx evil.js --help',
+    ])('judges the script file, not the flag behind it: %s', (cmd) => {
+      const r = judge(cmd);
+      expect(r.decision).toBe('ask');
+      expect(r.reason).toContain('dangerous');
+    });
+
+    it('reads the script file from the working directory', () => {
+      for (const cmd of ['python3 safe.py --version', 'node safe.js -v']) {
+        const here = judge(cmd);
+        expect(here.decision, cmd).toBe('allow');
+        expect(here.details[0].reason, cmd).not.toBe('version/help flag');
+        const there = judge(cmd, undefined, join(dir, 'other'));
+        expect(there.decision, cmd).toBe('ask');
+        expect(there.reason, cmd).toContain('dangerous');
+      }
+    });
+  });
+
+  describe('flags', () => {
+    it.each([
+      [`PYTHONPATH=. python3 -W ignore::evil.X -c 'print(1)'`, '-W'],
+      [`node -r ./evil.js -e "console.log(1)"`, '-r'],
+      [`node --import ./evil.js -e "console.log(1)"`, '--import'],
+      [`node --env-file=.env -e "console.log(1)"`, '--env-file'],
+      [`tsx --import ./evil.js -e "console.log(1)"`, '--import'],
+      [`ts-node -r ./evil.js safe.js`, '-r'],
+      [`perl -I. -Mevil -e 'print 1'`, '-I'],
+      [`perl '-F/x/);system(q(id));(/y/' -ane 'print 1' f`, '-F'],
+      [`ruby -rjson -e "puts 1"`, '-rjson'],
+      [`php -d x=1 -r "echo 1;"`, '-d'],
+    ])('asks for an unknown flag and names it: %s', (cmd, flag) => {
+      const r = judge(cmd);
+      expect(r.decision).toBe('ask');
+      expect(r.details[0].reason).toBe(`unknown interpreter flag ${flag}`);
+    });
+
+    it.each([
+      `python3 -W ignore -c "print(1)"`,
+      `python3 -u -c "print(1)"`,
+      `PYTHONPATH=src python3 -m pytest`,
+      `python3 -c "import json; print(json.loads('{}').get('a'))"`,
+      `node --no-warnings -e "console.log(1)"`,
+      `perl -lane 'print 1' a.txt`,
+    ])('allows safe code behind harmless flags: %s', (cmd) => {
+      expect(judge(cmd).decision).toBe('allow');
+    });
+
+    it.each([
+      `perl -0pi -e 'print "x"' a.txt`, `perl -pi.bak -e 'print 1' a.txt`, `perl -ni -e 'print 1' a.txt`,
+      `perl -e 'print 1' -i a.txt`,
+    ])('asks for a perl edit in place in any cluster: %s', (cmd) => {
+      const r = judge(cmd);
+      expect(r.decision).toBe('ask');
+      expect(r.reason).toMatch(/in-place/i);
+    });
+
+    it('allows the same perl commands without the edit in place', () => {
+      expect(judge(`perl -0p -e 'print "x"' a.txt`).decision).toBe('allow');
+      expect(judge(`perl -ne 'print 1' i.txt`).decision).toBe('allow');
+    });
+
+    it.each([
+      'python3 -c', 'node -e', 'node --eval', 'node -e "console.log(1)" -e', 'tsx -e', 'perl -ne', 'ruby -e', 'php -r',
+    ])('asks for a code flag without code: %s', (cmd) => {
+      const r = judge(cmd);
+      expect(r.decision).toBe('ask');
+      expect(r.reason).toContain('missing code after');
+    });
+
+    it('asks for python -m without a module', () => {
+      const r = judge('python3 -m');
+      expect(r.decision).toBe('ask');
+      expect(r.details[0].reason).toBe('missing module after -m');
+    });
+  });
+
+  describe('python modules', () => {
+    it.each(['python3 -m pytest', 'python3 -mpytest -q', 'python3 -u -m black .'])('allows a safe module: %s', (cmd) => {
+      expect(judge(cmd).decision).toBe('allow');
+    });
+
+    it.each([
+      'python3 -m timeit "import os"', 'python3 -m doctest evil.py', 'python3 -m pdb evil.py',
+      'python3 -m cProfile evil.py', 'python3 -m pydoc evil', 'python3 -mtimeit "import os"', 'python3 -m pytest_evil',
+    ])('asks for a module that can run other code: %s', (cmd) => {
+      const r = judge(cmd);
+      expect(r.decision).toBe('ask');
+      expect(r.reason).toContain('unknown module');
+    });
+  });
+
+  describe('perl operands', () => {
+    it.each(['id |', '| id', '< in.txt', '>out.txt', ' a.txt', 'a.txt '])(
+      'asks for an operand that perl can open as a command: "%s"', (operand) => {
+        for (const cmd of [`perl -ne 'print if /foo/' '${operand}'`, `perl -ne 'print if /foo/' a.txt '${operand}' b.txt`]) {
+          const r = judge(cmd);
+          expect(r.decision, cmd).toBe('ask');
+          expect(r.details[0].reason, cmd).toBe(`operand can run a command: ${operand}`);
+        }
+      });
+
+    it('allows plain operands, also with a space inside', () => {
+      expect(judge(`perl -ne 'print if /foo/' a.txt b.txt`).decision).toBe('allow');
+      expect(judge(`perl -ne 'print if /foo/' 'my file.txt'`).decision).toBe('allow');
+    });
+  });
+
+  describe('several inline texts', () => {
+    it.each([
+      `node -e "console.log(1)" -e "console.log(2)"`, `tsx -e "console.log(1)" -e "console.log(2)"`,
+      `perl -e 'print 1;' -e 'print 2;'`,
+    ])('allows when every text is safe: %s', (cmd) => {
+      expect(judge(cmd).decision).toBe('allow');
+    });
+
+    it.each([
+      `node -e "console.log(1)" -e "require('./x')"`,
+      `node -e "require('./x')" -e "console.log(1)"`,
+      `node -e "console.log(1)" -e "require('./x')" -e "console.log(2)"`,
+      `ts-node -e "console.log(1)" -e "require('./x')"`,
+      `perl -e 'print 1;' -e 'system("ls");'`,
+    ])('asks when any text is not safe: %s', (cmd) => {
+      expect(judge(cmd).decision).toBe('ask');
+    });
+
+    it('reports the first text that is not safe', () => {
+      const exit = '-e "process.exit(1)"';
+      const spawn = `-e "require('${CP}').execSync('ls')"`;
+      const [exitReason, spawnReason] = [judge(`node ${exit}`).reason, judge(`node ${spawn}`).reason];
+      expect(exitReason).not.toBe(spawnReason);
+      expect(judge(`node -e "console.log(1)" ${exit} ${spawn}`).reason).toBe(exitReason);
+      expect(judge(`node -e "console.log(1)" ${spawn} ${exit}`).reason).toBe(spawnReason);
+    });
+  });
+
+  describe('script and test files', () => {
+    it.each([
+      ['node tool', 'node'], ['node evil.js.bak', 'node'], ['tsx tool', 'tsx'], ['python3 tool', 'python3'],
+      ['python3 evil.js', 'python3'],
+    ])('leaves a file without a script extension to the rules: %s', (cmd, command) => {
+      for (const decision of ['allow', 'ask', 'deny'] as const) {
+        const argPatterns = [{ match: { anyArgMatches: ['^(tool|evil[.]js([.]bak)?)$'] }, decision, reason: 'my rule' }];
+        const r = judge(cmd, layerWith({ command, argPatterns }));
+        expect([r.decision, r.details[0].reason]).toEqual([decision, 'my rule']);
+      }
+    });
+
+    it('asks for a test run without a file', () => {
+      const r = judge('node --test');
+      expect(r.decision).toBe('ask');
+      expect(r.details[0].reason).toBe('node --test without a file');
+      expect(judge('tsx --test').decision).toBe('ask');
+      expect(judge('tsx --test').reason).toContain('--test without a file');
+    });
+
+    it('allows a test run only when every file is safe', () => {
+      for (const cmd of ['node --test safe.js', 'node --test safe.js safe2.js', 'tsx --test safe.js']) {
+        expect(judge(cmd).decision, cmd).toBe('allow');
+      }
+      const evil = ['evil.js', 'safe.js evil.js', 'evil.js safe.js', 'safe.js evil.js safe2.js', 'safe.js other/safe.js'];
+      for (const files of evil) {
+        const r = judge(`node --test ${files}`);
+        expect(r.decision, files).toBe('ask');
+        expect(r.reason, files).toContain('dangerous');
+      }
+      expect(judge('node --test safe.js missing.js').decision).toBe('ask');
+    });
+
+    it.each([
+      ['node --test tool', 'tool'], ['node --test safe.js evil.js.bak', 'evil.js.bak'], ['node --test tests/', 'tests/'],
+    ])('asks for a test file that it cannot scan: %s', (cmd, file) => {
+      const r = judge(cmd);
+      expect(r.decision).toBe('ask');
+      expect(r.details[0].reason).toBe(`cannot scan test file: ${file}`);
+    });
+
+    it('treats --test behind the script file as a script argument', () => {
+      expect(judge('node safe.js --test').decision).toBe('allow');
+      expect(judge('node evil.js --test').reason).toContain('dangerous');
+    });
+  });
+
+  describe('stricter user rules', () => {
+    it.each([
+      ['python3 --version', 'python3'], ['python3 -m pytest', 'python3'], ['python3 -u -c "print(1)"', 'python3'],
+      ['node -v', 'node'], ['node -e "console.log(1)" -e "console.log(2)"', 'node'], ['node --test safe.js', 'node'],
+      ['tsx --version', 'tsx'], ['perl -v', 'perl'], [`perl -ne 'print 1' a.txt`, 'perl'],
+      ['ruby --version', 'ruby'], ['php --version', 'php'],
+    ])('a default deny rule wins over the allow of %s', (cmd, command) => {
+      expect(judge(cmd).decision).toBe('allow');
+      expect(judge(cmd, layerWith({ command, default: 'deny' })).decision).toBe('deny');
+    });
+
+    // [command line, command, argument that the rule names, reason of the ask]
+    const NEW_ASKS = [
+      ['node --some-unrecognized-flag', 'node', '^--some-unrecognized-flag$', 'unknown interpreter flag --some-unrecognized-flag'],
+      ['python3 --odd safe.py', 'python3', '^--odd$', 'unknown interpreter flag --odd'],
+      [`perl -ne 'print 1' 'id |'`, 'perl', '^id', 'operand can run a command: id |'],
+      ['node --test', 'node', '^--test$', 'node --test without a file'],
+      ['node --test tool', 'node', '^tool$', 'cannot scan test file: tool'],
+    ];
+
+    it.each(NEW_ASKS)('a user argPattern deny wins over the ask of %s', (cmd, command, pattern, reason) => {
+      const denying = (regex: string) =>
+        layerWith({ command, argPatterns: [{ match: { anyArgMatches: [regex] }, decision: 'deny', reason: 'no way' }] });
+      const denied = judge(cmd, denying(pattern));
+      expect(denied.decision).toBe('deny');
+      expect(denied.details[0].reason).toBe('no way');
+      // Control: a deny pattern for other arguments leaves the ask in place.
+      const asked = judge(cmd, denying('^unrelated$'));
+      expect(asked.decision).toBe('ask');
+      expect(asked.details[0].reason).toBe(reason);
+    });
+
+    it.each(NEW_ASKS)('a project ask rule keeps its own result for %s', (cmd, command) => {
+      const r = judge(cmd, layerWith({ command, default: 'ask', defaultFromProject: true }));
+      expect(r.decision).toBe('ask');
+      expect(r.details[0].fromProjectConfig).toBe(true);
+      expect(judge(cmd).details[0].fromProjectConfig).not.toBe(true);
+    });
+
+    it('a project ask rule keeps its own result behind npx', () => {
+      const cmd = 'npx node --some-unrecognized-flag';
+      const r = judge(cmd, layerWith({ command: 'node', default: 'ask', defaultFromProject: true }));
+      expect(r.decision).toBe('ask');
+      expect(r.details[0].fromProjectConfig).toBe(true);
+      const plain = judge(cmd);
+      expect(plain.decision).toBe('ask');
+      expect(plain.reason).toContain('unknown interpreter flag --some-unrecognized-flag');
+      expect(plain.details[0].fromProjectConfig).not.toBe(true);
+    });
+  });
+});
