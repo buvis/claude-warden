@@ -609,14 +609,30 @@ describe('hook input size limit', () => {
       encoding: 'utf-8',
       timeout: 5000,
     });
-    // No output at all leaves decision and reason undefined.
-    const output = stdout === '' ? undefined : JSON.parse(stdout).hookSpecificOutput;
+    // No output at all leaves output, decision and reason undefined.
+    const output = stdout === '' ? undefined : JSON.parse(stdout);
     return {
-      decision: output?.permissionDecision as string | undefined,
-      reason: output?.permissionDecisionReason as string | undefined,
+      output,
+      decision: output?.hookSpecificOutput?.permissionDecision as string | undefined,
+      reason: output?.hookSpecificOutput?.permissionDecisionReason as string | undefined,
       stderr,
       status,
     };
+  }
+
+  // The complete size answer: the whole stdout JSON, stderr and the exit code.
+  function expectSizeAnswer(result: ReturnType<typeof runRaw>, decision: 'ask' | 'deny', name: string): void {
+    const denied = decision === 'deny';
+    const reason = denied ? `${SIZE_REASON} ${SUFFIX}` : SIZE_REASON;
+    expect(result.output, name).toEqual({
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: decision,
+        permissionDecisionReason: reason,
+      },
+    });
+    expect(result.stderr, name).toBe(denied ? `${reason}\n` : '');
+    expect(result.status, name).toBe(denied ? 2 : 0);
   }
 
   // Commands that are allowed, asked and denied when small, one character over
@@ -630,21 +646,20 @@ describe('hook input size limit', () => {
 
   it('asks with the plain size reason when attended', () => {
     for (const [name, input] of oversizedInputs()) {
-      const { decision, reason, status } = runRaw(input, {});
-      expect(decision, name).toBe('ask');
-      expect(reason, name).toBe(SIZE_REASON);
-      expect(status, name).toBe(0);
+      expectSizeAnswer(runRaw(input, {}), 'ask', name);
     }
   }, 30000);
 
   it.each(['1', 'true'])('denies with exit code 2 and the reason on stderr when WARDEN_UNATTENDED=%s', (value) => {
     for (const [name, input] of oversizedInputs()) {
-      const { decision, reason, stderr, status } = runRaw(input, { WARDEN_UNATTENDED: value });
-      expect(decision, name).toBe('deny');
-      expect(reason, name).toContain(SIZE_REASON);
-      expect(reason, name).toContain(SUFFIX);
-      expect(status, name).toBe(2);
-      expect(stderr.trim(), name).toBe(reason);
+      expectSizeAnswer(runRaw(input, { WARDEN_UNATTENDED: value }), 'deny', name);
+    }
+  }, 30000);
+
+  it.each(['1', 'true'])('gives the size answer, never an allow, when WARDEN_YOLO=%s', (yolo) => {
+    for (const [name, input] of oversizedInputs()) {
+      expectSizeAnswer(runRaw(input, { WARDEN_YOLO: yolo }), 'ask', `${name}, attended`);
+      expectSizeAnswer(runRaw(input, { WARDEN_YOLO: yolo, WARDEN_UNATTENDED: '1' }), 'deny', `${name}, unattended`);
     }
   }, 30000);
 
@@ -652,19 +667,22 @@ describe('hook input size limit', () => {
     const oversized = payloadOfSize('ls -la', LIMIT + 1);
     const ordinaryAsk = payloadOfSize(ASK_CMD, 1000);
     const settings: Record<string, string>[] = [
-      ...['', '0', 'false', '10', 'true1', '1', 'true'].map(value => ({ WARDEN_UNATTENDED: value })),
+      ...['', '0', 'false', '10', 'true1', 'TRUE', 'yes', 'on', ' 1', '1', 'true']
+        .map(value => ({ WARDEN_UNATTENDED: value })),
       { CLAUDE_UNATTENDED: '1' },
+      { CLAUDE_UNATTENDED: 'true' },
+      { CLAUDE_UNATTENDED: '1', WARDEN_UNATTENDED: '1' },
     ];
-    const seen = new Set<string | undefined>();
     for (const env of settings) {
       const name = JSON.stringify(env);
       const ordinary = runRaw(ordinaryAsk, env);
       const size = runRaw(oversized, env);
+      // Only these two exact values mean unattended.
+      const expected = ['1', 'true'].includes(env.WARDEN_UNATTENDED) ? 'deny' : 'ask';
+      expect(ordinary.decision, name).toBe(expected);
       expect([size.decision, size.status], name).toEqual([ordinary.decision, ordinary.status]);
-      expect(size.reason, name).toContain(SIZE_REASON);
-      seen.add(ordinary.decision);
+      expectSizeAnswer(size, expected, name);
     }
-    expect(seen).toEqual(new Set(['ask', 'deny']));
   }, 30000);
 
   it.each([LIMIT - 1, LIMIT])('judges input of %i characters by its command, not by its size', (length) => {
