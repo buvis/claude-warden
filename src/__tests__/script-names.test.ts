@@ -528,6 +528,17 @@ describe('findUnknownName: Python match patterns', () => {
     ['a case behind a semicolon', 'x = 1; case x:'],
     ['a case behind a colon', 'match x: case y:'],
     ['a case clause behind a variable named case', 'case = 1\nmatch case:\n    case x:\n        print(1)'],
+    ['a class pattern behind a starred capture', clause('case *r, Path(unlink=u):')],
+    ['a class pattern behind a None alternative', clause('case None | Path(unlink=u):')],
+    ['an unlisted method of case', 'case.unlink()'],
+    ['an unlisted name assigned to case', 'case = eval'],
+    ['a call of case inside a call', "print(case('x'))"],
+    ['a call of match', "match('x')"],
+    [
+      'a class pattern in a list behind a variable named case',
+      "case = 1\nmatch [Path('p')]:\n    case [Path(unlink=u)]:\n        print(1)",
+    ],
+    ['case at the start of an f-string expression, an accepted extra prompt', "print(f'{case}')"],
   ]);
 
   expectKnown('python', [
@@ -539,5 +550,7 @@ describe('findUnknownName: Python match patterns', () => {
     ['match as an assigned and printed variable', 'match = 1\nprint(match)'],
     ['a statement that starts with a longer name', 'cases\ncasex'],
     ['a case clause inside a string', "print('''\ncase x:''')"],
+    ['case as a loop variable', 'for case in [1]:\n    print(case)'],
+    ['case in a sum', 'print(case + 1)'],
   ]);
 });
