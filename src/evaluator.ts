@@ -783,6 +783,13 @@ function evaluateRule(cmd: ParsedCommand, rule: CommandRule): CommandEvalDetail 
   };
 }
 
+/** True when the merged rule denies this invocation, or asks for it from a project layer. */
+export function rulesAreStricter(cmd: ParsedCommand, config: WardenConfig): boolean {
+  const merged = collectMergedRule(cmd, config);
+  const result = merged && evaluateRule(cmd, merged);
+  return result?.decision === 'deny' || (result?.decision === 'ask' && !!result.fromProjectConfig);
+}
+
 // True when any layer's own rule, or the merged rule, denies this invocation.
 // Unlike collectMergedRule, the per-layer scan ignores `override: true` on
 // purpose: it can only make the rm auto-allow layers more conservative.

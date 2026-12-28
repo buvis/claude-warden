@@ -1,6 +1,7 @@
 import type { ParsedCommand, WardenConfig, CommandEvalDetail } from './types';
 import { scanScriptCode, readScriptFile, MAX_SCAN_LENGTH, type Language } from './script-scanner';
-import { collectMergedRule } from './evaluator';
+import { readInterpreterArgs, type Interpreter } from './script-args';
+import { collectMergedRule, rulesAreStricter } from './evaluator';
 
 /** Characters scanned per top-level `evaluate` call; keeps many scripts in one command under the hook timeout. */
 export const MAX_TOTAL_SCAN_LENGTH = 262144;
@@ -78,33 +79,37 @@ function mapScanResult(
   return { command: cmd.command, args: cmd.args, decision: 'allow', reason: 'script content is safe', matchedRule };
 }
 
-/** Try to read and scan a script file, returning a CommandEvalDetail or null if user rules take precedence. */
-function scanScriptFile(
+function ask(cmd: ParsedCommand, reason: string, rule: string): CommandEvalDetail {
+  return { command: cmd.command, args: cmd.args, decision: 'ask', reason, matchedRule: rule };
+}
+
+/** Ask, or null when the rules decide more strictly on their own. */
+function askUnlessStricter(cmd: ParsedCommand, reason: string, rule: string, config: WardenConfig): CommandEvalDetail | null {
+  return rulesAreStricter(cmd, config) ? null : ask(cmd, reason, rule);
+}
+
+/** Allow, or null when a user `default: deny` rule should win. */
+function allowUnlessDenied(cmd: ParsedCommand, reason: string, rule: string, config: WardenConfig): CommandEvalDetail | null {
+  if (userRulesWouldRestrict(cmd, config)) return null;
+  return { command: cmd.command, args: cmd.args, decision: 'allow', reason, matchedRule: rule };
+}
+
+/** Read and scan every script file. The first one that is unreadable or not safe decides. */
+function scanScriptFiles(
   cmd: ParsedCommand,
-  filePath: string,
+  files: string[],
   language: Language,
-  matchedRule: string,
+  rule: string,
   config: WardenConfig,
   cwd?: string,
 ): CommandEvalDetail | null {
-  const fileResult = readScriptFile(filePath, cwd || process.cwd());
-  if ('error' in fileResult) {
-    return { command: cmd.command, args: cmd.args, decision: 'ask', reason: fileResult.error, matchedRule };
+  for (const file of files) {
+    const fileResult = readScriptFile(file, cwd || process.cwd());
+    if ('error' in fileResult) return ask(cmd, fileResult.error, rule);
+    const scan = scanWithinBudget(fileResult.content, language);
+    if (scan.verdict !== 'safe') return mapScanResult(cmd, scan, rule, config);
   }
-  return mapScanResult(cmd, scanWithinBudget(fileResult.content, language), matchedRule, config);
-}
-
-/** Allow when any of `flags` (exact match) is present — version/help flags. */
-function allowIfVersionFlag(cmd: ParsedCommand, flags: string[], rule: string): CommandEvalDetail | null {
-  if (cmd.args.some(a => flags.includes(a))) {
-    return { command: cmd.command, args: cmd.args, decision: 'allow', reason: 'version/help flag', matchedRule: rule };
-  }
-  return null;
-}
-
-/** Ask: no args means the interpreter opens an interactive REPL. */
-function askRepl(cmd: ParsedCommand, rule: string): CommandEvalDetail {
-  return { command: cmd.command, args: cmd.args, decision: 'ask', reason: 'opens interactive REPL', matchedRule: rule };
+  return allowUnlessDenied(cmd, 'script content is safe', rule, config);
 }
 
 /**
@@ -142,221 +147,76 @@ function evalHeredocScan(
 
 const SAFE_PYTHON_MODULES = new Set([
   'pytest', 'unittest', 'venv', 'pip', 'json.tool', 'compileall',
-  'pydoc', 'doctest', 'timeit', 'py_compile', 'black', 'ruff',
-  'mypy', 'isort', 'ensurepip', 'zipfile', 'site', 'cProfile',
-  'pdb', 'dis', 'ast', 'tokenize', 'sysconfig',
+  'py_compile', 'black', 'ruff',
+  'mypy', 'isort', 'ensurepip', 'zipfile', 'site',
+  'dis', 'ast', 'tokenize', 'sysconfig',
 ]);
 
-function evaluatePythonCommand(cmd: ParsedCommand, config: WardenConfig, cwd?: string): CommandEvalDetail | null {
-  const { command, args } = cmd;
-  const rule = 'python:script';
-
-  const version = allowIfVersionFlag(cmd, ['--version', '--help', '-V'], rule);
-  if (version) return version;
-
-  // -c <code>
-  const cIdx = args.indexOf('-c');
-  if (cIdx !== -1) {
-    const code = args[cIdx + 1];
-    if (!code) {
-      return { command, args, decision: 'ask', reason: 'missing code after -c', matchedRule: rule };
-    }
-    return mapScanResult(cmd, scanWithinBudget(code, 'python'), rule, config, { lang: 'Python', ext: 'py' });
-  }
-
-  // -m <module>
-  const mIdx = args.indexOf('-m');
-  if (mIdx !== -1) {
-    const mod = args[mIdx + 1];
-    if (!mod) {
-      return { command, args, decision: 'ask', reason: 'missing module after -m', matchedRule: rule };
-    }
-    if (SAFE_PYTHON_MODULES.has(mod)) {
-      if (userRulesWouldRestrict(cmd, config)) return null;
-      return { command, args, decision: 'allow', reason: `safe module: ${mod}`, matchedRule: rule };
-    }
-    return { command, args, decision: 'ask', reason: `unknown module: ${mod}`, matchedRule: rule };
-  }
-
-  // First arg ending in .py → read and scan
-  const scriptArg = args.find(a => !a.startsWith('-') && a.endsWith('.py'));
-  if (scriptArg) {
-    return scanScriptFile(cmd, scriptArg, 'python', rule, config, cwd);
-  }
-
-  if (args.length === 0) {
-    return cmd.heredoc ? evalHeredocScan(cmd, 'python', rule, config) : askRepl(cmd, rule);
-  }
-
-  // Fall through to rules
-  return null;
+interface ScriptInterpreter {
+  name: Interpreter;
+  language: Language;
+  scriptFile: RegExp;
+  /** How the missing-code reason names the inline code flag. */
+  codeFlag: string;
+  inline: { lang: string; ext: string };
 }
 
-const NODE_SCRIPT_EXTENSIONS = /\.(js|mjs|cjs|ts|mts|cts|tsx|jsx)$/;
-
-function evaluateNodeCommand(cmd: ParsedCommand, config: WardenConfig, cwd?: string): CommandEvalDetail | null {
-  const { command, args } = cmd;
-  const rule = 'node:script';
-
-  const version = allowIfVersionFlag(cmd, ['--version', '--help', '-v', '-h'], rule);
-  if (version) return version;
-
-  // -e / --eval / -p / --print → inline code (also --eval=script / --print=script form)
-  const inlineJs = { lang: 'JavaScript', ext: 'js' };
-  const evalIdx = args.findIndex(a => a === '-e' || a === '--eval' || a === '-p' || a === '--print');
-  if (evalIdx !== -1) {
-    const code = args[evalIdx + 1];
-    if (!code) {
-      return { command, args, decision: 'ask', reason: 'missing code after eval flag', matchedRule: rule };
-    }
-    return mapScanResult(cmd, scanWithinBudget(code, 'typescript'), rule, config, inlineJs);
-  }
-  const evalEqArg = args.find(a => a.startsWith('--eval=') || a.startsWith('--print='));
-  if (evalEqArg) {
-    const code = evalEqArg.slice(evalEqArg.indexOf('=') + 1);
-    if (!code) {
-      return { command, args, decision: 'ask', reason: 'missing code after eval flag', matchedRule: rule };
-    }
-    return mapScanResult(cmd, scanWithinBudget(code, 'typescript'), rule, config, inlineJs);
-  }
-
-  // First arg ending in script extension → read and scan
-  const scriptArg = args.find(a => !a.startsWith('-') && NODE_SCRIPT_EXTENSIONS.test(a));
-  if (scriptArg) {
-    return scanScriptFile(cmd, scriptArg, 'typescript', rule, config, cwd);
-  }
-
-  if (args.length === 0) {
-    return cmd.heredoc ? evalHeredocScan(cmd, 'typescript', rule, config) : askRepl(cmd, rule);
-  }
-
-  // Fall through to rules
-  return null;
-}
-
-function evaluatePerlCommand(cmd: ParsedCommand, config: WardenConfig, cwd?: string): CommandEvalDetail | null {
-  const { command, args } = cmd;
-  const rule = 'perl:script';
-
-  const version = allowIfVersionFlag(cmd, ['--version', '--help', '-v'], rule);
-  if (version) return version;
-
-  // -i (in-place edit) is checked before the eval flag because it can be bundled
-  // (-pie, -pi) or standalone (-i, -i.bak). Mutates files; ask regardless of body.
-  if (args.some(a => /^-[a-z]*i/.test(a))) {
-    return {
-      command,
-      args,
-      decision: 'ask',
-      reason: 'Perl `-i` does in-place file edits. Save the script to scripts/*.pl and run it.',
-      matchedRule: rule,
-    };
-  }
-
-  // -e / -E inline (also bundled: -pe, -ne, -ane, -pE — common sed-like one-liners).
-  // The `[npa]` lets us accept the read-only short flags without breaking strict -e/-E.
-  const eIdx = args.findIndex(a => /^-[npa]*[eE]$/.test(a));
-  if (eIdx !== -1) {
-    const code = args[eIdx + 1];
-    if (!code) {
-      return { command, args, decision: 'ask', reason: 'missing code after -e', matchedRule: rule };
-    }
-    return mapScanResult(cmd, scanWithinBudget(code, 'perl'), rule, config, { lang: 'Perl', ext: 'pl' });
-  }
-
-  // First arg ending in .pl / .pm → read and scan
-  const scriptArg = args.find(a => !a.startsWith('-') && (a.endsWith('.pl') || a.endsWith('.pm')));
-  if (scriptArg) {
-    return scanScriptFile(cmd, scriptArg, 'perl', rule, config, cwd);
-  }
-
-  if (args.length === 0) {
-    return cmd.heredoc ? evalHeredocScan(cmd, 'perl', rule, config) : askRepl(cmd, rule);
-  }
-
-  // Fall through to rules
-  return null;
-}
-
-function evaluateRubyCommand(cmd: ParsedCommand, config: WardenConfig, cwd?: string): CommandEvalDetail | null {
-  const { command, args } = cmd;
-  const rule = 'ruby:script';
-
-  const version = allowIfVersionFlag(cmd, ['--version', '--help', '-v', '-h'], rule);
-  if (version) return version;
-
-  // -e / --eval → inline code
-  const evalIdx = args.findIndex(a => a === '-e' || a === '--eval');
-  if (evalIdx !== -1) {
-    const code = args[evalIdx + 1];
-    if (!code) {
-      return { command, args, decision: 'ask', reason: 'missing code after eval flag', matchedRule: rule };
-    }
-    return mapScanResult(cmd, scanWithinBudget(code, 'ruby'), rule, config, { lang: 'Ruby', ext: 'rb' });
-  }
-
-  // First arg ending in .rb → read and scan
-  const scriptArg = args.find(a => !a.startsWith('-') && a.endsWith('.rb'));
-  if (scriptArg) {
-    return scanScriptFile(cmd, scriptArg, 'ruby', rule, config, cwd);
-  }
-
-  if (args.length === 0) {
-    return cmd.heredoc ? evalHeredocScan(cmd, 'ruby', rule, config) : askRepl(cmd, rule);
-  }
-
-  // Fall through to rules
-  return null;
-}
-
-function evaluatePhpCommand(cmd: ParsedCommand, config: WardenConfig, cwd?: string): CommandEvalDetail | null {
-  const { command, args } = cmd;
-  const rule = 'php:script';
-
-  const version = allowIfVersionFlag(cmd, ['--version', '--help', '-v', '-h'], rule);
-  if (version) return version;
-
-  // -r → inline code
-  const rIdx = args.indexOf('-r');
-  if (rIdx !== -1) {
-    const code = args[rIdx + 1];
-    if (!code) {
-      return { command, args, decision: 'ask', reason: 'missing code after -r', matchedRule: rule };
-    }
-    return mapScanResult(cmd, scanWithinBudget(code, 'php'), rule, config, { lang: 'PHP', ext: 'php' });
-  }
-
-  // First arg ending in .php → read and scan
-  const scriptArg = args.find(a => !a.startsWith('-') && a.endsWith('.php'));
-  if (scriptArg) {
-    return scanScriptFile(cmd, scriptArg, 'php', rule, config, cwd);
-  }
-
-  if (args.length === 0) {
-    return cmd.heredoc ? evalHeredocScan(cmd, 'php', rule, config) : askRepl(cmd, rule);
-  }
-
-  // Fall through to rules
-  return null;
-}
-
-// ─── Dispatch ───
+const PYTHON: ScriptInterpreter = {
+  name: 'python', language: 'python', scriptFile: /\.py$/, codeFlag: '-c', inline: { lang: 'Python', ext: 'py' },
+};
+const NODE: ScriptInterpreter = {
+  name: 'node', language: 'typescript', scriptFile: /\.(js|mjs|cjs|ts|mts|cts|tsx|jsx)$/, codeFlag: 'eval flag',
+  inline: { lang: 'JavaScript', ext: 'js' },
+};
+const SCRIPT_INTERPRETERS = new Map<string, ScriptInterpreter>([
+  ['python', PYTHON],
+  ['python3', PYTHON],
+  ['node', NODE],
+  ['tsx', NODE],
+  ['ts-node', NODE],
+  ['perl', { name: 'perl', language: 'perl', scriptFile: /\.(pl|pm)$/, codeFlag: '-e', inline: { lang: 'Perl', ext: 'pl' } }],
+  ['ruby', { name: 'ruby', language: 'ruby', scriptFile: /\.rb$/, codeFlag: 'eval flag', inline: { lang: 'Ruby', ext: 'rb' } }],
+  ['php', { name: 'php', language: 'php', scriptFile: /\.php$/, codeFlag: '-r', inline: { lang: 'PHP', ext: 'php' } }],
+]);
 
 /**
- * Route a command to its script-safety evaluator (python/python3, node/tsx/ts-node,
- * perl, ruby, php). Returns null when the command is not a script interpreter or it
- * defers to normal rules.
+ * Judge a script interpreter command (python/python3, node/tsx/ts-node, perl, ruby,
+ * php). Returns null when the command is not a script interpreter or it defers to
+ * normal rules.
  */
 export function tryScriptEval(cmd: ParsedCommand, config: WardenConfig, cwd?: string): CommandEvalDetail | null {
-  switch (cmd.command) {
-    case 'python':
-    case 'python3': return evaluatePythonCommand(cmd, config, cwd);
-    case 'node':
-    case 'tsx':
-    case 'ts-node': return evaluateNodeCommand(cmd, config, cwd);
-    case 'perl': return evaluatePerlCommand(cmd, config, cwd);
-    case 'ruby': return evaluateRubyCommand(cmd, config, cwd);
-    case 'php': return evaluatePhpCommand(cmd, config, cwd);
+  const interpreter = SCRIPT_INTERPRETERS.get(cmd.command);
+  if (!interpreter) return null;
+  const { name, language, scriptFile, codeFlag, inline } = interpreter;
+  const rule = `${name}:script`;
+  const parsed = readInterpreterArgs(name, cmd.args);
+
+  switch (parsed.kind) {
+    case 'info': return allowUnlessDenied(cmd, 'version/help flag', rule, config);
+    case 'unknownFlag': return askUnlessStricter(cmd, `unknown interpreter flag ${parsed.flag}`, rule, config);
+    case 'inPlace':
+      return ask(cmd, 'Perl `-i` does in-place file edits. Save the script to scripts/*.pl and run it.', rule);
+    case 'missing':
+      return ask(cmd, parsed.flag === '-m' ? 'missing module after -m' : `missing code after ${codeFlag}`, rule);
+    case 'badOperand': return askUnlessStricter(cmd, `operand can run a command: ${parsed.operand}`, rule, config);
+    case 'testWithoutFile': return askUnlessStricter(cmd, 'node --test without a file', rule, config);
   }
-  return null;
+
+  const { texts, files, module, testMode } = parsed;
+  if (texts.length > 0) {
+    const scans = texts.map(text => scanWithinBudget(text, language));
+    return mapScanResult(cmd, scans.find(scan => scan.verdict !== 'safe') ?? scans[0], rule, config, inline);
+  }
+  if (module !== undefined) {
+    return SAFE_PYTHON_MODULES.has(module)
+      ? allowUnlessDenied(cmd, `safe module: ${module}`, rule, config)
+      : ask(cmd, `unknown module: ${module}`, rule);
+  }
+  if (files.length > 0) {
+    const unscannable = files.find(file => !scriptFile.test(file));
+    if (unscannable === undefined) return scanScriptFiles(cmd, files, language, rule, config, cwd);
+    return testMode ? askUnlessStricter(cmd, `cannot scan test file: ${unscannable}`, rule, config) : null;
+  }
+  if (cmd.args.length > 0) return null;
+  return cmd.heredoc ? evalHeredocScan(cmd, language, rule, config) : ask(cmd, 'opens interactive REPL', rule);
 }
