@@ -567,6 +567,8 @@ describe('findUnknownName: Python copy', () => {
     ['copy without arguments in an f-string', "print(f'{x.copy()}')"],
     ['a variable named copy', 'print(copy)'],
     ['another listed attribute with an argument', 'print(x.count(1))'],
+    ['the text of a copy call in a string', "print('x.copy(1)')"],
+    ['copy without arguments in a script that imports Path', 'from pathlib import Path\nprint([1].copy())'],
   ]);
 
   expectUnknown('python', [
@@ -581,5 +583,14 @@ describe('findUnknownName: Python copy', () => {
     ['copy with a target behind copy without arguments', "print(x.copy().copy('b'))"],
     ['copy under another name', 'c = x.copy'],
     ['copy with an argument in an f-string', "print(f'{x.copy(a)}')"],
+    ['copy with a target and an option', "print(x.copy('b', preserve_metadata=True))"],
+    ['a from-import of copy from another module', 'from json import copy'],
+    ['a from-import of copy in front of a listed name', 'from pathlib import copy, Path'],
+    ['copy called through a list item', "print([x.copy][0]('b'))"],
+    ['copy under the name of a known function', "len = x.copy\nprint(len('b'))"],
+    ['copy with a target on a list item', "print(paths[0].copy('b'))"],
+    ['copy with a target and spaces around the dot', "print(x . copy('b'))"],
+    ['copy with a target in parentheses', "print(x.copy(('b')))"],
+    ['copy with a target from a list', "print(x.copy(['b'][0]))"],
   ]);
 });
