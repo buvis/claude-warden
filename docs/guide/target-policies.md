@@ -126,7 +126,7 @@ targetPolicies:
 
 **Most restrictive wins.** When multiple policies match the same command, the strictest decision applies: `deny` beats `ask` beats `allow`.
 
-**Config merging.** Policies from user config (`~/.claude/warden.yaml`) and project config (`.claude/warden.yaml`) are concatenated. Both sets are evaluated together.
+**Config merging.** Policies from user config (`~/.claude/warden.yaml`) and project config (`.claude/warden.yaml`) are concatenated. Both sets are evaluated together. An `allow` policy counts only in the user file; in a project file it is dropped with a warning.
 
 **Custom reason.** Add a `reason` field to any policy for a descriptive message in the evaluation output:
 

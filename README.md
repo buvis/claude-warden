@@ -147,6 +147,7 @@ npm install @buvis/claude-warden
 2. Copy the hook config to your repo:
 
 ```bash
+mkdir -p .github/hooks
 cp node_modules/@buvis/claude-warden/.github/hooks/warden.json .github/hooks/warden.json
 ```
 

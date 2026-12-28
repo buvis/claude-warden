@@ -232,7 +232,7 @@ Rules for the same command are **merged** across layers by default, and the merg
 - This replaces an older first-match-wins behavior: a narrow `allow` listed before a broader `ask`/`deny` for the same invocation no longer wins just by coming first. Within a single, non-merged rule the same most-restrictive rule applies — it can only ever tighten an existing config's decision, never loosen it.
 - A project-authored `default`/`argPattern` decision of `allow`, or a project rule with no `default` at all, is filtered out of (or stripped down for) the project layer before the merge ever runs, so a project's own config can narrow but never widen what a user or built-in rule already decided.
 
-If a rule has `override: true`, lower-layer rules for that command are completely ignored (no merging) for that one layer's contribution — the override still competes with every OTHER matching layer under the same most-restrictive rule above.
+If a rule has `override: true`, lower-layer rules for that command are completely ignored (no merging) for that one layer's contribution — the override still competes with every HIGHER matching layer under the same most-restrictive rule above.
 
 Target policies (path, database, endpoint — see [Target Policies](target-policies.md)) and `trustedContextOverrides` (see [Trusted Remotes](trusted-remotes.md)) follow the same most-restrictive-wins rule across layers. A project `targetPolicies` entry also loses its `commands` field (with a warning), since that field could otherwise narrow a policy's own command set in a way that widens what the policy does NOT cover.
 
@@ -292,7 +292,7 @@ Commands on trusted remotes are recursively parsed and evaluated through normal 
 
 ### trustedContextOverrides
 
-Global overrides applied as the highest-priority layer when evaluating any remote command.
+Global overrides applied as a layer above your other config when evaluating any remote command (per-target `overrides` sit above it). Its `alwaysAllow` and `alwaysDeny` entries win over the layers below. A rule merges with the built-in rule (and other rules for that command) unless it has `override: true`.
 
 ```yaml
 trustedContextOverrides:

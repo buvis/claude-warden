@@ -60,4 +60,4 @@ Use YOLO mode: `/warden:yolo session` or `/warden:yolo 5m`. See [YOLO Mode](yolo
 
 ## Can project config override user config?
 
-Yes. Project config (`.claude/warden.yaml`) has higher priority than user config (`~/.claude/warden.yaml`). Layers are evaluated workspace > user > default, so a project `alwaysDeny` overrides a user `alwaysAllow` for the same command.
+Only to be stricter. A project file can deny or ask; its allow entries are dropped with a warning. To allow something in one project, use `trustedProjects` in `~/.claude/warden.yaml`. See [Config priority](configuration.md#config-priority).

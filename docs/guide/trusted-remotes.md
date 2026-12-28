@@ -4,7 +4,7 @@ Trusted remotes auto-allow connections to known hosts, containers, and contexts.
 
 ## Configuration
 
-Add a `trustedRemotes` array to your `~/.claude/warden.yaml` or `.claude/warden.yaml`:
+Add a `trustedRemotes` array to your `~/.claude/warden.yaml`. Only this user file can hold `trustedRemotes`; entries in a project `.claude/warden.yaml` are dropped with a warning.
 
 ```yaml
 trustedRemotes:
@@ -95,9 +95,10 @@ trustedRemotes:
       rules:
         - command: rm
           default: allow
+          override: true
 ```
 
-Overrides are prepended as the highest-priority config layer during remote command evaluation. They can add `alwaysAllow`, `alwaysDeny`, and `rules`.
+Overrides are prepended as a config layer above all others during remote command evaluation. They can add `alwaysAllow`, `alwaysDeny`, and `rules`. The `alwaysAllow` and `alwaysDeny` entries of the override win. A rule merges with the built-in rule (and your other rules for that command), most restrictive first, unless it has `override: true`.
 
 ## Global context overrides
 
@@ -109,7 +110,7 @@ trustedContextOverrides:
   alwaysDeny: [reboot]
 ```
 
-These are merged into the config as the top layer whenever any trusted remote command is evaluated. Per-target overrides take priority over global context overrides.
+These are added as a config layer above your other config whenever any trusted remote command is evaluated. Per-target overrides sit above this layer. In both, `alwaysAllow` and `alwaysDeny` entries win over the layers below (per-target first), while a rule merges with the built-in and other rules for that command unless it has `override: true`.
 
 ## Context-specific notes
 

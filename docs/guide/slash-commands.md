@@ -18,7 +18,7 @@ When called with multiple words, you choose:
 - **Option A**: Allow all `<command>` (sets `default: allow`)
 - **Option B**: Allow only `<command> <subcommand>` (adds `argPattern`)
 
-Config scope: you choose project (`.claude/warden.yaml`) or user (`~/.claude/warden.yaml`).
+Config scope: `~/.claude/warden.yaml`. For one project, the entry goes under [`trustedProjects`](configuration.md#trustedprojects-letting-one-project-allow-something) in that file.
 
 The command merges into existing config - appends to `alwaysAllow` or merges `argPatterns` into existing rules without duplicates.
 
