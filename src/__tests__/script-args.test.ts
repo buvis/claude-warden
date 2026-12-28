@@ -111,7 +111,11 @@ describe('readInterpreterArgs: rules shared by all interpreters', () => {
     expect(readInterpreterArgs(interpreter, args)).toEqual(run({ files: [file] }));
   });
 
-  it.each(INTERPRETERS)('%s ends its options at a double dash', (interpreter) => {
+  it('php does not certify a file behind a double dash, because it may run stdin', () => {
+    expect(readInterpreterArgs('php', ['--', 'app.php'])).toEqual({ kind: 'unknownFlag', flag: '--' });
+  });
+
+  it.each(INTERPRETERS.filter((name) => name !== 'php'))('%s ends its options at a double dash', (interpreter) => {
     const file = SCRIPTS[interpreter];
     expect(readInterpreterArgs(interpreter, ['--', file, '--unknown'])).toEqual(run({ files: [file] }));
     expect(readInterpreterArgs(interpreter, ['--', '-odd-name'])).toEqual(run({ files: ['-odd-name'] }));
