@@ -205,4 +205,14 @@ describe('a fly command string that sets PATH', () => {
   it('allows kill -0 1 without the PATH assignment', () => {
     expectReadable(`${BOX} -C "kill -0 1"`, 'allow');
   });
+
+  it.each(['PATH=/x; ls', 'PATH=/x; echo $(ls)'])(
+    'is not more lenient than the local decision for %s',
+    (line) => {
+      const rank = { allow: 0, ask: 1, deny: 2 };
+      const local = evaluate(parseCommand(line), flyConfig()).decision;
+      const remote = judge(`${BOX} -C '${line}'`).decision;
+      expect(rank[remote], `remote ${remote}, local ${local}`).toBeGreaterThanOrEqual(rank[local]);
+    },
+  );
 });
