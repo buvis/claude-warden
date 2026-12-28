@@ -154,15 +154,15 @@ class PythonLexer extends Lexer {
   }
 }
 
-/** Maps each `(` to the token ranges of its arguments. A trailing comma adds no argument. */
+/** Maps each opening bracket to the first tokens of its arguments. A trailing comma adds no argument. */
 function readArguments(tokens: Token[]): Map<number, Token[][]> {
   const result = new Map<number, Token[][]>();
   const stack: { open: number; start: number; args: Token[][] }[] = [];
   tokens.forEach(({ kind, text }, i) => {
     if (kind !== 'op') return;
     const top = stack[stack.length - 1];
-    // Only the first tokens and the length matter, so a short copy keeps this linear.
-    const argument = () => tokens.slice(top.start, Math.min(i, top.start + 3));
+    // A short copy keeps this linear. Six tokens hold the longest start that a check reads: `(a, b) =>`.
+    const argument = () => tokens.slice(top.start, Math.min(i, top.start + 6));
     if (text in CLOSERS) {
       stack.push({ open: i, start: i + 1, args: [] });
     } else if (text === ',' && top) {
@@ -295,11 +295,23 @@ const JS_CALLS = setOf(`
 `);
 const JS_FS = setOf('readFileSync readFile existsSync statSync lstatSync readdirSync realpathSync');
 const JS_FS_PROMISES = setOf('readFile stat lstat readdir realpath access');
+const JS_FS_READS = setOf('readFileSync readFile');
+const JS_CALLBACK = /^(?:[\w$]+|\( (?:[\w$]+ (?:, [\w$]+ )?)?\)) =>/;
 const JS_PROCESS = setOf('version versions argv env cwd platform arch memoryUsage uptime pid hrtime');
 const JS_IMPORT_CLAUSE =
   /^(?:[\w$]+|(?:[\w$]+ , )?(?:\* as [\w$]+|\{(?: [\w$]+(?: as [\w$]+)? ,)*(?: [\w$]+(?: as [\w$]+)?)? \}))$/;
 
 const isAttribute = (tokens: Token[], i: number): boolean => ['.', '?.'].includes(textAt(tokens, i - 1));
+
+/** Options can hold a flag that writes, also an inherited one, so only a quoted encoding is known. */
+function isReadOnlyFsCall(args: Token[][] | undefined, takesCallback: boolean): boolean {
+  if (!args || args.length === 0 || args.some((arg) => textAt(arg, 0) === '...')) return false;
+  if (args.length === 1) return true;
+  const second = args[1];
+  if (second.length === 1 && second[0].kind === 'string') return args.length <= (takesCallback ? 3 : 2);
+  // An arrow function reaches to the end of its argument, so its start is enough.
+  return takesCallback && args.length === 2 && JS_CALLBACK.test(second.map(({ text }) => text).join(' '));
+}
 
 /** Tells if token `i` ends a value. `maybe`: only a full parser can tell. */
 function endsValue(tokens: Token[], i: number): 'yes' | 'no' | 'maybe' {
@@ -474,7 +486,11 @@ class JavaScriptLexer extends Lexer {
 }
 
 class JavaScriptChecker {
-  constructor(private readonly tokens: Token[]) {}
+  private readonly args: Map<number, Token[][]>;
+
+  constructor(private readonly tokens: Token[]) {
+    this.args = readArguments(tokens);
+  }
 
   check(): void {
     for (let i = 0; i < this.tokens.length; i++) {
@@ -584,11 +600,16 @@ class JavaScriptChecker {
     return words === 'const fs = require (' && /^['"](?:node:)?fs['"]$/.test(this.at(i + 4));
   }
 
-  /** Token `i` is the fs module: tells if a listed member follows. */
+  /** Token `i` is the fs module: tells if a listed member follows. A read must be a call that cannot write. */
   private isFsMember(i: number): boolean {
-    if (this.at(i + 1) !== '.') return false;
-    if (this.at(i + 2) !== 'promises') return JS_FS.has(this.at(i + 2));
-    return this.at(i + 3) === '.' && JS_FS_PROMISES.has(this.at(i + 4));
+    const isPromise = this.at(i + 2) === 'promises';
+    const member = isPromise ? i + 4 : i + 2;
+    const name = this.at(member);
+    if (this.at(i + 1) !== '.' || this.at(member - 1) !== '.') return false;
+    if (!(isPromise ? JS_FS_PROMISES : JS_FS).has(name)) return false;
+    if (!JS_FS_READS.has(name)) return true;
+    const takesCallback = name === 'readFile' && !isPromise;
+    return this.at(member + 1) === '(' && isReadOnlyFsCall(this.args.get(member + 1), takesCallback);
   }
 
   private checkFs(i: number): void {
