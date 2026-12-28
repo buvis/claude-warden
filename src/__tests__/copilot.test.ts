@@ -241,22 +241,48 @@ describe('Copilot CLI adapter: a rules deny wins over the private-path ask', () 
   const PRIVATE_REASON = /^\[warden\] private-path: .*bash touches a private root/i;
   let home: string;
   let cwd: string;
+  let auditPath: string;
 
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), 'warden-pp-deny-copilot-home-'));
     cwd = mkdtempSync(join(tmpdir(), 'warden-pp-deny-copilot-cwd-'));
+    auditPath = join(home, 'audit.jsonl');
     mkdirSync(join(home, 'vault'));
     mkdirSync(join(home, '.claude'));
-    writeFileSync(
-      join(home, '.claude', 'warden.yaml'),
-      'audit: false\nprivatePaths:\n  roots:\n    - ~/vault\n',
-    );
+    writeUserConfig();
   });
 
   afterEach(() => {
     rmSync(home, { recursive: true, force: true });
     rmSync(cwd, { recursive: true, force: true });
   });
+
+  function writeUserConfig(extraYaml = ''): void {
+    writeFileSync(
+      join(home, '.claude', 'warden.yaml'),
+      `audit: true\nauditPath: ${JSON.stringify(auditPath)}\nprivatePaths:\n  roots:\n    - ~/vault\n${extraYaml}`,
+    );
+  }
+
+  // Same preload as `throwIn` in private-paths-hook.test.ts: it inserts a throw
+  // at the top of the rules evaluation as Node compiles the bundle.
+  function throwInEvaluation(): NodeJS.ProcessEnv {
+    const preload = join(home, 'throw.cjs');
+    writeFileSync(preload, [
+      "const Module = require('module');",
+      'const orig = Module.prototype._compile;',
+      'Module.prototype._compile = function (content, filename) {',
+      `  if (filename === ${JSON.stringify(COPILOT_BIN)}) {`,
+      "    const at = content.indexOf('function wardenEvalWithConfig(');",
+      "    if (at === -1) throw new Error('throw-sim: wardenEvalWithConfig not found in bundle');",
+      "    const brace = content.indexOf('{', at) + 1;",
+      `    content = content.slice(0, brace) + 'throw new Error("simulated wardenEvalWithConfig failure");' + content.slice(brace);`,
+      '  }',
+      '  return orig.call(this, content, filename);',
+      '};',
+    ].join('\n'));
+    return { NODE_OPTIONS: `--require ${preload}` };
+  }
 
   function decide(command: string, env: NodeJS.ProcessEnv = {}) {
     const { stdout, exitCode } = copilot('bash', command, cwd, {
@@ -271,33 +297,69 @@ describe('Copilot CLI adapter: a rules deny wins over the private-path ask', () 
     return parseCopilotOutput(stdout);
   }
 
+  // The full answer that the rules give for the same command without private paths.
+  function expectRulesDeny(command: string, culprit: string, why = 'blocked by policy'): void {
+    const output = decide(command);
+    expect(output.permissionDecision).toBe('deny');
+    expect(output.permissionDecisionReason).toBe(`[warden] ${culprit}: ${why}`);
+    const audit = readFileSync(auditPath, 'utf-8').split('\n').filter(Boolean).map(line => JSON.parse(line));
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({ sid: 'copilot', decision: 'deny', reason: `${culprit}: ${why}` });
+  }
+
+  function expectPrivateAsk(command: string, env: NodeJS.ProcessEnv = {}): void {
+    const output = decide(command, env);
+    expect(output.permissionDecision).toBe('ask');
+    expect(output.permissionDecisionReason).toMatch(PRIVATE_REASON);
+  }
+
   it.each([
     ['sudo ls ~/vault', 'sudo'],
     ['sudo ls; ls ~/vault', 'sudo'],
     ['ls ~/vault; sudo ls', 'sudo'],
     ['ls ~/vault && shutdown -h now', 'shutdown'],
+    ['ls ~/vault; dd if=a of=b', 'dd'],
   ])('denies with the rules reason for `%s`', (command, culprit) => {
-    const output = decide(command);
-    expect(output.permissionDecision).toBe('deny');
-    expect(output.permissionDecisionReason).toContain(culprit);
-    expect(output.permissionDecisionReason).not.toContain('private-path');
+    expectRulesDeny(command, culprit);
   });
 
-  // The rules allow the first command and ask for the second one.
-  it.each(['ls ~/vault', 'ls ~/vault; git push --force'])(
+  it('denies with the rules reason for a user alwaysDeny entry', () => {
+    writeUserConfig('alwaysDeny: [curl]\n');
+    expectRulesDeny('curl http://x; ls ~/vault', 'curl');
+  });
+
+  it('denies with the rules reason for a user rule with default deny', () => {
+    writeUserConfig('rules:\n  - command: git\n    default: deny\n');
+    expectRulesDeny('git push --force; ls ~/vault', 'git', 'blocked by rule');
+  });
+
+  it('denies with the rules reason when there are too many paths to check', () => {
+    expectRulesDeny(`${Array(65).fill('cd a').join(' && ')} && dd if=a of=b`, 'dd');
+  });
+
+  // The rules ask for `git push --force` and allow the others. A denied name
+  // in a string or in a path is not a denied command.
+  it.each(['ls ~/vault', 'ls ~/vault; git push --force', 'echo "sudo"; ls ~/vault', 'cat ~/vault/shutdown.md'])(
     'keeps the private-path ask when the rules do not deny `%s`',
     command => {
-      const output = decide(command);
-      expect(output.permissionDecision).toBe('ask');
-      expect(output.permissionDecisionReason).toMatch(PRIVATE_REASON);
+      expectPrivateAsk(command);
     },
   );
 
-  it('keeps the private-path ask under WARDEN_YOLO=1, where the rules do not deny', () => {
-    const output = decide('cat ~/vault/secret.txt; sudo ls', { WARDEN_YOLO: '1' });
-    expect(output.permissionDecision).toBe('ask');
-    expect(output.permissionDecisionReason).toMatch(PRIVATE_REASON);
+  it('keeps the private-path ask when the rules evaluation throws', () => {
+    const env = throwInEvaluation();
+    // Without a private hit the simulated error reaches the user, so the throw is active.
+    expect(decide('ls').permissionDecisionReason).toBe('[warden] ok');
+    expect(decide('ls', env).permissionDecisionReason).toContain('simulated wardenEvalWithConfig failure');
+    expectPrivateAsk('sudo ls ~/vault', env);
   });
+
+  it.each(['1', 'true'])(
+    'keeps the private-path ask under WARDEN_YOLO=%s, where the rules do not deny',
+    yolo => {
+      expectPrivateAsk('cat ~/vault/secret.txt; sudo ls', { WARDEN_YOLO: yolo });
+    },
+  );
 
   it('keeps the private-path deny and its reason for `sudo ls ~/vault` when unattended', () => {
     const output = decide('sudo ls ~/vault', { WARDEN_UNATTENDED: '1' });

@@ -90,6 +90,29 @@ function readAuditLines(): Array<Record<string, unknown>> {
     .map(line => JSON.parse(line));
 }
 
+// The hook is one bundle, so no module export can be mocked. A --require
+// preload rewrites the bundle source as Node compiles it, inserting a
+// throw at the top of the named function.
+function throwIn(
+  fn: 'privateHitKind' | 'toolPrivateHit' | 'privateDecision' | 'wardenEvalWithConfig',
+): NodeJS.ProcessEnv {
+  const preload = join(mkdtempSync(join(tmpdir(), 'warden-pp-throw-')), 'throw.cjs');
+  writeFileSync(preload, [
+    "const Module = require('module');",
+    'const orig = Module.prototype._compile;',
+    'Module.prototype._compile = function (content, filename) {',
+    `  if (filename === ${JSON.stringify(HOOK_BIN)}) {`,
+    `    const at = content.indexOf(${JSON.stringify(`function ${fn}(`)});`,
+    `    if (at === -1) throw new Error('throw-sim: ${fn} not found in bundle');`,
+    "    const brace = content.indexOf('{', at) + 1;",
+    `    content = content.slice(0, brace) + 'throw new Error("simulated ${fn} failure");' + content.slice(brace);`,
+    '  }',
+    '  return orig.call(this, content, filename);',
+    '};',
+  ].join('\n'));
+  return { NODE_OPTIONS: `--require ${preload}` };
+}
+
 // Short commands that still go past the limit: 65 directories, and one path of 1025 parts.
 const SHORT_LIMIT_COMMANDS = [
   `${Array(65).fill('cd a').join(' && ')} && echo ok`,
@@ -536,27 +559,6 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
   describe('a thrown error inside the private-path check', () => {
     const FORCED_REASON = '[warden] private-path: check failed, denying fail-closed';
 
-    // The hook is one bundle, so no module export can be mocked. A --require
-    // preload rewrites the bundle source as Node compiles it, inserting a
-    // throw at the top of the named function.
-    function throwIn(fn: 'privateHitKind' | 'toolPrivateHit' | 'privateDecision'): NodeJS.ProcessEnv {
-      const preload = join(mkdtempSync(join(tmpdir(), 'warden-pp-throw-')), 'throw.cjs');
-      writeFileSync(preload, [
-        "const Module = require('module');",
-        'const orig = Module.prototype._compile;',
-        'Module.prototype._compile = function (content, filename) {',
-        `  if (filename === ${JSON.stringify(HOOK_BIN)}) {`,
-        `    const at = content.indexOf(${JSON.stringify(`function ${fn}(`)});`,
-        `    if (at === -1) throw new Error('throw-sim: ${fn} not found in bundle');`,
-        "    const brace = content.indexOf('{', at) + 1;",
-        `    content = content.slice(0, brace) + 'throw new Error("simulated ${fn} failure");' + content.slice(brace);`,
-        '  }',
-        '  return orig.call(this, content, filename);',
-        '};',
-      ].join('\n'));
-      return { NODE_OPTIONS: `--require ${preload}` };
-    }
-
     function bareHome(): string {
       const dir = mkdtempSync(join(tmpdir(), 'warden-pp-bare-home-'));
       mkdirSync(join(dir, '.claude'), { recursive: true });
@@ -807,31 +809,45 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
     beforeEach(() => {
       sessionId = `test-pp-deny-wins-${randomUUID()}`;
       mkdirSync(join(homeDir, 'vault'));
-      writeFileSync(
-        join(homeDir, '.claude', 'warden.yaml'),
-        `audit: true\nauditPath: ${JSON.stringify(auditPath)}\nprivatePaths:\n  roots:\n    - ~/vault\n`,
-      );
+      writeUserConfig();
     });
 
     afterEach(() => {
       deactivateYolo(sessionId);
     });
 
+    function writeUserConfig(extraYaml = ''): void {
+      writeFileSync(
+        join(homeDir, '.claude', 'warden.yaml'),
+        `audit: true\nauditPath: ${JSON.stringify(auditPath)}\nprivatePaths:\n  roots:\n    - ~/vault\n${extraYaml}`,
+      );
+    }
+
     function runBash(command: string, env: NodeJS.ProcessEnv = {}, input: Partial<HookInput> = {}) {
       const result = runHook(
         { tool_name: 'Bash', tool_input: { command }, session_id: sessionId, ...input },
         { CLAUDE_UNATTENDED: '', ...env },
       );
-      const { permissionDecision, permissionDecisionReason } = parseOutput(result.stdout).hookSpecificOutput;
-      return { ...result, decision: permissionDecision, reason: permissionDecisionReason };
+      const { hookSpecificOutput, systemMessage } = JSON.parse(result.stdout) as HookOutput;
+      return {
+        ...result,
+        decision: hookSpecificOutput?.permissionDecision,
+        reason: hookSpecificOutput?.permissionDecisionReason,
+        systemMessage,
+      };
     }
 
-    function expectRulesDeny(result: ReturnType<typeof runBash>, culprit: string): void {
+    // The full answer that the rules give for the same command without private paths.
+    function expectRulesDeny(result: ReturnType<typeof runBash>, culprit: string, why = 'blocked by policy'): void {
+      const reason = `[warden] blocked ${culprit}: ${why}`;
       expect(result.decision).toBe('deny');
       expect(result.exitCode).toBe(2);
-      expect(result.reason).toContain(culprit);
-      expect(result.reason).not.toContain('private-path');
-      expect(result.stderr).toContain(culprit);
+      expect(result.reason).toBe(reason);
+      expect(result.stderr).toBe(`${reason}\n`);
+      expect(result.systemMessage).toContain(`"${culprit}"`);
+      const audit = readAuditLines();
+      expect(audit).toHaveLength(1);
+      expect(audit[0]).toMatchObject({ decision: 'deny', reason: `${culprit}: ${why}` });
     }
 
     function expectPrivateAsk(result: ReturnType<typeof runBash>): void {
@@ -845,21 +861,48 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
       ['sudo ls; ls ~/vault', 'sudo'],
       ['ls ~/vault; sudo ls', 'sudo'],
       ['ls ~/vault && shutdown -h now', 'shutdown'],
+      ['ls ~/vault; dd if=a of=b', 'dd'],
     ])('denies with the rules reason for `%s`', (command, culprit) => {
       expectRulesDeny(runBash(command), culprit);
     });
 
-    // The rules allow the first command and ask for the second one.
-    it.each(['ls ~/vault', 'ls ~/vault; git push --force'])(
+    it('denies with the rules reason for a user alwaysDeny entry', () => {
+      writeUserConfig('alwaysDeny: [curl]\n');
+      expectRulesDeny(runBash('curl http://x; ls ~/vault'), 'curl');
+    });
+
+    it('denies with the rules reason for a user rule with default deny', () => {
+      writeUserConfig('rules:\n  - command: git\n    default: deny\n');
+      expectRulesDeny(runBash('git push --force; ls ~/vault'), 'git', 'blocked by rule');
+    });
+
+    it('denies with the rules reason when there are too many paths to check', () => {
+      expectRulesDeny(runBash(`${Array(65).fill('cd a').join(' && ')} && dd if=a of=b`), 'dd');
+    });
+
+    // The rules ask for `git push --force` and allow the others. A denied name
+    // in a string or in a path is not a denied command.
+    it.each(['ls ~/vault', 'ls ~/vault; git push --force', 'echo "sudo"; ls ~/vault', 'cat ~/vault/shutdown.md'])(
       'keeps the private-path ask when the rules do not deny `%s`',
       command => {
         expectPrivateAsk(runBash(command));
       },
     );
 
-    it('keeps the private-path ask under WARDEN_YOLO=1, where the rules do not deny', () => {
-      expectPrivateAsk(runBash('cat ~/vault/secret.txt; sudo ls', { WARDEN_YOLO: '1' }));
+    it('keeps the private-path ask when the rules evaluation throws', () => {
+      const env = throwIn('wardenEvalWithConfig');
+      // Without a private hit the simulated error reaches the user, so the throw is active.
+      expect(runBash('ls').reason).toBe('[warden] ok');
+      expect(runBash('ls', env).reason).toBe('[warden] fatal: simulated wardenEvalWithConfig failure');
+      expectPrivateAsk(runBash('sudo ls ~/vault', env));
     });
+
+    it.each(['1', 'true'])(
+      'keeps the private-path ask under WARDEN_YOLO=%s, where the rules do not deny',
+      yolo => {
+        expectPrivateAsk(runBash('cat ~/vault/secret.txt; sudo ls', { WARDEN_YOLO: yolo }));
+      },
+    );
 
     it('denies with the rules reason under session yolo without bypassDeny', () => {
       activateYolo(sessionId, null);
