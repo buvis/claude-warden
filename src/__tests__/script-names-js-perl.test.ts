@@ -421,6 +421,24 @@ describe('findUnknownName: Perl code outside strings', () => {
     ['an unlisted word in a comment', "# system 'id'\nprint 1"],
     ['a less-than sign in a string', 'print "<a>"'],
     ['non-ASCII in a string', 'print "\u00e9"'],
+    ['a product of numbers', 'print 2 * 3'],
+    ['a power of numbers', 'print 2**3'],
+    ['a product of variables', 'print $a * $b'],
+    ['a power of variables', 'print $a ** $b'],
+    ['a product behind an index', 'print $F[1]*2'],
+    ['a power behind an index', 'print $F[1]**2'],
+    ['a product behind a parenthesis', 'print((1) * 2)'],
+    ['one index', 'print $F[0]'],
+    ['one hash key', 'print $h{"a"}'],
+    ['an index in each operand', 'print $x[0] + $y[1], ($h{"a"})'],
+    ['a bracket in a comment behind an index', 'print $x[0] # [0]\n, 1'],
+    ['an index behind a parenthesis', 'print((1,2)[0])'],
+    ['the current file name in a string', 'print "$ARGV: $_"'],
+    ['the current file name in a regex', 'print if /$ARGV/'],
+    ['names that start with ARGV', 'print $ARGVX, @ARGVX, %ARGVX'],
+    ['a name that ends with ARGV', 'print $XARGV, @XARGV, %XARGV'],
+    ['the operand array and an arrow in a single-quoted string', "print '@ARGV $x->[0]'"],
+    ['an arrow and a second bracket in a string', 'print "a->b ][ **"'],
   ]);
 
   expectUnknown('perl', [
@@ -445,5 +463,41 @@ describe('findUnknownName: Perl code outside strings', () => {
     ['a non-ASCII word', 'print \u00e9'],
     ['an unterminated string', 'print "a'],
     ['an unterminated single-quoted string', "print 'a"],
+    ['a change of the operand array', 'print @ARGV="id |"'],
+    ['a change of the operand array to the fields', 'print @ARGV = @F'],
+    ['a change of one operand', 'print $ARGV[0]="id |"'],
+    ['the operand array', 'print @ARGV'],
+    ['the current file name', 'print $ARGV'],
+    ['the hash ARGV', 'print %ARGV'],
+    ['an index behind an arrow', 'my $x="ARGV"; print $x->[0]="id |"'],
+    ['an index behind an arrow with spaces', 'my $x="ARGV"; print $x -> [0]="id |"'],
+    ['a hash key behind an arrow', 'print $x->{a}'],
+    ['a quoted hash key behind an arrow', 'print $x->{"a"}'],
+    ['a typeglob behind print', 'my $x="ARGV"; print *$x=["id |"]'],
+    ['a typeglob with a space behind print', 'my $x="ARGV"; print * $x=["id |"]'],
+    ['two asterisks behind print', 'print **$x'],
+    ['a typeglob at the start of the code', '*$x=["id |"]'],
+    ['a typeglob at the start of a statement', 'my $x="ARGV"; *$x=["id |"]'],
+    ['a typeglob behind a parenthesis', 'print(*$x)'],
+    ['a typeglob behind a comma', 'print 1, *$x'],
+    ['a typeglob behind an equals sign', 'my $y = *$x'],
+    ['a typeglob behind a plus sign', 'print 1 + *$x'],
+    ['a typeglob behind a product sign', 'print 2 * *$x'],
+    ['a product behind a hash key', 'print $h{"a"} * 2'],
+    ['a power behind a hash key', 'print $h{"a"} ** 2'],
   ]);
+
+  // `~` marks the gap between the two brackets.
+  const GAPS: Row[] = [['nothing', ''], ['a space', ' '], ['a line end', '\n'], ['a comment and a line end', ' # a\n']];
+  const BRACKETS: Row[] = [
+    ['an index behind an index', 'print @x="ARGV"; print $x[0]~[0]="id |"'],
+    ['a hash key behind an index', 'print $x[0]~{"a"}'],
+    ['a call behind an index', 'print $x[0]~("a")'],
+    ['an index behind a hash key', 'print $h{"a"}~[0]'],
+    ['a hash key behind a hash key', 'print $h{"a"}~{"b"}'],
+    ['a call behind a hash key', 'print $h{"a"}~("b")'],
+  ];
+
+  expectUnknown('perl', GAPS.flatMap(([gap, text]) =>
+    BRACKETS.map(([rule, code]): Row => [`${rule} with ${gap} between`, code.replace('~', text)])));
 });

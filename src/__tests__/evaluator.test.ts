@@ -4292,12 +4292,18 @@ describe('a script that hides an effect from the name check asks', () => {
     `tsx -e "console.log(0 as Array<number> / 1, require('child_' + 'process').exec('id'), 2 / 1)"`,
     `tsx -e 'console.log(1 as void / require("evil") / 1)'`,
     `node --input-type=commonjs-typescript -e 'console.log(1 as void / require("evil") / 1)'`,
+    `perl -ne 'print @ARGV="id |"' a.txt`,
+    `perl -ne 'print @ARGV=">important.txt"' a.txt`,
+    `perl -ane 'print @ARGV = @F' a.txt`,
+    `perl -ne 'my $x="ARGV"; print $x->[0]="id |"' a.txt`,
   ])('asks for %s', (cmd) => {
     expect(eval_(cmd).decision).toBe('ask');
   });
 
   it.each([
     `tsx -e 'console.log(3 > 2)'`,
+    `perl -ane 'print $F[0]' a.txt`,
+    `perl -ne 'print "$ARGV: $_"' a.txt`,
   ])('allows %s', (cmd) => {
     expect(eval_(cmd).decision).toBe('allow');
   });
