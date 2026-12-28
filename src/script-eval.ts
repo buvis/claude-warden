@@ -1,6 +1,27 @@
 import type { ParsedCommand, WardenConfig, CommandEvalDetail } from './types';
-import { scanScriptCode, readScriptFile, type Language } from './script-scanner';
+import { scanScriptCode, readScriptFile, MAX_SCAN_LENGTH, type Language } from './script-scanner';
 import { collectMergedRule } from './evaluator';
+
+/** Characters scanned per top-level `evaluate` call; keeps many scripts in one command under the hook timeout. */
+export const MAX_TOTAL_SCAN_LENGTH = 262144;
+
+let scannedLength = 0;
+
+export function resetScanBudget(): void {
+  scannedLength = 0;
+}
+
+/** Scan `code` unless the scripts of this `evaluate` call exceed the total limit. */
+function scanWithinBudget(code: string, language: Language): ReturnType<typeof scanScriptCode> {
+  // The scanner refuses longer texts without scanning them, so they cost nothing.
+  if (code.length <= MAX_SCAN_LENGTH) {
+    scannedLength += code.length;
+    if (scannedLength > MAX_TOTAL_SCAN_LENGTH) {
+      return { verdict: 'unknown', reason: 'too much script text to scan' };
+    }
+  }
+  return scanScriptCode(code, language);
+}
 
 /**
  * Check if user rules explicitly deny this command. Returns true only if a rule
@@ -70,7 +91,7 @@ function scanScriptFile(
   if ('error' in fileResult) {
     return { command: cmd.command, args: cmd.args, decision: 'ask', reason: fileResult.error, matchedRule };
   }
-  return mapScanResult(cmd, scanScriptCode(fileResult.content, language), matchedRule, config);
+  return mapScanResult(cmd, scanWithinBudget(fileResult.content, language), matchedRule, config);
 }
 
 /** Allow when any of `flags` (exact match) is present — version/help flags. */
@@ -116,7 +137,7 @@ function evalHeredocScan(
       matchedRule: rule,
     };
   }
-  return mapScanResult(cmd, scanScriptCode(hd.content, language), rule, config);
+  return mapScanResult(cmd, scanWithinBudget(hd.content, language), rule, config);
 }
 
 const SAFE_PYTHON_MODULES = new Set([
@@ -140,7 +161,7 @@ function evaluatePythonCommand(cmd: ParsedCommand, config: WardenConfig, cwd?: s
     if (!code) {
       return { command, args, decision: 'ask', reason: 'missing code after -c', matchedRule: rule };
     }
-    return mapScanResult(cmd, scanScriptCode(code, 'python'), rule, config, { lang: 'Python', ext: 'py' });
+    return mapScanResult(cmd, scanWithinBudget(code, 'python'), rule, config, { lang: 'Python', ext: 'py' });
   }
 
   // -m <module>
@@ -188,7 +209,7 @@ function evaluateNodeCommand(cmd: ParsedCommand, config: WardenConfig, cwd?: str
     if (!code) {
       return { command, args, decision: 'ask', reason: 'missing code after eval flag', matchedRule: rule };
     }
-    return mapScanResult(cmd, scanScriptCode(code, 'typescript'), rule, config, inlineJs);
+    return mapScanResult(cmd, scanWithinBudget(code, 'typescript'), rule, config, inlineJs);
   }
   const evalEqArg = args.find(a => a.startsWith('--eval=') || a.startsWith('--print='));
   if (evalEqArg) {
@@ -196,7 +217,7 @@ function evaluateNodeCommand(cmd: ParsedCommand, config: WardenConfig, cwd?: str
     if (!code) {
       return { command, args, decision: 'ask', reason: 'missing code after eval flag', matchedRule: rule };
     }
-    return mapScanResult(cmd, scanScriptCode(code, 'typescript'), rule, config, inlineJs);
+    return mapScanResult(cmd, scanWithinBudget(code, 'typescript'), rule, config, inlineJs);
   }
 
   // First arg ending in script extension → read and scan
@@ -240,7 +261,7 @@ function evaluatePerlCommand(cmd: ParsedCommand, config: WardenConfig, cwd?: str
     if (!code) {
       return { command, args, decision: 'ask', reason: 'missing code after -e', matchedRule: rule };
     }
-    return mapScanResult(cmd, scanScriptCode(code, 'perl'), rule, config, { lang: 'Perl', ext: 'pl' });
+    return mapScanResult(cmd, scanWithinBudget(code, 'perl'), rule, config, { lang: 'Perl', ext: 'pl' });
   }
 
   // First arg ending in .pl / .pm → read and scan
@@ -271,7 +292,7 @@ function evaluateRubyCommand(cmd: ParsedCommand, config: WardenConfig, cwd?: str
     if (!code) {
       return { command, args, decision: 'ask', reason: 'missing code after eval flag', matchedRule: rule };
     }
-    return mapScanResult(cmd, scanScriptCode(code, 'ruby'), rule, config, { lang: 'Ruby', ext: 'rb' });
+    return mapScanResult(cmd, scanWithinBudget(code, 'ruby'), rule, config, { lang: 'Ruby', ext: 'rb' });
   }
 
   // First arg ending in .rb → read and scan
@@ -302,7 +323,7 @@ function evaluatePhpCommand(cmd: ParsedCommand, config: WardenConfig, cwd?: stri
     if (!code) {
       return { command, args, decision: 'ask', reason: 'missing code after -r', matchedRule: rule };
     }
-    return mapScanResult(cmd, scanScriptCode(code, 'php'), rule, config, { lang: 'PHP', ext: 'php' });
+    return mapScanResult(cmd, scanWithinBudget(code, 'php'), rule, config, { lang: 'PHP', ext: 'php' });
   }
 
   // First arg ending in .php → read and scan

@@ -177,7 +177,7 @@ const EVASION_SIGNALS_BY_LANGUAGE: Record<Language, { regex: RegExp; reason: str
 const SAFE_SHAPE_PATTERNS: Partial<Record<Language, RegExp[]>> = {
   python: [
     /^print\s*\(/,
-    /^\w+\s*=\s*[^()]*$/,        // no-call assignment (no parens in RHS)
+    /^\w+\s*=[^()]*$/,           // no-call assignment (no parens in RHS)
     /^(import|from)\s+\w/,
     /\bjson\.(loads|load|dumps|dump)\s*\(/,
     /^open\s*\([^,)*]+\)\s*$/,            // single-arg open (defaults to read); excludes splat args
@@ -193,7 +193,7 @@ const SAFE_SHAPE_PATTERNS: Partial<Record<Language, RegExp[]>> = {
   ],
   perl: [
     /^print\b/,
-    /^my\s+[\$@%]\w+\s*=\s*[^()]*$/,
+    /^my\s+[\$@%]\w+\s*=[^()]*$/,
     /^use\s+\w/,
   ],
 };

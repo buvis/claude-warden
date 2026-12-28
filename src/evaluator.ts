@@ -12,7 +12,7 @@ import { warn } from './rules';
 import { tryRemoteExec, resetRemoteCaches } from './remote-exec';
 import { matchesDangerousEnv } from './env-danger';
 import { isBareOrSystemCommand, trySubcommandRunner } from './subcommand-runner';
-import { tryScriptEval } from './script-eval';
+import { tryScriptEval, resetScanBudget } from './script-eval';
 import { writeScopeState, writeScopeBreach, assignmentLookup } from './write-scope';
 import type { AssignmentLookup } from './write-scope';
 import { resolveProjectCli } from './project-cli';
@@ -88,7 +88,10 @@ export function applyMark(result: EvalResult | CommandEvalDetail, mark: Unreadab
 }
 
 export function evaluate(parsed: ParseResult, config: WardenConfig, depth: number = 0, cwd?: string, inheritedPathTampered: boolean = false): EvalResult {
-  if (depth === 0) resetRemoteCaches();
+  if (depth === 0) {
+    resetRemoteCaches();
+    resetScanBudget(); // not in evaluateCommand: all commands of one call share the budget
+  }
   if (depth > MAX_RECURSION_DEPTH) {
     return { decision: 'ask', reason: 'too many nested commands', rawReason: 'too many nested commands', details: [], unreadable: 'too-deep' };
   }
