@@ -274,7 +274,7 @@ function checkPython(code: string): void {
 
 const JS_WORDS = setOf(`
   constructor Function eval mainModule getBuiltinModule binding dlopen _load Reflect globalThis global module WebAssembly __proto__ getPrototypeOf
-  setPrototypeOf getOwnPropertyDescriptor getOwnPropertyDescriptors getOwnPropertyNames setEngine
+  setPrototypeOf getOwnPropertyDescriptor getOwnPropertyDescriptors getOwnPropertyNames setEngine prepareStackTrace getThis getFunction
 `);
 const JS_WORD_PATTERN = new RegExp(`\\b(?:${[...JS_WORDS].join('|')})\\b`);
 
@@ -283,6 +283,8 @@ const JS_BANNED = setOf(`
   this arguments root self window Bun Deno async_hooks cluster dgram diagnostics_channel dns domain http http2 https inspector net perf_hooks repl
   sqlite sys tls trace_events v8 vm wasi worker_threads
 `);
+// A second barrier: an object can turn out to be the global object, and these modules can run code or write files.
+const JS_BANNED_ATTRIBUTES = setOf('cluster inspector repl sqlite trace_events v8 vm wasi worker_threads');
 const JS_MODULES = setOf('path url util os assert crypto fs buffer events querystring string_decoder');
 
 // An expression starts behind these words, so a slash there starts a regex.
@@ -537,7 +539,8 @@ class JavaScriptChecker {
       if (key.kind === 'number') return;
       const text = key.text.slice(1, -1);
       const isPlain = key.kind === 'string' && !text.includes('\\');
-      if (isPlain && !JS_WORDS.has(text) && !['require', 'process', 'fs'].includes(text)) return;
+      const isBanned = JS_WORDS.has(text) || JS_BANNED_ATTRIBUTES.has(text) || ['require', 'process', 'fs'].includes(text);
+      if (isPlain && !isBanned) return;
     }
     fail(`${this.at(i - 1)}[`);
   }
@@ -559,7 +562,7 @@ class JavaScriptChecker {
       if (name === 'let' && !isBinding) fail(name);
       if (name === 'import') return this.checkImport(i);
       if (name === 'from' && this.tokens[i + 1]?.kind === 'string' && this.readModule(i + 1) === 'fs') fail('fs');
-    }
+    } else if (JS_BANNED_ATTRIBUTES.has(name)) fail(name);
     return i;
   }
 
