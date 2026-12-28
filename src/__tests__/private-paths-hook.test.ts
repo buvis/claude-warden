@@ -6,6 +6,7 @@ import { basename, join, resolve } from 'path';
 import { randomUUID } from 'crypto';
 import type { HookInput, HookOutput } from '../types';
 import { activateYolo, deactivateYolo } from '../yolo';
+import { throwIn } from './throw-in';
 
 // Pins the private-paths gate wired into dist/index.cjs (task 4): the
 // ordering relative to write-scope/bypassPermissions/YOLO, the host
@@ -88,29 +89,6 @@ function readAuditLines(): Array<Record<string, unknown>> {
     .split('\n')
     .filter(Boolean)
     .map(line => JSON.parse(line));
-}
-
-// The hook is one bundle, so no module export can be mocked. A --require
-// preload rewrites the bundle source as Node compiles it, inserting a
-// throw at the top of the named function.
-function throwIn(
-  fn: 'privateHitKind' | 'toolPrivateHit' | 'privateDecision' | 'wardenEvalWithConfig',
-): NodeJS.ProcessEnv {
-  const preload = join(mkdtempSync(join(tmpdir(), 'warden-pp-throw-')), 'throw.cjs');
-  writeFileSync(preload, [
-    "const Module = require('module');",
-    'const orig = Module.prototype._compile;',
-    'Module.prototype._compile = function (content, filename) {',
-    `  if (filename === ${JSON.stringify(HOOK_BIN)}) {`,
-    `    const at = content.indexOf(${JSON.stringify(`function ${fn}(`)});`,
-    `    if (at === -1) throw new Error('throw-sim: ${fn} not found in bundle');`,
-    "    const brace = content.indexOf('{', at) + 1;",
-    `    content = content.slice(0, brace) + 'throw new Error("simulated ${fn} failure");' + content.slice(brace);`,
-    '  }',
-    '  return orig.call(this, content, filename);',
-    '};',
-  ].join('\n'));
-  return { NODE_OPTIONS: `--require ${preload}` };
 }
 
 // Short commands that still go past the limit: 65 directories, and one path of 1025 parts.
@@ -570,7 +548,7 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
       const { stdout, stderr, exitCode } = runHook({
         tool_name: 'Bash',
         tool_input: { command: 'ls' },
-      }, throwIn('privateHitKind'));
+      }, throwIn(HOOK_BIN, 'privateHitKind', homeDir));
 
       expect(exitCode).toBe(2);
       const output = parseOutput(stdout);
@@ -584,7 +562,7 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
       const { stdout, stderr, exitCode } = runHook({
         tool_name: 'Read',
         tool_input: { file_path: join(projectDir, 'ordinary.md') },
-      }, throwIn('toolPrivateHit'));
+      }, throwIn(HOOK_BIN, 'toolPrivateHit', homeDir));
 
       expect(exitCode).toBe(2);
       const output = parseOutput(stdout);
@@ -599,7 +577,7 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
       const { stdout, exitCode } = runHook({
         tool_name: 'Bash',
         tool_input: { command: 'ls' },
-      }, { HOME: home, ...throwIn('privateHitKind') });
+      }, { HOME: home, ...throwIn(HOOK_BIN, 'privateHitKind', homeDir) });
       rmSync(home, { recursive: true, force: true });
 
       expect(exitCode).toBe(0);
@@ -617,7 +595,7 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
       const { stdout, exitCode } = runHook({
         tool_name: 'Read',
         tool_input: { file_path: join(projectDir, 'ordinary.md') },
-      }, { HOME: home, ...throwIn('toolPrivateHit') });
+      }, { HOME: home, ...throwIn(HOOK_BIN, 'toolPrivateHit', homeDir) });
       rmSync(home, { recursive: true, force: true });
 
       expect(exitCode).toBe(0);
@@ -648,7 +626,7 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
         const result = runHook({
           tool_name: 'Bash',
           tool_input: { command: `cat ${vaultDir}/secret.md` },
-        }, throwIn('privateDecision'));
+        }, throwIn(HOOK_BIN, 'privateDecision', homeDir));
 
         expectFailClosed(result, 'Bash');
       });
@@ -659,7 +637,7 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
           const result = runHook({
             tool_name: 'Bash',
             tool_input: { command: SHORT_LIMIT_COMMANDS[0] },
-          }, throwIn(fn));
+          }, throwIn(HOOK_BIN, fn, homeDir));
 
           expectFailClosed(result, 'Bash');
         },
@@ -669,7 +647,7 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
         const result = runHook({
           tool_name: 'Read',
           tool_input: { file_path: join(vaultDir, 'secret.md') },
-        }, throwIn('privateDecision'));
+        }, throwIn(HOOK_BIN, 'privateDecision', homeDir));
 
         expectFailClosed(result, 'Read');
       });
@@ -679,7 +657,7 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
           tool_name: 'Bash',
           tool_input: { command: `cat ${vaultDir}/secret.md` },
           permission_mode: 'bypassPermissions',
-        } as Partial<HookInput> & Pick<HookInput, 'tool_name'>, throwIn('privateDecision'));
+        } as Partial<HookInput> & Pick<HookInput, 'tool_name'>, throwIn(HOOK_BIN, 'privateDecision', homeDir));
 
         expectFailClosed(result, 'Bash');
       });
@@ -688,7 +666,7 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
         const { stdout, stderr, exitCode } = runHook({
           tool_name: 'Bash',
           tool_input: { command: `ls ${projectDir}` },
-        }, throwIn('privateDecision'));
+        }, throwIn(HOOK_BIN, 'privateDecision', homeDir));
 
         expect(stdout).not.toContain(FORCED_REASON);
         expect(stderr).not.toContain(FORCED_REASON);
@@ -890,7 +868,7 @@ describe('private-paths hook wiring (dist/index.cjs)', () => {
     );
 
     it('keeps the private-path ask when the rules evaluation throws', () => {
-      const env = throwIn('wardenEvalWithConfig');
+      const env = throwIn(HOOK_BIN, 'wardenEvalWithConfig', homeDir);
       // Without a private hit the simulated error reaches the user, so the throw is active.
       expect(runBash('ls').reason).toBe('[warden] ok');
       expect(runBash('ls', env).reason).toBe('[warden] fatal: simulated wardenEvalWithConfig failure');

@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
 import { writeProjectProbe } from './project-probe-helper';
+import { throwIn } from './throw-in';
 
 const COPILOT_BIN = resolve(__dirname, '../../dist/copilot.cjs');
 
@@ -264,26 +265,6 @@ describe('Copilot CLI adapter: a rules deny wins over the private-path ask', () 
     );
   }
 
-  // Same preload as `throwIn` in private-paths-hook.test.ts: it inserts a throw
-  // at the top of the rules evaluation as Node compiles the bundle.
-  function throwInEvaluation(): NodeJS.ProcessEnv {
-    const preload = join(home, 'throw.cjs');
-    writeFileSync(preload, [
-      "const Module = require('module');",
-      'const orig = Module.prototype._compile;',
-      'Module.prototype._compile = function (content, filename) {',
-      `  if (filename === ${JSON.stringify(COPILOT_BIN)}) {`,
-      "    const at = content.indexOf('function wardenEvalWithConfig(');",
-      "    if (at === -1) throw new Error('throw-sim: wardenEvalWithConfig not found in bundle');",
-      "    const brace = content.indexOf('{', at) + 1;",
-      `    content = content.slice(0, brace) + 'throw new Error("simulated wardenEvalWithConfig failure");' + content.slice(brace);`,
-      '  }',
-      '  return orig.call(this, content, filename);',
-      '};',
-    ].join('\n'));
-    return { NODE_OPTIONS: `--require ${preload}` };
-  }
-
   function decide(command: string, env: NodeJS.ProcessEnv = {}) {
     const { stdout, exitCode } = copilot('bash', command, cwd, {
       HOME: home,
@@ -347,7 +328,7 @@ describe('Copilot CLI adapter: a rules deny wins over the private-path ask', () 
   );
 
   it('keeps the private-path ask when the rules evaluation throws', () => {
-    const env = throwInEvaluation();
+    const env = throwIn(COPILOT_BIN, 'wardenEvalWithConfig', home);
     // Without a private hit the simulated error reaches the user, so the throw is active.
     expect(decide('ls').permissionDecisionReason).toBe('[warden] ok');
     expect(decide('ls', env).permissionDecisionReason).toContain('simulated wardenEvalWithConfig failure');
