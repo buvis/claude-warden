@@ -29,14 +29,14 @@ const PYTHON_VALUE_FLAGS = new Set('cmWX');
 const PYTHON_X_VALUES = new Set(['dev', 'utf8', 'importtime', 'faulthandler']);
 
 // `--test` is not here: readNodeFlag handles it, and NODE_OPTIONS must not turn it on.
-const NODE_SWITCHES = new Set([
+export const NODE_SWITCHES: ReadonlySet<string> = new Set([
   '--no-warnings', '--no-deprecation', '--trace-warnings', '--trace-uncaught',
   '--enable-source-maps', '--expose-gc', '--preserve-symlinks',
   '--experimental-strip-types', '--experimental-transform-types', '--test-only',
 ]);
 const NODE_TEXT_FLAGS = new Set(['-e', '--eval', '-p', '--print', '-pe']);
-const ANY_VALUE = /^/;
-const NODE_VALUE_FLAGS = new Map([
+export const ANY_VALUE = /^/;
+export const NODE_VALUE_FLAGS: ReadonlyMap<string, RegExp> = new Map([
   ['--input-type', ANY_VALUE],
   ['--disable-warning', ANY_VALUE],
   ['--max-old-space-size', ANY_VALUE],
@@ -45,7 +45,7 @@ const NODE_VALUE_FLAGS = new Map([
   ['--test-concurrency', ANY_VALUE],
   ['--test-reporter', /^(?:spec|tap|dot|junit|lcov)$/],
 ]);
-const NODE_OPTIONS_VALUE = /^[\w.,:-]+$/;
+export const NODE_OPTIONS_VALUE = /^[\w.,:-]+$/;
 
 const PERL_SWITCHES = new Set('npaw');
 // One plain character, or /.../. Perl pastes /.../ into the program and ends the -F value
