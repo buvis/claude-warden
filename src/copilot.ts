@@ -1,4 +1,4 @@
-import { wardenEvalWithConfig } from './core';
+import { wardenEvalWithConfig, deniedByRules } from './core';
 import { loadConfig } from './rules';
 import { readStdin } from './stdin';
 import { writeStdout } from './stdout';
@@ -89,17 +89,20 @@ async function main() {
   const kind = privateHitKind(parsed, input.cwd, config.privatePaths ?? EMPTY_PRIVATE_PATHS, process.env);
   if (kind !== 'none') {
     const decision = privateDecision('copilot', process.env);
-    logPrivateDecision(config, {
-      sid: 'copilot',
-      host: 'copilot',
-      tool: 'bash',
-      call: null,
-      decision,
-    });
-    output(decision, kind === 'limit'
-      ? LIMIT_REASON
-      : '[warden] private-path: bash touches a private root');
-    process.exit(0);
+    // A rules deny wins over the private-path ask: the pipeline below gives it.
+    if (decision !== 'ask' || !deniedByRules(command, config, input.cwd, process.env)) {
+      logPrivateDecision(config, {
+        sid: 'copilot',
+        host: 'copilot',
+        tool: 'bash',
+        call: null,
+        decision,
+      });
+      output(decision, kind === 'limit'
+        ? LIMIT_REASON
+        : '[warden] private-path: bash touches a private root');
+      process.exit(0);
+    }
   }
 
   let result = wardenEvalWithConfig(command, config, input.cwd);

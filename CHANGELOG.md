@@ -43,6 +43,7 @@
 - **hooks**: long or repeated commands no longer produce truncated JSON or repeated reason lines, and a deny still blocks if writing the answer fails
 - **yolo**: reject a zero, negative, fractional, unknown-unit, over-one-day, or omitted duration instead of enabling a full session or failing silently; use `:session` to request an unlimited session explicitly
 - **config**: find the project warden.yaml from a subdirectory of the project, up to the repository root
+- **private-paths**: a command that the rules deny is now denied when it also touches a private root, as in `sudo ls ~/vault`; the private-path question no longer hides the deny
 - **private-paths**: treat a name longer than the file system limit as a missing path instead of denying the command
 - **rules**: a user or project rule for a built-in always-allowed command (cat, ls) now takes effect
 - **suggest**: the "allow only <cmd> <sub>" snippet now matches the subcommand in first position only

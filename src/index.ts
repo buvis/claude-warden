@@ -1,5 +1,5 @@
 import { writeSync } from 'fs';
-import { wardenEvalWithConfig, USER_CONFIG_FAILED_REASON } from './core';
+import { wardenEvalWithConfig, deniedByRules, USER_CONFIG_FAILED_REASON } from './core';
 import { loadConfig } from './rules';
 import { formatSystemMessage } from './suggest';
 import { hasSignalTarget } from './process-signals';
@@ -58,14 +58,18 @@ function tooDeepDenyReason(command: string): string {
 // lines with this inline. A forcedReason (the check itself failed) skips
 // privateDecision and always denies with that reason. `limit` changes only the
 // reason text: the command had too many paths to check.
+// Returns without an answer only when the rules deny a Bash command that would
+// ask here, so that the rules pipeline in main() gives its deny. Session yolo
+// with bypassDeny turns that deny into an allow, so there the ask stays.
 function emitPrivateDecision(
   config: WardenConfig,
   input: HookInput,
   host: 'claude' | 'codex',
   forcedReason?: string,
   limit?: boolean,
-): never {
+): void {
   const toolName = input.tool_name ?? '';
+  const command = input.tool_input?.command;
   let decision: 'ask' | 'deny';
   if (forcedReason !== undefined) {
     decision = 'deny';
@@ -75,6 +79,15 @@ function emitPrivateDecision(
     } catch (err) {
       return failPrivateCheck(config, input, host, err);
     }
+  }
+  if (
+    decision === 'ask'
+    && toolName === 'Bash'
+    && typeof command === 'string'
+    && !getYoloState(input.session_id)?.bypassDeny
+    && deniedByRules(command, config, input.cwd, process.env)
+  ) {
+    return;
   }
   logPrivateDecision(config, {
     sid: input.session_id.slice(0, 12),

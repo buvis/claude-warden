@@ -42,3 +42,19 @@ export function wardenEvalWithConfig(command: string, config: WardenConfig, cwd?
   const reason = details.filter(d => d.decision === 'ask').map(d => `${d.command}: ${displayReason(d)}`).join('; ');
   return { ...result, details, reason: result.reason.startsWith('Subshell command: ') ? 'Subshell command: ' + reason : reason };
 }
+
+/** True when the rules deny, so a private-path ask must give way. False when WARDEN_YOLO is 'true'/'1', or when evaluation throws. */
+export function deniedByRules(
+  command: string,
+  config: WardenConfig,
+  cwd: string | undefined,
+  env: NodeJS.ProcessEnv,
+): boolean {
+  if (env.WARDEN_YOLO === 'true' || env.WARDEN_YOLO === '1') return false;
+  try {
+    return wardenEvalWithConfig(command, config, cwd).decision === 'deny';
+  } catch {
+    // The caller then keeps its private-path ask.
+    return false;
+  }
+}
