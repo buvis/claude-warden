@@ -286,7 +286,7 @@ const JS_BANNED = setOf(`
 const JS_MODULES = setOf('path url util os assert crypto fs buffer events querystring string_decoder');
 
 // An expression starts behind these words, so a slash there starts a regex.
-const JS_OPERATOR_WORDS = setOf('return typeof instanceof in new delete void throw case do else');
+const JS_OPERATOR_WORDS = setOf('return typeof instanceof in new delete throw case do else');
 const JS_AMBIGUOUS_WORDS = setOf('of yield await default extends break continue debugger');
 const JS_CALL_KEYWORDS = setOf('if for while switch catch function super of yield await return typeof instanceof in new delete void throw case do else');
 const JS_CALLS = setOf(`
@@ -311,6 +311,8 @@ function endsValue(tokens: Token[], i: number): 'yes' | 'no' | 'maybe' {
   if (!token) return 'no';
   if (token.kind === 'name') {
     if (isAttribute(tokens, i)) return 'yes';
+    // `void` can be a type, as in `1 as void / 2`. At the start of a statement it is the operator.
+    if (token.text === 'void') return i === 0 || textAt(tokens, i - 1) === ';' ? 'no' : 'maybe';
     if (JS_OPERATOR_WORDS.has(token.text)) return 'no';
     return JS_AMBIGUOUS_WORDS.has(token.text) ? 'maybe' : 'yes';
   }
@@ -320,7 +322,8 @@ function endsValue(tokens: Token[], i: number): 'yes' | 'no' | 'maybe' {
     const isName = tokens[callee]?.kind === 'name';
     return isName && (isAttribute(tokens, callee) || JS_CALLS.has(tokens[callee].text)) ? 'yes' : 'maybe';
   }
-  return [']', '}', '++', '--'].includes(token.text) ? 'maybe' : 'no';
+  // `>` can end type arguments, as in `1 as Array<number> / 2`.
+  return [']', '}', '++', '--', '>'].includes(token.text) ? 'maybe' : 'no';
 }
 
 /** The end of a line and its last quote (or backtick, or comment start), slash and bracket. */
@@ -415,6 +418,10 @@ class JavaScriptLexer extends Lexer {
   private takeLess(): void {
     // Where an expression can start, `<` starts JSX, and JSX text hides code.
     const value = this.valueBefore();
+    const last = this.tokens.length - 1;
+    const before = textAt(this.tokens, last);
+    // Behind these, `<` is unknown also before a digit or a parenthesis.
+    if (before === '>' || (before === 'void' && !isAttribute(this.tokens, last))) fail('<');
     if (value === 'no' || this.code.startsWith('<!--', this.pos)) fail('<');
     const operator = this.take(value === 'yes' ? /<<?/y : /<<?(?==?\s*[\d(])/y);
     this.push('op', operator ?? fail('<'));
@@ -476,7 +483,7 @@ class JavaScriptChecker {
       else if (text === '(') this.checkCall(i);
       else if (text === '[') this.checkIndex(i);
       else if (text === ']') this.checkComputedKey(i);
-      else if (text === '`' && (this.isBehindValue(i) || this.at(i - 1) === '>')) fail('tagged template');
+      else if (text === '`' && this.isBehindValue(i)) fail('tagged template');
     }
   }
 
@@ -493,8 +500,8 @@ class JavaScriptChecker {
     if (before?.kind === 'name') {
       const { text } = before;
       if (!isAttribute(this.tokens, i - 1) && !JS_CALL_KEYWORDS.has(text) && !JS_CALLS.has(text)) fail(text);
-    } else if (before?.text === '>' || this.isBehindValue(i)) {
-      fail(`${before?.text}(`); // `>` can end the type arguments of a call
+    } else if (this.isBehindValue(i)) {
+      fail(`${before?.text}(`);
     }
   }
 
