@@ -15352,7 +15352,7 @@ function evaluateTargetPolicies(cmd, cwd, config) {
 }
 
 // src/subcommand-runner.ts
-var import_path10 = require("path");
+var import_path12 = require("path");
 
 // src/process-signals.ts
 var import_fs6 = require("fs");
@@ -15572,6 +15572,1170 @@ function dirsPerCommand(parsed, start, env) {
   });
 }
 
+// src/script-eval.ts
+var import_fs8 = require("fs");
+var import_path11 = require("path");
+
+// src/script-scanner.ts
+var import_fs7 = require("fs");
+var import_path10 = require("path");
+
+// src/script-lexer.ts
+var setOf = (text) => new Set(text.trim().split(/\s+/));
+var UnknownName = class extends Error {
+};
+function fail(name) {
+  throw new UnknownName(name);
+}
+var NUMBER = /0[xXoObB][\da-fA-F_]+n?|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d[\d_]*)?[jJn]?/y;
+var WORD = /[A-Za-z_]\w*/y;
+var LINE_ENDS = "\n\r\u2028\u2029";
+var CLOSERS = { "(": ")", "[": "]", "{": "}", "${": "}" };
+var textAt = (tokens, i) => tokens[i]?.text ?? "";
+var Lexer2 = class {
+  // indexes of the open brackets
+  constructor(code) {
+    this.code = code;
+  }
+  pos = 0;
+  tokens = [];
+  stack = [];
+  run() {
+    while (this.pos < this.code.length) this.next();
+    if (this.stack.length > 0) fail("open bracket");
+    return this.tokens;
+  }
+  take(regex) {
+    regex.lastIndex = this.pos;
+    const match = regex.exec(this.code);
+    if (!match) return null;
+    this.pos = regex.lastIndex;
+    return match[0];
+  }
+  takeNumber() {
+    const number = this.take(NUMBER);
+    if (number !== null && /[\w$]/.test(this.code.charAt(this.pos))) fail(number + this.code[this.pos]);
+    return number;
+  }
+  push(kind, text) {
+    this.tokens.push({ kind, text });
+  }
+  pushBracket(text) {
+    this.push("op", text);
+    const i = this.tokens.length - 1;
+    if (text in CLOSERS) this.stack.push(i);
+    else if (CLOSERS[textAt(this.tokens, this.stack[this.stack.length - 1])] !== text) fail(text);
+    else this.tokens[i].open = this.stack.pop();
+  }
+  /** Reads to the closing quote and returns the text between the quotes. */
+  takeQuoted(quote, multiline) {
+    const start = this.pos;
+    while (this.pos < this.code.length) {
+      if (this.code.startsWith(quote, this.pos)) {
+        this.pos += quote.length;
+        return this.code.slice(start, this.pos - quote.length);
+      }
+      const char = this.code[this.pos];
+      if (!multiline && LINE_ENDS.includes(char)) break;
+      this.pos += char === "\\" ? 2 : 1;
+    }
+    return fail("unterminated string");
+  }
+};
+
+// src/script-names-perl.ts
+var PERL_WORDS = setOf("print my join uc lc ucfirst lcfirst length sprintf scalar reverse substr abs int");
+var PERL_USE = /use[ \t\r\n]+(?:strict|warnings|utf8|feature|List::Util)(?:[ \t\r\n]+(?:'[\w:.]*'|"[\w:.]*"|qw\([\w \t\r\n]*\)))?[ \t\r\n]*(?=;|$)/y;
+var PERL_SHEBANG = /^#![\w./]*(?:\/env )?perl[\d.]*(?: -w)?[ \t\r]*(?:\n|$)/;
+function checkPerlSigils(text, inRegex) {
+  const variable = /(?:[A-Za-z_]\w*|\d+)(?!\w|\[|\{|->|'|::)/y;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (char === "\\") {
+      if (text[i + 1] === "c") fail("\\c");
+      i++;
+    } else if (char === "$" || char === "@") {
+      if (inRegex && char === "$" && /^[|)]?$/.test(text.charAt(i + 1))) continue;
+      variable.lastIndex = i + 1;
+      if (!variable.test(text)) fail(text.slice(i, i + 2));
+      i = variable.lastIndex - 1;
+    }
+  }
+}
+var PerlChecker = class extends Lexer2 {
+  atStatementStart = true;
+  hasSlash = false;
+  // a division stands in this statement
+  // What stands before the current character. `maybe`: behind `}`, `++` or `--`.
+  last = "none";
+  isBehindIndex = false;
+  // `]` or `}` is the last token
+  check() {
+    if (this.code.startsWith("#!") && !PERL_SHEBANG.test(this.code)) fail("#!");
+    if (this.code.startsWith("=")) fail("=");
+    this.run();
+  }
+  next() {
+    if (this.take(/[ \t\r\f]+|\n(?!=)/y) !== null) return;
+    if (this.code.startsWith("\n=", this.pos)) fail("=");
+    if (this.hasSlash && this.code[this.pos] === "#") fail("#");
+    if (this.take(/#[^\n]*/y) !== null) return;
+    if (this.atStatementStart && (this.take(PERL_USE) !== null || this.takePrintIf())) return;
+    this.atStatementStart = false;
+    this.takeCode();
+  }
+  takePrintIf() {
+    if (this.take(/print[ \t]+if[ \t]*\//y) === null) return false;
+    const regex = this.takeQuoted("/", false);
+    if (/\(\?[?p]?\{|\(\*/.test(regex)) fail("code in a regex");
+    checkPerlSigils(regex, true);
+    if (this.take(/[msixpodualngc]*[ \t\r\n]*(?=;|$)/y) === null) fail("if");
+    return true;
+  }
+  takeCode() {
+    const char = this.code[this.pos];
+    if (this.isBehindIndex && "[{(".includes(char)) fail(char);
+    this.isBehindIndex = false;
+    if (char === '"' || char === "'") return this.takeString(char);
+    if (char === "$" || char === "@") return this.takeVariable();
+    if (char === "%") return this.takePercent();
+    if (char === "/") return this.takeSlash();
+    const word = this.take(WORD);
+    if (word !== null) {
+      if (!PERL_WORDS.has(word) || this.code[this.pos] === "'") fail(word);
+      this.last = "none";
+      return;
+    }
+    if (this.takeNumber() === null) return this.takeOperator();
+    this.last = "value";
+  }
+  takeString(quote) {
+    if (this.hasSlash) fail("/");
+    this.pos++;
+    const text = this.takeQuoted(quote, true);
+    if (quote === '"') checkPerlSigils(text, false);
+    this.last = "value";
+  }
+  takeVariable() {
+    if (this.take(/[$@](?!ARGV\b)(?:[A-Za-z_]\w*|\d+)(?!\w|'|::)/y) === null) fail(this.code.slice(this.pos, this.pos + 2));
+    this.last = "variable";
+  }
+  takePercent() {
+    const isHash = this.last === "none";
+    if (this.take(isHash ? /%(?!ARGV\b)[A-Za-z_]\w*(?!\w|'|::)/y : /%(?=[ \d])/y) === null) fail("%");
+    this.last = isHash ? "variable" : "none";
+  }
+  takeSlash() {
+    if (this.last === "none" || this.last === "maybe" || this.hasSlash) fail("/");
+    if (this.last === "variable" && !/[ \t]/.test(this.code.charAt(this.pos + 1))) fail("/");
+    this.pos++;
+    this.hasSlash = true;
+    this.last = "none";
+  }
+  takeOperator() {
+    const operator = this.take(/&&(?!&)|\+\+|--|\*\*?(?!\{)|-(?!>)|[()[\]{},.;:?+|^!=>]/y);
+    if (operator === null || operator === "?" && this.last === "none") fail(operator ?? this.code[this.pos]);
+    if (operator.startsWith("*") && (this.last === "none" || this.last === "maybe")) fail(operator);
+    if (operator.startsWith("*") && this.last === "variable") {
+      const before = this.code.charAt(this.pos - operator.length - 1);
+      const after = this.code.charAt(this.pos);
+      if (!/[\s\d(=-]/.test(after) && !(after === "$" && /\S/.test(before))) fail(operator);
+    }
+    this.isBehindIndex = operator === "]" || operator === "}";
+    if (operator === ")" || operator === "]") this.last = "value";
+    else if (operator === "}" || (operator === "++" || operator === "--") && this.last !== "none") this.last = "maybe";
+    else this.last = "none";
+    if (operator === ";") {
+      this.atStatementStart = true;
+      this.hasSlash = false;
+    }
+  }
+};
+function checkPerl(code) {
+  new PerlChecker(code).check();
+}
+
+// src/script-names.ts
+function findUnknownName(code, language) {
+  try {
+    if (code.includes("\0")) fail("null character");
+    if (language === "python") checkPython(code);
+    else if (language === "typescript") checkJavaScript(code);
+    else checkPerl(code);
+    return null;
+  } catch (err) {
+    if (err instanceof UnknownName) return err.message;
+    throw err;
+  }
+}
+var PY_ATTRIBUTES = setOf(`
+  Counter DOTALL DictReader I IGNORECASE JSONDecodeError M MULTILINE OrderedDict Path PurePath S SequenceMatcher VERBOSE X absolute abspath accumulate
+  add append argv as_integer_ratio as_posix ascii_letters ascii_lowercase ascii_uppercase b64decode b64encode basename bit_length blake2b blake2s
+  byteorder calcsize capitalize casefold category ceil center chain choice choices comb combinations commonpath compile conjugate copy cos count
+  cpu_count cwd cycle date datetime day days decode dedent defaultdict deque difference digest digits dirname discard dumps e elements encode end
+  endswith environ escape executable exists exit exp expanduser extend factorial fieldnames fill find findall finditer flags floor format fragment
+  fromhex fromisoformat fromtimestamp fsum fullmatch gcd get getcwd getenv getmtime getpid getsize getsizeof glob gmtime group groupby groupdict
+  groups hex hexdigest hexlify home hostname hour hypot imag implementation indent index inf intersection ip_address ip_network is_dir is_file
+  is_integer is_symlink isalnum isalpha isclose isdigit isdir isfile islice islink isoformat isspace issubset issuperset items iterdir join keys lcm
+  line_num linesep listdir ljust load loads localtime log log10 log2 lower lstrip machine major match maxsize md5 mean median micro minor minute mode
+  monotonic month most_common name nan ndiff netloc node normalize normpath now pack parent parents parse parse_qs parse_qsl partition parts path
+  perf_counter permutations pformat pi platform pop port pprint prefix processor prod product pstdev punctuation python_version query quote quote_plus
+  randint random ratio read read_bytes read_text reader readline readlines real realpath reduce relative_to release relpath removeprefix removesuffix
+  repeat resolve reverse rfind rglob rjust rpartition rsplit rstrip sample scandir scheme search second seconds seed sep setdefault sha1 sha224 sha256
+  sha384 sha512 shorten shuffle sin sort span split splitext splitlines sqrt st_mode st_mtime st_size starmap start startswith stat stderr stdev stdin
+  stdout stem strftime strip strptime sub subn suffix suffixes tan time timedelta timestamp timezone title today token_bytes token_hex token_urlsafe
+  total_seconds unescape unhexlify unified_diff uniform union unpack unpack_from unquote unquote_plus update upper urlencode urljoin urlparse
+  urlsafe_b64decode urlsafe_b64encode urlsplit urlunparse utc utcnow uuid1 uuid3 uuid4 uuid5 values variance version version_info walk weekday wrap
+  year zfill zip_longest
+`);
+var PY_MODULES = setOf(`
+  json re math cmath datetime time calendar collections itertools functools statistics string textwrap decimal fractions random secrets hashlib base64
+  binascii uuid urllib.parse html csv pprint struct unicodedata difflib ipaddress colorsys tomllib locale platform pathlib sys os os.path __future__
+`);
+var PY_KEYWORDS = setOf(`
+  False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not
+  or pass raise return try while with yield
+`);
+var PY_CALLS = setOf(`
+  print len str int float bool bytes sorted min max sum abs round range list dict set tuple enumerate zip repr type any all reversed ord hex bin oct
+  isinstance hasattr divmod pow hash format map filter next iter open Path Counter defaultdict OrderedDict deque datetime date timedelta Decimal
+  Fraction
+`);
+var PY_STARTS_PROGRAM = setOf("platform processor uuid1");
+var PY_BANNED = setOf("eval exec compile breakpoint input globals locals vars setattr delattr getattr builtins help memoryview");
+var PY_DUNDERS = setOf("__file__ __name__ __version__ __doc__");
+var PY_PATH_WORDS = setOf("Path PurePath pathlib");
+var PY_READ_MODES = setOf(`'r' 'rb' 'rt' "r" "rb" "rt"`);
+var PY_OPEN_KEYWORDS = setOf("encoding errors newline");
+var PY_STATEMENT_STARTS = ["", "\n", ";", ":"];
+var PythonLexer = class extends Lexer2 {
+  expressions = [];
+  // the code of each f-string expression
+  line = 1;
+  next() {
+    if (this.take(/[ \t\f]+/y) !== null) return;
+    if (this.take(/\r\n|\r|\n/y) !== null) {
+      this.line++;
+      if (this.stack.length === 0) this.push("newline", "\n");
+      return;
+    }
+    const comment = this.take(/#[^\r\n]*/y);
+    if (comment === null) return this.takeToken();
+    if (this.line > 2) return;
+    for (const [cookie, name] of comment.matchAll(/coding[:=][ \t]*([-\w.]*)/g)) {
+      if (!/^utf-?8$/i.test(name)) fail(cookie);
+    }
+  }
+  /** `own` is the quote of the f-string around the code, if any. */
+  takeToken(own) {
+    const prefix = this.take(/(?:[bBuU]|[bB]?[rR]|[rR][bB]|[fFtT][rR]?|[rR][fFtT])?(?=['"])/y);
+    if (prefix !== null) return this.takeString(prefix, own);
+    const name = this.take(WORD);
+    if (name !== null) return this.push("name", name);
+    const number = this.takeNumber();
+    if (number !== null) return this.push("number", number);
+    const bracket = this.take(/[()[\]{}]/y);
+    if (bracket !== null) return this.pushBracket(bracket);
+    this.push("op", this.take(/\.\.\.|[.,:;+\-*/%@&|^~<>=!]/y) ?? fail(this.code[this.pos]));
+  }
+  takeString(prefix, own) {
+    const quote = this.take(/"""|'''|"|'/y) ?? fail("string");
+    const formatted = /[ft]/i.test(prefix);
+    if (own !== void 0) {
+      if (formatted || quote.length > 1 || quote === own) fail("nested string");
+      const text = this.takeQuoted(quote, false);
+      if (text.includes("\\") || text.includes(own)) fail("nested string");
+      this.push("string", prefix + quote + text + quote);
+    } else if (formatted) {
+      this.takeFormatted(quote);
+      this.push("string", 'f""');
+    } else {
+      this.push("string", prefix + quote + this.takeQuoted(quote, quote.length > 1) + quote);
+    }
+  }
+  takeFormatted(quote) {
+    while (!this.code.startsWith(quote, this.pos)) {
+      const char = this.code[this.pos];
+      const next = this.code[this.pos + 1];
+      if (char === void 0 || quote.length === 1 && LINE_ENDS.includes(char)) fail("unterminated string");
+      if (char === "\\") {
+        if (next === "N") fail("\\N");
+        this.pos += next === "{" || next === "}" ? 1 : 2;
+      } else if (char === "{" && next !== "{") {
+        this.pos++;
+        this.takeExpression(quote[0], false);
+      } else if (char === "}" && next !== "}") {
+        fail("}");
+      } else {
+        this.pos += char === "{" || char === "}" ? 2 : 1;
+      }
+    }
+    this.pos += quote.length;
+  }
+  takeExpression(own, inSpec) {
+    const { tokens, stack } = this;
+    this.tokens = [];
+    this.stack = [];
+    for (; ; ) {
+      const char = this.code[this.pos];
+      if (char === void 0 || char === own || "#\\\r\n".includes(char)) fail("f-string expression");
+      if (this.stack.length === 0 && (char === "}" || char === ":")) break;
+      if (this.take(/[ \t]+/y) === null) this.takeToken(own);
+    }
+    this.expressions.push(this.tokens);
+    this.tokens = tokens;
+    this.stack = stack;
+    if (this.code[this.pos++] === ":") this.takeFormatSpec(own, inSpec);
+  }
+  takeFormatSpec(own, inSpec) {
+    for (; ; ) {
+      const char = this.code[this.pos++];
+      if (char === "}") return;
+      if (char === void 0 || char === own || "\\\r\n".includes(char)) fail("format specification");
+      if (char !== "{") continue;
+      if (inSpec) fail("format specification");
+      this.takeExpression(own, true);
+    }
+  }
+};
+function readArguments(tokens) {
+  const result = /* @__PURE__ */ new Map();
+  const stack = [];
+  tokens.forEach(({ kind, text }, i) => {
+    if (kind !== "op") return;
+    const top = stack[stack.length - 1];
+    const argument = () => tokens.slice(top.start, Math.min(i, top.start + 6));
+    if (text in CLOSERS) {
+      stack.push({ open: i, start: i + 1, args: [] });
+    } else if (text === "," && top) {
+      top.args.push(argument());
+      top.start = i + 1;
+    } else if (")]}".includes(text)) {
+      if (top.start < i) top.args.push(argument());
+      result.set(top.open, top.args);
+      stack.pop();
+    }
+  });
+  return result;
+}
+var isKeywordArgument = (arg) => arg[0]?.kind === "name" && textAt(arg, 1) === "=" && textAt(arg, 2) !== "=";
+var isPositional = (arg) => arg.length > 0 && arg[0].text !== "*" && !isKeywordArgument(arg);
+function isReadOnlyOpen(args) {
+  if (!args || args.length === 0 || !isPositional(args[0])) return false;
+  const hasMode = args.length > 1 && args[1].length === 1 && PY_READ_MODES.has(args[1][0].text);
+  return args.slice(hasMode ? 2 : 1).every((arg) => isKeywordArgument(arg) && PY_OPEN_KEYWORDS.has(arg[0].text));
+}
+var PythonChecker = class {
+  constructor(tokens, imported, hasPath, hasSysPath) {
+    this.tokens = tokens;
+    this.imported = imported;
+    this.hasPath = hasPath;
+    this.hasSysPath = hasSysPath;
+    this.args = readArguments(tokens);
+  }
+  args;
+  check() {
+    for (let i = 0; i < this.tokens.length; i++) {
+      const { kind, text } = this.tokens[i];
+      if (kind !== "name") continue;
+      const before = textAt(this.tokens, i - 1);
+      if (before === ".") this.checkAttribute(i, text);
+      else if (text === "import") i = PY_STATEMENT_STARTS.includes(before) ? this.checkImport(i) : fail("import");
+      else if (text === "from" && PY_STATEMENT_STARTS.includes(before)) i = this.checkFromImport(i);
+      else if (text === "case" && PY_STATEMENT_STARTS.includes(before) && !["=", "."].includes(textAt(this.tokens, i + 1))) fail("case");
+      else this.checkName(i, text);
+    }
+  }
+  checkAttribute(i, name) {
+    if (PY_STARTS_PROGRAM.has(name)) {
+      const isSys = textAt(this.tokens, i - 2) === "sys" && textAt(this.tokens, i - 3) !== ".";
+      if (name !== "platform" || !isSys) fail(name);
+    }
+    const args = this.args.get(i + 1);
+    if (name === "copy" && (textAt(this.tokens, i + 1) !== "(" || args?.length !== 0)) fail(name);
+    if (PY_ATTRIBUTES.has(name)) return;
+    const owner = [5, 4, 3, 2].map((back) => textAt(this.tokens, i - back));
+    if (name === "write" && owner[0] !== "." && /^sys \. std(?:out|err)$/.test(owner.slice(1).join(" "))) return;
+    const isText = !this.hasPath && owner[3] !== "os";
+    if (name === "replace" && isText && args?.length === 2 && args.every(isPositional)) return;
+    fail(name);
+  }
+  checkName(i, name) {
+    if (PY_BANNED.has(name) || name.startsWith("_") && !PY_DUNDERS.has(name)) fail(name);
+    const next = textAt(this.tokens, i + 1);
+    if ((name === "os" || name === "sys") && (next !== "." || this.tokens[i + 2]?.kind !== "name")) fail(name);
+    if (name === "sys" && textAt(this.tokens, i + 2) === "path") this.checkSysPath(i);
+    if (name === "platform" && (next !== "." || textAt(this.tokens, i + 2) !== "python_version")) fail(name);
+    if (this.hasSysPath && (name === "print" || name === "len")) {
+      if (next !== "(" || ["def", "class"].includes(textAt(this.tokens, i - 1))) fail(name);
+    }
+    if (name === "open" && (next !== "(" || !isReadOnlyOpen(this.args.get(i + 1)))) fail(name);
+    if (next === "(" && !PY_KEYWORDS.has(name) && !PY_CALLS.has(name) && !this.imported.has(name)) fail(name);
+  }
+  /** After a change of `sys.path`, a listed module name loads a project file, so only reads that keep the list pass. */
+  checkSysPath(i) {
+    const [string, dot, callee, open] = [4, 3, 2, 1].map((back) => this.tokens[i - back]);
+    const isBuiltin = ["print", "len"].includes(callee?.text) && dot?.text !== ".";
+    const isJoin = callee?.text === "join" && dot?.text === "." && string?.kind === "string";
+    if (open?.text !== "(" || textAt(this.tokens, i + 3) !== ")" || !(isBuiltin || isJoin)) fail("sys.path");
+  }
+  checkStatementEnd(i) {
+    const text = textAt(this.tokens, i);
+    return ["", "\n", ";"].includes(text) ? i : fail(text);
+  }
+  /** Reads a dotted module name and returns the index behind it. */
+  checkModule(i) {
+    let module2 = textAt(this.tokens, i);
+    for (i++; textAt(this.tokens, i) === "."; i += 2) module2 += `.${textAt(this.tokens, i + 1)}`;
+    if (!PY_MODULES.has(module2)) fail(module2);
+    return i;
+  }
+  checkImport(i) {
+    do
+      i = this.checkModule(i + 1);
+    while (textAt(this.tokens, i) === ",");
+    return this.checkStatementEnd(i);
+  }
+  checkFromImport(i) {
+    const module2 = textAt(this.tokens, i + 1);
+    i = this.checkModule(i + 1);
+    if (textAt(this.tokens, i) !== "import") fail("from");
+    do {
+      const name = textAt(this.tokens, i + 1);
+      const isListed = module2 === "platform" ? name === "python_version" : PY_CALLS.has(name) || PY_ATTRIBUTES.has(name);
+      const isSysPlatform = module2 === "sys" && name === "platform";
+      const isSysPath = module2 === "sys" && name === "path";
+      if (!isListed || name === "copy" || isSysPath || PY_STARTS_PROGRAM.has(name) && !isSysPlatform) fail(name || "import");
+      this.imported.add(name);
+      i += 2;
+    } while (textAt(this.tokens, i) === ",");
+    return this.checkStatementEnd(i);
+  }
+};
+function checkPython(code) {
+  const lexer = new PythonLexer(code);
+  const sequences = [lexer.run(), ...lexer.expressions];
+  const hasPath = sequences.some((tokens) => tokens.some(({ text }) => PY_PATH_WORDS.has(text)));
+  const hasSysPath = sequences.some(
+    (tokens) => tokens.some(({ text }, i) => text === "sys" && textAt(tokens, i + 1) === "." && textAt(tokens, i + 2) === "path")
+  );
+  const imported = /* @__PURE__ */ new Set();
+  for (const tokens of sequences) new PythonChecker(tokens, imported, hasPath, hasSysPath).check();
+}
+var JS_WORDS = setOf(`
+  constructor Function eval mainModule getBuiltinModule binding dlopen _load Reflect globalThis global module WebAssembly __proto__ getPrototypeOf
+  setPrototypeOf getOwnPropertyDescriptor getOwnPropertyDescriptors getOwnPropertyNames setEngine prepareStackTrace getThis getFunction
+`);
+var JS_WORD_PATTERN = new RegExp(`\\b(?:${[...JS_WORDS].join("|")})\\b`);
+var JS_BANNED = setOf(`
+  this arguments root self window Bun Deno async_hooks cluster dgram diagnostics_channel dns domain http http2 https inspector net perf_hooks repl
+  sqlite sys tls trace_events v8 vm wasi worker_threads
+`);
+var JS_BANNED_ATTRIBUTES = setOf("cluster inspector repl sqlite trace_events v8 vm wasi worker_threads");
+var JS_MODULES = setOf("path url util os assert crypto fs buffer events querystring string_decoder");
+var JS_OPERATOR_WORDS = setOf("return typeof instanceof in new delete throw case do else");
+var JS_AMBIGUOUS_WORDS = setOf("of yield await default extends break continue debugger");
+var JS_CALL_KEYWORDS = setOf("if for while switch catch function super of yield await return typeof instanceof in new delete void throw case do else");
+var JS_CALLS = setOf(`
+  String Number Boolean BigInt parseInt parseFloat isNaN isFinite Array Object Date Symbol Map Set require encodeURIComponent decodeURIComponent
+  encodeURI decodeURI
+`);
+var JS_FS = setOf("readFileSync readFile existsSync statSync lstatSync readdirSync realpathSync");
+var JS_FS_PROMISES = setOf("readFile stat lstat readdir realpath access");
+var JS_FS_READS = setOf("readFileSync readFile");
+var JS_CALLBACK = /^(?:[\w$]+|\( (?:[\w$]+ (?:, [\w$]+ )?)?\)) =>/;
+var JS_PROCESS = setOf("version versions argv env cwd platform arch memoryUsage uptime pid hrtime");
+var JS_IMPORT_CLAUSE = /^(?:[\w$]+|(?:[\w$]+ , )?(?:\* as [\w$]+|\{(?: [\w$]+(?: as [\w$]+)? ,)*(?: [\w$]+(?: as [\w$]+)?)? \}))$/;
+var isAttribute = (tokens, i) => [".", "?."].includes(textAt(tokens, i - 1));
+function isReadOnlyFsCall(args, takesCallback) {
+  if (!args || args.length === 0 || args.some((arg) => textAt(arg, 0) === "...")) return false;
+  if (args.length === 1) return true;
+  const second = args[1];
+  if (second.length === 1 && second[0].kind === "string") return args.length <= (takesCallback ? 3 : 2);
+  return takesCallback && args.length === 2 && JS_CALLBACK.test(second.map(({ text }) => text).join(" "));
+}
+function endsValue(tokens, i) {
+  let last = i;
+  while (textAt(tokens, last) === "!") last--;
+  if (last !== i) return endsValue(tokens, last) === "no" ? "no" : "maybe";
+  const token = tokens[i];
+  if (!token) return "no";
+  if (token.kind === "name") {
+    if (isAttribute(tokens, i)) return "yes";
+    if (token.text === "void") return i === 0 || textAt(tokens, i - 1) === ";" ? "no" : "maybe";
+    if (JS_OPERATOR_WORDS.has(token.text)) return "no";
+    return JS_AMBIGUOUS_WORDS.has(token.text) ? "maybe" : "yes";
+  }
+  if (token.kind !== "op") return "yes";
+  if (token.text === ")") {
+    const callee = (token.open ?? 0) - 1;
+    const isName = tokens[callee]?.kind === "name";
+    return isName && (isAttribute(tokens, callee) || JS_CALLS.has(tokens[callee].text)) ? "yes" : "maybe";
+  }
+  return ["]", "}", "++", "--", ">"].includes(token.text) ? "maybe" : "no";
+}
+var JavaScriptLexer = class extends Lexer2 {
+  newline = false;
+  marks = null;
+  noRegexBefore = 0;
+  push(kind, text) {
+    this.tokens.push({ kind, text, newline: this.newline });
+    this.newline = false;
+  }
+  next() {
+    if (this.take(/[ \t\v\f]+/y) !== null || this.take(/\/\/[^\n\r\u2028\u2029]*/y) !== null) return;
+    if (this.take(/[\r\n]+/y) !== null) {
+      this.newline = true;
+      return;
+    }
+    if (this.code.startsWith("/*", this.pos)) return this.skipBlockComment();
+    const char = this.code[this.pos];
+    if (char === "/") return this.takeSlash();
+    if (char === "<") return this.takeLess();
+    if (char === '"' || char === "'") return this.takeString(char);
+    if (char === "`") {
+      this.pos++;
+      this.push("template", "`");
+      return this.takeTemplateText();
+    }
+    const name = this.take(/[A-Za-z_$][\w$]*/y);
+    if (name !== null) return this.push("name", name);
+    const number = this.takeNumber();
+    if (number !== null) return this.push("number", number);
+    this.takeOperator();
+  }
+  takeOperator() {
+    if (this.code.startsWith("-->", this.pos)) fail("-->");
+    const bracket = this.take(/[()[\]{}]/y);
+    if (bracket === null) {
+      const operator = this.take(/=>|\+\+|--|\?\.(?!\d)|\.\.\.|[.,;:?+\-*%&|^~!=>]/y);
+      return this.push("op", operator ?? fail(this.code[this.pos]));
+    }
+    this.pushBracket(bracket);
+    const { open } = this.tokens[this.tokens.length - 1];
+    if (open !== void 0 && textAt(this.tokens, open) === "${") this.takeTemplateText();
+  }
+  skipBlockComment() {
+    const end = this.code.indexOf("*/", this.pos + 2);
+    if (end < 0) fail("unterminated comment");
+    if (/[\n\r\u2028\u2029]/.test(this.code.slice(this.pos, end))) this.newline = true;
+    this.pos = end + 2;
+  }
+  checkEscapes(text) {
+    for (const [escape, char] of text.matchAll(/\\([\s\S])/g)) {
+      if (/[\w\n\r\u2028\u2029]/.test(char) && !"nrtbfv".includes(char)) fail(escape);
+    }
+  }
+  takeString(quote) {
+    this.pos++;
+    const text = this.takeQuoted(quote, false);
+    this.checkEscapes(text);
+    this.push("string", quote + text + quote);
+  }
+  /** Reads template text to the closing backtick or to the next expression. */
+  takeTemplateText() {
+    const start = this.pos;
+    for (; ; ) {
+      const char = this.code[this.pos];
+      if (char === void 0) fail("unterminated template");
+      if (char === "`" || this.code.startsWith("${", this.pos)) break;
+      this.pos += char === "\\" ? 2 : 1;
+    }
+    this.checkEscapes(this.code.slice(start, this.pos));
+    if (this.take(/`/y) !== null) return this.push("template", "`end");
+    this.pos += 2;
+    this.pushBracket("${");
+  }
+  valueBefore() {
+    const value = endsValue(this.tokens, this.tokens.length - 1);
+    return value === "yes" && this.newline ? "maybe" : value;
+  }
+  takeLess() {
+    const value = this.valueBefore();
+    const last = this.tokens.length - 1;
+    const before = textAt(this.tokens, last);
+    if (before === ">" || before === "void" && !isAttribute(this.tokens, last)) fail("<");
+    if (value === "no" || this.code.startsWith("<!--", this.pos)) fail("<");
+    const operator = this.take(value === "yes" ? /<<?/y : /<<?(?==?\s*[\d(])/y);
+    this.push("op", operator ?? fail("<"));
+  }
+  takeSlash() {
+    const value = this.valueBefore();
+    if (value === "no") return this.takeRegex();
+    if (value === "maybe") {
+      const { end, quote, slash, bracket, endsWithSlash } = this.readLineMarks();
+      if (quote > this.pos || slash > this.pos && (bracket > this.pos || endsWithSlash)) fail("/");
+      this.noRegexBefore = end;
+    }
+    this.pos++;
+    this.push("op", "/");
+  }
+  readLineMarks() {
+    if (this.marks && this.marks.end > this.pos) return this.marks;
+    const start = this.pos;
+    const [text] = this.code.slice(start).split(/[\r\n]/, 1);
+    const lastOf = (regex) => [...text.matchAll(regex)].reduce((_, match) => start + match.index, -1);
+    this.marks = {
+      end: start + text.length,
+      quote: lastOf(/['"`]|\/(?=[*/])/g),
+      slash: lastOf(/\//g),
+      bracket: lastOf(/[[\]{}]/g),
+      endsWithSlash: text.trimEnd().endsWith("/")
+    };
+    return this.marks;
+  }
+  takeRegex() {
+    if (this.pos < this.noRegexBefore) fail("/");
+    let inClass = false;
+    for (this.pos++; ; this.pos++) {
+      const char = this.code[this.pos];
+      if (char === void 0 || LINE_ENDS.includes(char)) fail("unterminated regex");
+      if (char === "/" && !inClass) break;
+      if (char === "[") inClass = true;
+      else if (char === "]") inClass = false;
+      else if (char === "\\" && !LINE_ENDS.includes(this.code.charAt(this.pos + 1))) this.pos++;
+    }
+    this.pos++;
+    this.take(/[\w$]*/y);
+    this.push("regex", "/regex/");
+  }
+};
+var JavaScriptChecker = class {
+  constructor(tokens) {
+    this.tokens = tokens;
+    this.args = readArguments(tokens);
+  }
+  args;
+  check() {
+    for (let i = 0; i < this.tokens.length; i++) {
+      const { kind, text } = this.tokens[i];
+      if (kind === "name") i = this.checkName(i, text);
+      else if (text === "(") this.checkCall(i);
+      else if (text === "[") this.checkIndex(i);
+      else if (text === "]") this.checkComputedKey(i);
+      else if (text === "`" && this.isBehindValue(i)) fail("tagged template");
+    }
+  }
+  at(i) {
+    return textAt(this.tokens, i);
+  }
+  isBehindValue(i) {
+    return this.at(i - 1) === "?." || endsValue(this.tokens, i - 1) !== "no";
+  }
+  checkCall(i) {
+    const before = this.tokens[i - 1];
+    if (before?.kind === "name") {
+      const { text } = before;
+      if (!isAttribute(this.tokens, i - 1) && !JS_CALL_KEYWORDS.has(text) && !JS_CALLS.has(text)) fail(text);
+    } else if (this.isBehindValue(i)) {
+      fail(`${before?.text}(`);
+    }
+  }
+  startsArray(i) {
+    if (!this.isBehindValue(i)) return true;
+    if (this.tokens[i - 1].kind !== "name" || isAttribute(this.tokens, i - 1)) return false;
+    const word = this.at(i - 1);
+    if (word === "of") return !this.tokens[i - 1].newline && endsValue(this.tokens, i - 2) === "yes";
+    return ["const", "let", "var"].includes(word);
+  }
+  checkIndex(i) {
+    if (this.startsArray(i)) return;
+    const key = this.tokens[i + 1];
+    if (this.at(i + 2) === "]") {
+      if (key.kind === "number") return;
+      const text = key.text.slice(1, -1);
+      const isPlain = key.kind === "string" && !text.includes("\\");
+      const isBanned = JS_WORDS.has(text) || JS_BANNED_ATTRIBUTES.has(text) || ["require", "process", "fs"].includes(text);
+      if (isPlain && !isBanned) return;
+    }
+    fail(`${this.at(i - 1)}[`);
+  }
+  checkComputedKey(i) {
+    const open = this.tokens[i].open ?? 0;
+    if (this.at(i + 1) === ":" && ["{", ","].includes(this.at(open - 1))) fail("computed key");
+  }
+  /** Returns the index of the last token that it read. */
+  checkName(i, name) {
+    if (name === "require") this.checkRequire(i);
+    else if (name === "fs") this.checkFs(i);
+    else if (name === "process") this.checkProcess(i);
+    else if (!isAttribute(this.tokens, i)) {
+      if (JS_BANNED.has(name)) fail(name);
+      const isBinding = /^(?:[[{]|(?!(?:in|of|instanceof)$)[A-Za-z_$][\w$]*)$/.test(this.at(i + 1));
+      if (name === "let" && !isBinding) fail(name);
+      if (name === "import") return this.checkImport(i);
+      if (name === "from" && this.tokens[i + 1]?.kind === "string" && this.readModule(i + 1) === "fs") fail("fs");
+    } else if (JS_BANNED_ATTRIBUTES.has(name)) fail(name);
+    return i;
+  }
+  readModule(i) {
+    const text = this.tokens[i]?.kind === "string" ? this.at(i).slice(1, -1) : fail("import");
+    const module2 = text.replace(/^node:/, "");
+    return JS_MODULES.has(module2) ? module2 : fail(text);
+  }
+  checkImport(i) {
+    const clause = [];
+    for (i++; this.tokens[i] && this.tokens[i].kind !== "string"; i++) {
+      if (["from", ";", "("].includes(this.at(i))) break;
+      clause.push(this.at(i));
+    }
+    const binding = clause.join(" ");
+    if (clause.length > 0 && (this.at(i++) !== "from" || !JS_IMPORT_CLAUSE.test(binding))) fail("import");
+    const module2 = this.readModule(i);
+    if (module2 === "fs" && !["", "fs", "* as fs"].includes(binding)) fail("fs");
+    const next = this.tokens[i + 1];
+    if (next && next.text !== ";" && !next.newline) fail("import");
+    return i;
+  }
+  checkRequire(i) {
+    const isCall = this.at(i + 1) === "(" && this.tokens[i + 2]?.kind === "string" && this.at(i + 3) === ")";
+    if (!isCall || isAttribute(this.tokens, i)) fail("require");
+    if (/^['"]\.\.?\/[^\\]*\.json['"]$/.test(this.at(i + 2))) return;
+    if (this.readModule(i + 2) !== "fs" || this.isFsMember(i + 3)) return;
+    const next = this.tokens[i + 4];
+    const isEnd = !next || next.text === ";" || next.text === "," || next.newline && next.kind === "name";
+    if (!isEnd || !this.isFsBinding(i - 2)) fail("fs");
+  }
+  /** `const fs = require('fs')`, where token `i` is the name `fs`. */
+  isFsBinding(i) {
+    const words = [-1, 0, 1, 2, 3].map((offset) => this.at(i + offset)).join(" ");
+    return words === "const fs = require (" && /^['"](?:node:)?fs['"]$/.test(this.at(i + 4));
+  }
+  /** Token `i` is the fs module: tells if a listed member follows. A read must be a call that cannot write. */
+  isFsMember(i) {
+    const isPromise = this.at(i + 2) === "promises";
+    const member = isPromise ? i + 4 : i + 2;
+    const name = this.at(member);
+    if (this.at(i + 1) !== "." || this.at(member - 1) !== ".") return false;
+    if (!(isPromise ? JS_FS_PROMISES : JS_FS).has(name)) return false;
+    if (!JS_FS_READS.has(name)) return true;
+    const takesCallback = name === "readFile" && !isPromise;
+    return this.at(member + 1) === "(" && isReadOnlyFsCall(this.args.get(member + 1), takesCallback);
+  }
+  checkFs(i) {
+    if (isAttribute(this.tokens, i) || !(this.isFsMember(i) || this.isFsBinding(i))) fail("fs");
+  }
+  checkProcess(i) {
+    const member = this.at(i + 2);
+    const isWrite = /^std(?:out|err)$/.test(member) && this.at(i + 3) === "." && this.at(i + 4) === "write";
+    const isKnown = this.at(i + 1) === "." && (JS_PROCESS.has(member) || isWrite);
+    if (isAttribute(this.tokens, i) || !isKnown) fail("process");
+  }
+};
+function checkJavaScript(code) {
+  const word = JS_WORD_PATTERN.exec(code);
+  if (word) fail(word[0]);
+  new JavaScriptChecker(new JavaScriptLexer(code).run()).check();
+}
+
+// src/script-scanner.ts
+var PYTHON_PATTERNS = [
+  // Dangerous
+  { regex: /\bos\.system\s*\(/, level: "dangerous", reason: "os.system() executes shell commands" },
+  { regex: /\bos\.popen\s*\(/, level: "dangerous", reason: "os.popen() executes shell commands" },
+  { regex: /\bos\.exec[a-z]*\s*\(/, level: "dangerous", reason: "os.exec*() replaces the process" },
+  { regex: /\bsubprocess\b/, level: "dangerous", reason: "subprocess can execute shell commands" },
+  { regex: /\bshutil\.rmtree\s*\(/, level: "dangerous", reason: "shutil.rmtree() deletes directory trees" },
+  { regex: /\b__import__\s*\(/, level: "dangerous", reason: "__import__() loads arbitrary modules" },
+  { regex: /(?<!\.\s*)(?<!\w)\bexec\s*\(/, level: "dangerous", reason: "exec() executes arbitrary code" },
+  { regex: /(?<!\.\s*)(?<!\w)\beval\s*\(/, level: "dangerous", reason: "eval() evaluates arbitrary expressions" },
+  { regex: /(?<!re\.)(?<!\w)\bcompile\s*\(/, level: "dangerous", reason: "compile() compiles arbitrary code" },
+  { regex: /\bctypes\b/, level: "dangerous", reason: "ctypes allows calling C functions directly" },
+  { regex: /\bpickle\.loads?\s*\(/, level: "dangerous", reason: "pickle deserialization can execute arbitrary code" },
+  { regex: /\bpickle\.Unpickler\b/, level: "dangerous", reason: "pickle deserialization can execute arbitrary code" },
+  { regex: /\bimportlib\b/, level: "dangerous", reason: "importlib loads arbitrary modules" },
+  // Cautious
+  { regex: /\bopen\s*\((?:(?!\bopen\s*\()[^)])*['"][wax]/, level: "cautious", reason: "opens file for writing" },
+  // The gap is optional because the last head may share its dot with the tail: Path(a); Path.write_text(p, s)
+  { regex: /\bPath\s*(?:[\.(](?:(?!\bPath\s*[\.(]).)*)?\.write_text\s*\(/, level: "cautious", reason: "writes to file via Path" },
+  { regex: /\bPath\s*(?:[\.(](?:(?!\bPath\s*[\.(]).)*)?\.write_bytes\s*\(/, level: "cautious", reason: "writes to file via Path" },
+  { regex: /\bsocket\b/, level: "cautious", reason: "uses network sockets" },
+  { regex: /\brequests\.(post|put|delete)\s*\(/, level: "cautious", reason: "makes mutating HTTP request" },
+  { regex: /\burllib\.request\b/, level: "cautious", reason: "makes HTTP requests" },
+  { regex: /\bos\.(remove|unlink|rmdir|rename)\s*\(/, level: "cautious", reason: "modifies filesystem" },
+  { regex: /\.unlink\s*\(/, level: "cautious", reason: "deletes a file" },
+  { regex: /\.rmdir\s*\(/, level: "cautious", reason: "removes a directory" },
+  { regex: /\bos\.replace\s*\(/, level: "cautious", reason: "renames/overwrites a file" },
+  { regex: /\bshutil\.move\s*\(/, level: "cautious", reason: "moves a file" }
+];
+var TYPESCRIPT_PATTERNS = [
+  // Dangerous
+  { regex: /\bchild_process\b/, level: "dangerous", reason: "child_process can execute shell commands" },
+  { regex: /\bexecSync\s*\(/, level: "dangerous", reason: "execSync() executes shell commands" },
+  { regex: /\bspawnSync\s*\(/, level: "dangerous", reason: "spawnSync() executes shell commands" },
+  { regex: /\.spawn\s*\(/, level: "dangerous", reason: ".spawn() executes shell commands" },
+  { regex: /\bfs\.rmSync\s*\([^)]*recursive/, level: "dangerous", reason: "fs.rmSync with recursive deletes directory trees" },
+  { regex: /\bfs\.rmdirSync\s*\([^)]*recursive/, level: "dangerous", reason: "fs.rmdirSync with recursive deletes directory trees" },
+  { regex: /(?<!\.\s*)(?<!\w)\beval\s*\(/, level: "dangerous", reason: "eval() executes arbitrary code" },
+  { regex: /\bnew\s+Function\s*\(/, level: "dangerous", reason: "new Function() compiles arbitrary code" },
+  { regex: /\bprocess\.exit\s*\(/, level: "dangerous", reason: "process.exit() terminates the process" },
+  { regex: /\brimraf\b/, level: "dangerous", reason: "rimraf deletes directory trees" },
+  // Cautious — match both `fs.writeFileSync(` and chained `require('fs').writeFileSync(`
+  { regex: /\.writeFileSync\s*\(/, level: "cautious", reason: "writes to file" },
+  { regex: /\.writeFile\s*\(/, level: "cautious", reason: "writes to file" },
+  { regex: /\.appendFile(Sync)?\s*\(/, level: "cautious", reason: "appends to file" },
+  { regex: /\.createWriteStream\s*\(/, level: "cautious", reason: "opens write stream" },
+  { regex: /\.unlinkSync\s*\(/, level: "cautious", reason: "deletes file" },
+  { regex: /\.unlink\s*\(/, level: "cautious", reason: "deletes file" },
+  { regex: /\.renameSync\s*\(/, level: "cautious", reason: "renames/moves file" },
+  { regex: /\bfetch\s*\((?:(?!\bfetch\s*\()[^)])*method\s*:\s*['"]?(POST|PUT|DELETE)/i, level: "cautious", reason: "makes mutating HTTP request" },
+  { regex: /\bfetch\s*\(/, level: "cautious", reason: "makes HTTP request" },
+  { regex: /\bhttps?\.request\s*\(/, level: "cautious", reason: "makes HTTP request" },
+  { regex: /\bnet\.(?:connect|createConnection)\s*\(/, level: "cautious", reason: "opens network connection" },
+  { regex: /\.rmSync\s*\(/, level: "cautious", reason: "deletes file/directory" },
+  { regex: /\.rmdirSync\s*\(/, level: "cautious", reason: "removes directory" },
+  { regex: /\.rmdir\s*\(/, level: "cautious", reason: "removes directory" },
+  { regex: /\.rm\s*\(/, level: "cautious", reason: "deletes file/directory" }
+];
+var PERL_PATTERNS = [
+  // Dangerous
+  { regex: /\bsystem\s*\(/, level: "dangerous", reason: "system() executes shell commands" },
+  { regex: /\bexec\s*\(/, level: "dangerous", reason: "exec() replaces the process with a shell command" },
+  { regex: /`[^`]+`/, level: "dangerous", reason: "backtick execution runs shell commands" },
+  { regex: /\bqx\s*[{(]/, level: "dangerous", reason: "qx{} executes shell commands" },
+  { regex: /\bunlink\b/, level: "dangerous", reason: "unlink deletes files" },
+  { regex: /\beval\s+"/, level: "dangerous", reason: 'eval "" executes arbitrary code (string eval)' },
+  { regex: /\brequire\s+\$/, level: "dangerous", reason: "require with variable loads arbitrary modules" },
+  // Cautious
+  { regex: /\bopen\s*\((?:(?!\bopen\s*\()[^)])*>/, level: "cautious", reason: "opens file for writing" },
+  { regex: /\bsocket\b/i, level: "cautious", reason: "uses network sockets" },
+  { regex: /\bIO::Socket\b/, level: "cautious", reason: "uses network sockets" },
+  { regex: /\bLWP::UserAgent\b/, level: "cautious", reason: "makes HTTP requests" },
+  { regex: /\bHTTP::Request\b/, level: "cautious", reason: "makes HTTP requests" },
+  { regex: /\brename\s*\(/, level: "cautious", reason: "renames files" },
+  { regex: /\brmdir\s*\(/, level: "cautious", reason: "removes directories" },
+  { regex: /\bFile::Path::remove_tree\b/, level: "cautious", reason: "removes directory trees" }
+];
+var RUBY_PATTERNS = [
+  // Dangerous
+  { regex: /`[^`]+`/, level: "dangerous", reason: "backtick execution runs shell commands" },
+  { regex: /%x[(\{[]/, level: "dangerous", reason: "%x{} executes shell commands" },
+  { regex: /\bsystem\s*\(/, level: "dangerous", reason: "system() executes shell commands" },
+  { regex: /\bexec\s*\(/, level: "dangerous", reason: "exec() replaces the process with a shell command" },
+  { regex: /\bIO\.popen\b/, level: "dangerous", reason: "IO.popen executes shell commands" },
+  { regex: /\bKernel\./, level: "dangerous", reason: "Kernel methods can execute shell commands" },
+  { regex: /\bspawn\s*\(/, level: "dangerous", reason: "spawn() executes shell commands" },
+  // Cautious
+  { regex: /\bFile\.open\s*\((?:(?!\bFile\.open\s*\()[^)])*['"][wax+]/, level: "cautious", reason: "opens file for writing" },
+  { regex: /\bFile\.write\b/, level: "cautious", reason: "writes to file" },
+  { regex: /\bopen-uri\b/, level: "cautious", reason: "makes HTTP requests" },
+  { regex: /\bNet::HTTP\b/, level: "cautious", reason: "makes HTTP requests" }
+];
+var PHP_PATTERNS = [
+  // Dangerous
+  { regex: /`[^`]+`/, level: "dangerous", reason: "backtick execution runs shell commands" },
+  { regex: /\bshell_exec\b/, level: "dangerous", reason: "shell_exec() executes shell commands" },
+  { regex: /\b(?:system|passthru|popen|proc_open)\s*\(/, level: "dangerous", reason: "executes shell commands" },
+  { regex: /\bexec\s*\(/, level: "dangerous", reason: "exec() executes shell commands" },
+  // Cautious
+  { regex: /\bfile_put_contents\b/, level: "cautious", reason: "writes to file" },
+  { regex: /\bfwrite\b/, level: "cautious", reason: "writes to file" },
+  { regex: /\bfopen\s*\((?:(?!\bfopen\s*\()[^)])*['"][wax+]/, level: "cautious", reason: "opens file for writing" },
+  { regex: /\bcurl_exec\b/, level: "cautious", reason: "makes HTTP requests" },
+  { regex: /\bfsockopen\b/, level: "cautious", reason: "opens network connection" }
+];
+var PATTERNS_BY_LANGUAGE = {
+  python: PYTHON_PATTERNS,
+  typescript: TYPESCRIPT_PATTERNS,
+  perl: PERL_PATTERNS,
+  ruby: RUBY_PATTERNS,
+  php: PHP_PATTERNS
+};
+var MAX_SCRIPT_SIZE = 1024 * 1024;
+var MAX_SCAN_LENGTH = 32768;
+var PYTHON_EVASION_SIGNALS = [
+  { regex: /\bgetattr\s*\(/, reason: "getattr enables dynamic attribute dispatch" },
+  { regex: /\bchr\s*\(/, reason: "chr()-built strings can hide identifiers" }
+];
+var TYPESCRIPT_EVASION_SIGNALS = [
+  { regex: /\bglobalThis\s*\[/, reason: "globalThis[...] is dynamic global access" },
+  { regex: /\brequire\s*\(\s*(?!['\"`])/, reason: "require() with a variable loads a dynamic module" }
+];
+var PERL_EVASION_SIGNALS = [];
+var RUBY_EVASION_SIGNALS = [];
+var PHP_EVASION_SIGNALS = [];
+var EVASION_SIGNALS_BY_LANGUAGE = {
+  python: PYTHON_EVASION_SIGNALS,
+  typescript: TYPESCRIPT_EVASION_SIGNALS,
+  perl: PERL_EVASION_SIGNALS,
+  ruby: RUBY_EVASION_SIGNALS,
+  php: PHP_EVASION_SIGNALS
+};
+var SAFE_SHAPE_PATTERNS = {
+  python: [
+    /^print\s*\(/,
+    /^\w+\s*=[^()]*$/,
+    // no-call assignment (no parens in RHS)
+    /^(import|from)\s+\w/,
+    /\bjson\.(loads|load|dumps|dump)\s*\(/,
+    /^open\s*\([^,)*]+\)\s*$/,
+    // single-arg open (defaults to read); excludes splat args
+    /^open\s*\([^)]*,\s*['"]r['"]?\s*\)/,
+    // open with explicit read-mode literal; a variable mode stays unknown
+    /\.(read_text|read|readlines)\s*\(/
+  ],
+  typescript: [
+    /^console\.(log|error|warn|info|debug)\s*\(/,
+    /^(const|let|var)\s+\w+(?: *: *[\w.<>[\]|,]+(?: +[\w.<>[\]|,]+)*)? *=[^()]*$/,
+    // no-call assignment, optional type annotation (no parens in RHS); literal spaces only (never \s) around ':' and between type tokens to preserve the pre-00094 whitespace language without adjacent quantifiers matching the same class
+    /^(import|export)\s/,
+    /\bJSON\.(parse|stringify)\s*\(/,
+    /\.(readFileSync|readFile)\s*\(/
+  ],
+  perl: [
+    /^print\b/,
+    /^my\s+[\$@%]\w+\s*=[^()]*$/,
+    /^use\s+\w/
+  ]
+};
+function scanScriptCode(code, language) {
+  if (code.length > MAX_SCAN_LENGTH) {
+    return { verdict: "unknown", reason: "script too large to scan" };
+  }
+  const patterns = PATTERNS_BY_LANGUAGE[language];
+  for (const pattern of patterns) {
+    if (pattern.level === "dangerous" && pattern.regex.test(code)) {
+      return { verdict: "dangerous", reason: pattern.reason };
+    }
+  }
+  for (const pattern of patterns) {
+    if (pattern.level === "cautious" && pattern.regex.test(code)) {
+      return { verdict: "cautious", reason: pattern.reason };
+    }
+  }
+  const evasionSignals = EVASION_SIGNALS_BY_LANGUAGE[language] || [];
+  for (const signal of evasionSignals) {
+    if (signal.regex.test(code)) {
+      return { verdict: "unknown", reason: signal.reason };
+    }
+  }
+  const safePatterns = SAFE_SHAPE_PATTERNS[language];
+  if (safePatterns && safePatterns.length > 0) {
+    const statements = code.split(/\n|;/g).map((s) => s.trim()).filter((s) => s.length > 0 && !s.startsWith("#") && !s.startsWith("//"));
+    if (statements.length > 0 && statements.every((stmt) => safePatterns.some((p) => p.test(stmt)))) {
+      const name = language === "ruby" || language === "php" ? null : findUnknownName(code, language);
+      if (name !== null) return { verdict: "unknown", reason: `unknown name: ${name}` };
+      return { verdict: "safe", reason: "recognized read-only / compute / safe-shape script" };
+    }
+  }
+  return { verdict: "unknown", reason: "no recognized danger or safe-shape pattern" };
+}
+function readScriptFile(filePath, cwd) {
+  const fullPath = (0, import_path10.isAbsolute)(filePath) ? filePath : (0, import_path10.resolve)(cwd, filePath);
+  try {
+    if (filePath.split("/").includes("..")) {
+      const direct = (0, import_path10.isAbsolute)(filePath) ? filePath : `${cwd}/${filePath}`;
+      if (import_fs7.realpathSync.native((0, import_path10.resolve)(cwd, filePath)) !== import_fs7.realpathSync.native(direct)) {
+        return { error: "script path goes through a link" };
+      }
+    }
+    const stat = (0, import_fs7.statSync)(fullPath);
+    if (stat.size > MAX_SCRIPT_SIZE) {
+      return { error: "script too large to scan" };
+    }
+    const content = (0, import_fs7.readFileSync)(fullPath, "utf-8");
+    return { content };
+  } catch (err) {
+    const code = err.code;
+    if (code === "EACCES") return { error: "script not readable (permission denied)" };
+    return { error: "script not found" };
+  }
+}
+
+// src/script-eval.ts
+var MAX_TOTAL_SCAN_LENGTH = 262144;
+var scannedLength = 0;
+function resetScanBudget() {
+  scannedLength = 0;
+}
+function scanWithinBudget(code, language) {
+  if (code.length <= MAX_SCAN_LENGTH) {
+    scannedLength += code.length;
+    if (scannedLength > MAX_TOTAL_SCAN_LENGTH) {
+      return { verdict: "unknown", reason: "too much script text to scan" };
+    }
+  }
+  return scanScriptCode(code, language);
+}
+function userRulesWouldRestrict(cmd, config) {
+  const rule = collectMergedRule(cmd, config);
+  return !!rule && rule.default === "deny";
+}
+function withInlineNudge(reason, inline) {
+  return inline ? `Inline ${inline.lang} is hard to audit. For JSON, prefer \`jq\`. For reuse, save to scripts/*.${inline.ext} and run it. (${reason})` : reason;
+}
+function mapScanResult(cmd, scanResult, matchedRule, config, inline) {
+  if (scanResult.verdict === "dangerous") {
+    const reason = withInlineNudge(`dangerous: ${scanResult.reason}`, inline);
+    return { command: cmd.command, args: cmd.args, decision: "ask", reason, matchedRule };
+  }
+  if (scanResult.verdict === "cautious") {
+    const reason = withInlineNudge(scanResult.reason, inline);
+    return { command: cmd.command, args: cmd.args, decision: "ask", reason, matchedRule };
+  }
+  if (scanResult.verdict === "unknown") {
+    if (userRulesWouldRestrict(cmd, config)) return null;
+    const reason = withInlineNudge(scanResult.reason, inline);
+    return { command: cmd.command, args: cmd.args, decision: "ask", reason, matchedRule };
+  }
+  if (userRulesWouldRestrict(cmd, config)) return null;
+  return { command: cmd.command, args: cmd.args, decision: "allow", reason: "script content is safe", matchedRule };
+}
+function ask(cmd, reason, rule) {
+  return { command: cmd.command, args: cmd.args, decision: "ask", reason, matchedRule: rule };
+}
+function askUnlessStricter(cmd, reason, rule, config) {
+  return rulesAreStricter(cmd, config) ? null : ask(cmd, reason, rule);
+}
+function allowUnlessDenied(cmd, reason, rule, config) {
+  if (userRulesWouldRestrict(cmd, config)) return null;
+  return { command: cmd.command, args: cmd.args, decision: "allow", reason, matchedRule: rule };
+}
+function isMissing(path) {
+  try {
+    (0, import_fs8.statSync)(path);
+    return false;
+  } catch (err) {
+    return err.code === "ENOENT";
+  }
+}
+function readDirs(file, dirs) {
+  if ((0, import_path11.isAbsolute)(file)) return ["/"];
+  const known = (list) => list.filter((d) => d !== null);
+  const must = known(dirs.must);
+  const may = known(dirs.may);
+  if (must.length < dirs.must.length || may.length < dirs.may.length) return null;
+  return [...must, ...may.filter((dir) => !isMissing((0, import_path11.resolve)(dir, file)) || !isMissing(`${dir}/${file}`))];
+}
+function scanScriptFiles(cmd, files, language, rule, config, dirs) {
+  for (const file of files) {
+    const from = readDirs(file, dirs);
+    if (!from) return askUnlessStricter(cmd, "script directory is unknown", rule, config);
+    for (const dir of from) {
+      const fileResult = readScriptFile(file, dir);
+      if ("error" in fileResult) return askUnlessStricter(cmd, fileResult.error, rule, config);
+      const scan = scanWithinBudget(fileResult.content, language);
+      if (scan.verdict !== "safe") return mapScanResult(cmd, scan, rule, config);
+    }
+  }
+  return allowUnlessDenied(cmd, "script content is safe", rule, config);
+}
+function evalHeredocScan(cmd, language, rule, config) {
+  const hd = cmd.heredoc;
+  if (userRulesWouldRestrict(cmd, config)) return null;
+  if (!hd.quotedDelimiter && /[$`]/.test(hd.content)) {
+    return {
+      command: cmd.command,
+      args: cmd.args,
+      decision: "ask",
+      reason: "heredoc body subject to shell expansion",
+      matchedRule: rule
+    };
+  }
+  return mapScanResult(cmd, scanWithinBudget(hd.content, language), rule, config);
+}
+var SAFE_PYTHON_MODULES = /* @__PURE__ */ new Set([
+  "pytest",
+  "unittest",
+  "venv",
+  "pip",
+  "json.tool",
+  "compileall",
+  "py_compile",
+  "black",
+  "ruff",
+  "mypy",
+  "isort",
+  "ensurepip",
+  "zipfile",
+  "site",
+  "dis",
+  "ast",
+  "tokenize",
+  "sysconfig"
+]);
+var PYTHON = {
+  name: "python",
+  language: "python",
+  scriptFile: /\.py$/,
+  codeFlag: "-c",
+  inline: { lang: "Python", ext: "py" }
+};
+var NODE = {
+  name: "node",
+  language: "typescript",
+  scriptFile: /\.(js|mjs|cjs|ts|mts|cts|tsx|jsx)$/,
+  codeFlag: "eval flag",
+  inline: { lang: "JavaScript", ext: "js" }
+};
+var SCRIPT_INTERPRETERS = /* @__PURE__ */ new Map([
+  ["python", PYTHON],
+  ["python3", PYTHON],
+  ["node", NODE],
+  ["tsx", NODE],
+  ["ts-node", NODE],
+  ["perl", { name: "perl", language: "perl", scriptFile: /\.(pl|pm)$/, codeFlag: "-e", inline: { lang: "Perl", ext: "pl" } }],
+  ["ruby", { name: "ruby", language: "ruby", scriptFile: /\.rb$/, codeFlag: "eval flag", inline: { lang: "Ruby", ext: "rb" } }],
+  ["php", { name: "php", language: "php", scriptFile: /\.php$/, codeFlag: "-r", inline: { lang: "PHP", ext: "php" } }]
+]);
+var MAX_INTERPRETER_WORDS = 8;
+function canInputChange(name, words, at, hasReplacement) {
+  const parsed = readInterpreterArgs(name, words.slice(at + 1));
+  if (name === "perl" || parsed.kind === "info" || parsed.kind === "missing") return true;
+  if (parsed.kind !== "run") return false;
+  if (name !== "python" && (parsed.texts.length > 0 || parsed.testMode)) return true;
+  const script = parsed.texts[0] ?? parsed.module ?? parsed.files[0];
+  if (!hasReplacement || script === void 0) return false;
+  const end = words.map((word) => word.endsWith(script)).lastIndexOf(true) + 1;
+  return words.slice(0, end).some((word) => word.includes("{}"));
+}
+function hasOpenScript(words, hasReplacement) {
+  let read = 0;
+  for (let at = 0; at < words.length; at++) {
+    const interpreter = SCRIPT_INTERPRETERS.get(words[at].slice(words[at].lastIndexOf("/") + 1));
+    if (!interpreter) continue;
+    if (++read > MAX_INTERPRETER_WORDS) return true;
+    if (canInputChange(interpreter.name, words, at, hasReplacement)) return true;
+  }
+  return false;
+}
+function tryScriptEval(cmd, config, cwd, dirs = startDirs(cwd)) {
+  const interpreter = SCRIPT_INTERPRETERS.get(cmd.command);
+  if (!interpreter) return null;
+  const { name, language, scriptFile, codeFlag, inline } = interpreter;
+  const rule = `${name}:script`;
+  const parsed = readInterpreterArgs(name, cmd.args);
+  switch (parsed.kind) {
+    case "info":
+      return allowUnlessDenied(cmd, "version/help flag", rule, config);
+    case "unknownFlag":
+      return askUnlessStricter(cmd, `unknown interpreter flag ${parsed.flag}`, rule, config);
+    case "inPlace":
+      return askUnlessStricter(cmd, "Perl `-i` does in-place file edits. Save the script to scripts/*.pl and run it.", rule, config);
+    case "missing":
+      return ask(cmd, parsed.flag === "-m" ? "missing module after -m" : `missing code after ${codeFlag}`, rule);
+    case "badOperand":
+      return askUnlessStricter(cmd, `operand can run a command: ${parsed.operand}`, rule, config);
+    case "testWithoutFile":
+      return askUnlessStricter(cmd, "node --test without a file", rule, config);
+  }
+  const { texts, files, module: module2, testMode } = parsed;
+  if (texts.length > 0) {
+    const scans = texts.map((text) => scanWithinBudget(text, language));
+    return mapScanResult(cmd, scans.find((scan) => scan.verdict !== "safe") ?? scans[0], rule, config, inline);
+  }
+  if (module2 !== void 0) {
+    return SAFE_PYTHON_MODULES.has(module2) ? allowUnlessDenied(cmd, `safe module: ${module2}`, rule, config) : askUnlessStricter(cmd, `unknown module: ${module2}`, rule, config);
+  }
+  if (files.length > 0) {
+    const unscannable = files.find((file) => !scriptFile.test(file));
+    if (unscannable === void 0) return scanScriptFiles(cmd, files, language, rule, config, dirs);
+    return testMode ? askUnlessStricter(cmd, `cannot scan test file: ${unscannable}`, rule, config) : null;
+  }
+  if (cmd.args.length > 0) return null;
+  return cmd.heredoc ? evalHeredocScan(cmd, language, rule, config) : ask(cmd, "opens interactive REPL", rule);
+}
+
 // src/subcommand-runner.ts
 function asParseResult(cmd) {
   return {
@@ -15660,15 +16824,13 @@ function evaluateUvCommand(cmd, config, depth = 0, cwd, pathTampered = false, sc
 var XARGS_SHORT_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set(["E", "I", "L", "n", "P", "s", "S", "d", "a"]);
 var XARGS_SHORT_FLAGS_NO_VALUE = /* @__PURE__ */ new Set(["0", "e", "o", "p", "r", "t", "x"]);
 var XARGS_LONG_FLAGS_WITH_VALUE = /* @__PURE__ */ new Set([
-  "--eof",
-  "--replace",
-  "--max-lines",
   "--max-args",
   "--max-procs",
   "--max-chars",
   "--arg-file",
   "--delimiter"
 ]);
+var XARGS_LONG_FLAGS_OPTIONAL_VALUE = /* @__PURE__ */ new Set(["--eof", "--replace", "--max-lines"]);
 var XARGS_LONG_FLAGS_NO_VALUE = /* @__PURE__ */ new Set([
   "--null",
   "--exit",
@@ -15680,6 +16842,7 @@ var XARGS_LONG_FLAGS_NO_VALUE = /* @__PURE__ */ new Set([
 ]);
 function parseXargsSubcommand(args) {
   let i = 0;
+  let placeholder;
   while (i < args.length) {
     const arg = args[i];
     if (arg === "--") {
@@ -15701,7 +16864,8 @@ function parseXargsSubcommand(args) {
         i += 2;
         continue;
       }
-      if (XARGS_LONG_FLAGS_NO_VALUE.has(longFlag)) {
+      if (XARGS_LONG_FLAGS_NO_VALUE.has(longFlag) || XARGS_LONG_FLAGS_OPTIONAL_VALUE.has(longFlag)) {
+        if (longFlag === "--replace") placeholder = eqIndex === -1 ? "{}" : arg.slice(eqIndex + 1);
         i++;
         continue;
       }
@@ -15709,6 +16873,7 @@ function parseXargsSubcommand(args) {
     }
     const short = arg[1];
     if (XARGS_SHORT_FLAGS_WITH_VALUE.has(short)) {
+      if (short === "I") placeholder = arg.length > 2 ? arg.slice(2) : args[i + 1];
       if (arg.length > 2) {
         i++;
         continue;
@@ -15725,17 +16890,21 @@ function parseXargsSubcommand(args) {
     }
     return { subcommand: null, unresolved: true };
   }
+  if (placeholder === "") return { subcommand: null, unresolved: true };
+  const hasReplacement = placeholder !== void 0;
   if (i >= args.length) {
-    return { unresolved: false, subcommand: makeCommand("echo", []) };
+    return { unresolved: false, subcommand: makeCommand("echo", []), hasReplacement };
   }
+  const words = placeholder === void 0 ? args.slice(i) : args.slice(i).map((word) => word.split(placeholder).join("{}"));
   return {
     unresolved: false,
-    subcommand: makeCommand(args[i], args.slice(i + 1))
+    subcommand: makeCommand(words[0], words.slice(1)),
+    hasReplacement
   };
 }
 function evaluateXargsCommand(cmd, config, depth = 0, cwd, pathTampered = false, scriptDirs = startDirs(cwd)) {
   const { command, args } = cmd;
-  const { subcommand, unresolved } = parseXargsSubcommand(args);
+  const { subcommand, unresolved, hasReplacement = false } = parseXargsSubcommand(args);
   if (unresolved || !subcommand) {
     return {
       command,
@@ -15756,6 +16925,9 @@ function evaluateXargsCommand(cmd, config, depth = 0, cwd, pathTampered = false,
       reason: "xargs subcommand could not be resolved safely",
       matchedRule: "xargs:subcommand"
     }, mark);
+  }
+  if (result.decision === "allow" && hasOpenScript([subcommand.command, ...subcommand.args], hasReplacement)) {
+    return applyMark({ command, args, decision: "ask", reason: "xargs can change the script with its input", matchedRule: "xargs:subcommand" }, mark);
   }
   return applyMark({
     command,
@@ -15931,7 +17103,7 @@ var RUNNER_SPECS = {
 };
 var SYSTEM_DIRS = /* @__PURE__ */ new Set(["/bin", "/usr/bin"]);
 function isBareOrSystemCommand(cmd) {
-  return !cmd.originalPath || SYSTEM_DIRS.has((0, import_path10.dirname)(cmd.originalPath));
+  return !cmd.originalPath || SYSTEM_DIRS.has((0, import_path12.dirname)(cmd.originalPath));
 }
 function isUnwrappableShell(cmd) {
   return SHELL_INTERPRETERS.has(cmd.command) && isBareOrSystemCommand(cmd);
@@ -16529,1141 +17701,6 @@ function tryRemoteExec(cmd, config, depth) {
     return targets.length ? evaluateFlyCommand(cmd, config, targets, depth) : null;
   }
   return null;
-}
-
-// src/script-eval.ts
-var import_fs8 = require("fs");
-var import_path12 = require("path");
-
-// src/script-scanner.ts
-var import_fs7 = require("fs");
-var import_path11 = require("path");
-
-// src/script-lexer.ts
-var setOf = (text) => new Set(text.trim().split(/\s+/));
-var UnknownName = class extends Error {
-};
-function fail(name) {
-  throw new UnknownName(name);
-}
-var NUMBER = /0[xXoObB][\da-fA-F_]+n?|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d[\d_]*)?[jJn]?/y;
-var WORD = /[A-Za-z_]\w*/y;
-var LINE_ENDS = "\n\r\u2028\u2029";
-var CLOSERS = { "(": ")", "[": "]", "{": "}", "${": "}" };
-var textAt = (tokens, i) => tokens[i]?.text ?? "";
-var Lexer2 = class {
-  // indexes of the open brackets
-  constructor(code) {
-    this.code = code;
-  }
-  pos = 0;
-  tokens = [];
-  stack = [];
-  run() {
-    while (this.pos < this.code.length) this.next();
-    if (this.stack.length > 0) fail("open bracket");
-    return this.tokens;
-  }
-  take(regex) {
-    regex.lastIndex = this.pos;
-    const match = regex.exec(this.code);
-    if (!match) return null;
-    this.pos = regex.lastIndex;
-    return match[0];
-  }
-  takeNumber() {
-    const number = this.take(NUMBER);
-    if (number !== null && /[\w$]/.test(this.code.charAt(this.pos))) fail(number + this.code[this.pos]);
-    return number;
-  }
-  push(kind, text) {
-    this.tokens.push({ kind, text });
-  }
-  pushBracket(text) {
-    this.push("op", text);
-    const i = this.tokens.length - 1;
-    if (text in CLOSERS) this.stack.push(i);
-    else if (CLOSERS[textAt(this.tokens, this.stack[this.stack.length - 1])] !== text) fail(text);
-    else this.tokens[i].open = this.stack.pop();
-  }
-  /** Reads to the closing quote and returns the text between the quotes. */
-  takeQuoted(quote, multiline) {
-    const start = this.pos;
-    while (this.pos < this.code.length) {
-      if (this.code.startsWith(quote, this.pos)) {
-        this.pos += quote.length;
-        return this.code.slice(start, this.pos - quote.length);
-      }
-      const char = this.code[this.pos];
-      if (!multiline && LINE_ENDS.includes(char)) break;
-      this.pos += char === "\\" ? 2 : 1;
-    }
-    return fail("unterminated string");
-  }
-};
-
-// src/script-names-perl.ts
-var PERL_WORDS = setOf("print my join uc lc ucfirst lcfirst length sprintf scalar reverse substr abs int");
-var PERL_USE = /use[ \t\r\n]+(?:strict|warnings|utf8|feature|List::Util)(?:[ \t\r\n]+(?:'[\w:.]*'|"[\w:.]*"|qw\([\w \t\r\n]*\)))?[ \t\r\n]*(?=;|$)/y;
-var PERL_SHEBANG = /^#![\w./]*(?:\/env )?perl[\d.]*(?: -w)?[ \t\r]*(?:\n|$)/;
-function checkPerlSigils(text, inRegex) {
-  const variable = /(?:[A-Za-z_]\w*|\d+)(?!\w|\[|\{|->|'|::)/y;
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i];
-    if (char === "\\") {
-      if (text[i + 1] === "c") fail("\\c");
-      i++;
-    } else if (char === "$" || char === "@") {
-      if (inRegex && char === "$" && /^[|)]?$/.test(text.charAt(i + 1))) continue;
-      variable.lastIndex = i + 1;
-      if (!variable.test(text)) fail(text.slice(i, i + 2));
-      i = variable.lastIndex - 1;
-    }
-  }
-}
-var PerlChecker = class extends Lexer2 {
-  atStatementStart = true;
-  hasSlash = false;
-  // a division stands in this statement
-  // What stands before the current character. `maybe`: behind `}`, `++` or `--`.
-  last = "none";
-  isBehindIndex = false;
-  // `]` or `}` is the last token
-  check() {
-    if (this.code.startsWith("#!") && !PERL_SHEBANG.test(this.code)) fail("#!");
-    if (this.code.startsWith("=")) fail("=");
-    this.run();
-  }
-  next() {
-    if (this.take(/[ \t\r\f]+|\n(?!=)/y) !== null) return;
-    if (this.code.startsWith("\n=", this.pos)) fail("=");
-    if (this.hasSlash && this.code[this.pos] === "#") fail("#");
-    if (this.take(/#[^\n]*/y) !== null) return;
-    if (this.atStatementStart && (this.take(PERL_USE) !== null || this.takePrintIf())) return;
-    this.atStatementStart = false;
-    this.takeCode();
-  }
-  takePrintIf() {
-    if (this.take(/print[ \t]+if[ \t]*\//y) === null) return false;
-    const regex = this.takeQuoted("/", false);
-    if (/\(\?[?p]?\{|\(\*/.test(regex)) fail("code in a regex");
-    checkPerlSigils(regex, true);
-    if (this.take(/[msixpodualngc]*[ \t\r\n]*(?=;|$)/y) === null) fail("if");
-    return true;
-  }
-  takeCode() {
-    const char = this.code[this.pos];
-    if (this.isBehindIndex && "[{(".includes(char)) fail(char);
-    this.isBehindIndex = false;
-    if (char === '"' || char === "'") return this.takeString(char);
-    if (char === "$" || char === "@") return this.takeVariable();
-    if (char === "%") return this.takePercent();
-    if (char === "/") return this.takeSlash();
-    const word = this.take(WORD);
-    if (word !== null) {
-      if (!PERL_WORDS.has(word) || this.code[this.pos] === "'") fail(word);
-      this.last = "none";
-      return;
-    }
-    if (this.takeNumber() === null) return this.takeOperator();
-    this.last = "value";
-  }
-  takeString(quote) {
-    if (this.hasSlash) fail("/");
-    this.pos++;
-    const text = this.takeQuoted(quote, true);
-    if (quote === '"') checkPerlSigils(text, false);
-    this.last = "value";
-  }
-  takeVariable() {
-    if (this.take(/[$@](?!ARGV\b)(?:[A-Za-z_]\w*|\d+)(?!\w|'|::)/y) === null) fail(this.code.slice(this.pos, this.pos + 2));
-    this.last = "variable";
-  }
-  takePercent() {
-    const isHash = this.last === "none";
-    if (this.take(isHash ? /%(?!ARGV\b)[A-Za-z_]\w*(?!\w|'|::)/y : /%(?=[ \d])/y) === null) fail("%");
-    this.last = isHash ? "variable" : "none";
-  }
-  takeSlash() {
-    if (this.last === "none" || this.last === "maybe" || this.hasSlash) fail("/");
-    if (this.last === "variable" && !/[ \t]/.test(this.code.charAt(this.pos + 1))) fail("/");
-    this.pos++;
-    this.hasSlash = true;
-    this.last = "none";
-  }
-  takeOperator() {
-    const operator = this.take(/&&(?!&)|\+\+|--|\*\*?(?!\{)|-(?!>)|[()[\]{},.;:?+|^!=>]/y);
-    if (operator === null || operator === "?" && this.last === "none") fail(operator ?? this.code[this.pos]);
-    if (operator.startsWith("*") && (this.last === "none" || this.last === "maybe")) fail(operator);
-    this.isBehindIndex = operator === "]" || operator === "}";
-    if (operator === ")" || operator === "]") this.last = "value";
-    else if (operator === "}" || (operator === "++" || operator === "--") && this.last !== "none") this.last = "maybe";
-    else this.last = "none";
-    if (operator === ";") {
-      this.atStatementStart = true;
-      this.hasSlash = false;
-    }
-  }
-};
-function checkPerl(code) {
-  new PerlChecker(code).check();
-}
-
-// src/script-names.ts
-function findUnknownName(code, language) {
-  try {
-    if (code.includes("\0")) fail("null character");
-    if (language === "python") checkPython(code);
-    else if (language === "typescript") checkJavaScript(code);
-    else checkPerl(code);
-    return null;
-  } catch (err) {
-    if (err instanceof UnknownName) return err.message;
-    throw err;
-  }
-}
-var PY_ATTRIBUTES = setOf(`
-  Counter DOTALL DictReader I IGNORECASE JSONDecodeError M MULTILINE OrderedDict Path PurePath S SequenceMatcher VERBOSE X absolute abspath accumulate
-  add append argv as_integer_ratio as_posix ascii_letters ascii_lowercase ascii_uppercase b64decode b64encode basename bit_length blake2b blake2s
-  byteorder calcsize capitalize casefold category ceil center chain choice choices comb combinations commonpath compile conjugate copy cos count
-  cpu_count cwd cycle date datetime day days decode dedent defaultdict deque difference digest digits dirname discard dumps e elements encode end
-  endswith environ escape executable exists exit exp expanduser extend factorial fieldnames fill find findall finditer flags floor format fragment
-  fromhex fromisoformat fromtimestamp fsum fullmatch gcd get getcwd getenv getmtime getpid getsize getsizeof glob gmtime group groupby groupdict
-  groups hex hexdigest hexlify home hostname hour hypot imag implementation indent index inf intersection ip_address ip_network is_dir is_file
-  is_integer is_symlink isalnum isalpha isclose isdigit isdir isfile islice islink isoformat isspace issubset issuperset items iterdir join keys lcm
-  line_num linesep listdir ljust load loads localtime log log10 log2 lower lstrip machine major match maxsize md5 mean median micro minor minute mode
-  monotonic month most_common name nan ndiff netloc node normalize normpath now pack parent parents parse parse_qs parse_qsl partition parts path
-  perf_counter permutations pformat pi platform pop port pprint prefix processor prod product pstdev punctuation python_version query quote quote_plus
-  randint random ratio read read_bytes read_text reader readline readlines real realpath reduce relative_to release relpath removeprefix removesuffix
-  repeat resolve reverse rfind rglob rjust rpartition rsplit rstrip sample scandir scheme search second seconds seed sep setdefault sha1 sha224 sha256
-  sha384 sha512 shorten shuffle sin sort span split splitext splitlines sqrt st_mode st_mtime st_size starmap start startswith stat stderr stdev stdin
-  stdout stem strftime strip strptime sub subn suffix suffixes tan time timedelta timestamp timezone title today token_bytes token_hex token_urlsafe
-  total_seconds unescape unhexlify unified_diff uniform union unpack unpack_from unquote unquote_plus update upper urlencode urljoin urlparse
-  urlsafe_b64decode urlsafe_b64encode urlsplit urlunparse utc utcnow uuid1 uuid3 uuid4 uuid5 values variance version version_info walk weekday wrap
-  year zfill zip_longest
-`);
-var PY_MODULES = setOf(`
-  json re math cmath datetime time calendar collections itertools functools statistics string textwrap decimal fractions random secrets hashlib base64
-  binascii uuid urllib.parse html csv pprint struct unicodedata difflib ipaddress colorsys tomllib locale platform pathlib sys os os.path __future__
-`);
-var PY_KEYWORDS = setOf(`
-  False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not
-  or pass raise return try while with yield
-`);
-var PY_CALLS = setOf(`
-  print len str int float bool bytes sorted min max sum abs round range list dict set tuple enumerate zip repr type any all reversed ord hex bin oct
-  isinstance hasattr divmod pow hash format map filter next iter open Path Counter defaultdict OrderedDict deque datetime date timedelta Decimal
-  Fraction
-`);
-var PY_STARTS_PROGRAM = setOf("platform processor uuid1");
-var PY_BANNED = setOf("eval exec compile breakpoint input globals locals vars setattr delattr getattr builtins help memoryview");
-var PY_DUNDERS = setOf("__file__ __name__ __version__ __doc__");
-var PY_PATH_WORDS = setOf("Path PurePath pathlib");
-var PY_READ_MODES = setOf(`'r' 'rb' 'rt' "r" "rb" "rt"`);
-var PY_OPEN_KEYWORDS = setOf("encoding errors newline");
-var PythonLexer = class extends Lexer2 {
-  expressions = [];
-  // the code of each f-string expression
-  line = 1;
-  next() {
-    if (this.take(/[ \t\f]+/y) !== null) return;
-    if (this.take(/\r\n|\r|\n/y) !== null) {
-      this.line++;
-      if (this.stack.length === 0) this.push("newline", "\n");
-      return;
-    }
-    const comment = this.take(/#[^\r\n]*/y);
-    if (comment === null) return this.takeToken();
-    if (this.line > 2) return;
-    for (const [cookie, name] of comment.matchAll(/coding[:=][ \t]*([-\w.]*)/g)) {
-      if (!/^utf-?8$/i.test(name)) fail(cookie);
-    }
-  }
-  /** `own` is the quote of the f-string around the code, if any. */
-  takeToken(own) {
-    const prefix = this.take(/(?:[bBuU]|[bB]?[rR]|[rR][bB]|[fFtT][rR]?|[rR][fFtT])?(?=['"])/y);
-    if (prefix !== null) return this.takeString(prefix, own);
-    const name = this.take(WORD);
-    if (name !== null) return this.push("name", name);
-    const number = this.takeNumber();
-    if (number !== null) return this.push("number", number);
-    const bracket = this.take(/[()[\]{}]/y);
-    if (bracket !== null) return this.pushBracket(bracket);
-    this.push("op", this.take(/\.\.\.|[.,:;+\-*/%@&|^~<>=!]/y) ?? fail(this.code[this.pos]));
-  }
-  takeString(prefix, own) {
-    const quote = this.take(/"""|'''|"|'/y) ?? fail("string");
-    const formatted = /[ft]/i.test(prefix);
-    if (own !== void 0) {
-      if (formatted || quote.length > 1 || quote === own) fail("nested string");
-      const text = this.takeQuoted(quote, false);
-      if (text.includes("\\") || text.includes(own)) fail("nested string");
-      this.push("string", prefix + quote + text + quote);
-    } else if (formatted) {
-      this.takeFormatted(quote);
-      this.push("string", 'f""');
-    } else {
-      this.push("string", prefix + quote + this.takeQuoted(quote, quote.length > 1) + quote);
-    }
-  }
-  takeFormatted(quote) {
-    while (!this.code.startsWith(quote, this.pos)) {
-      const char = this.code[this.pos];
-      const next = this.code[this.pos + 1];
-      if (char === void 0 || quote.length === 1 && LINE_ENDS.includes(char)) fail("unterminated string");
-      if (char === "\\") {
-        if (next === "N") fail("\\N");
-        this.pos += next === "{" || next === "}" ? 1 : 2;
-      } else if (char === "{" && next !== "{") {
-        this.pos++;
-        this.takeExpression(quote[0], false);
-      } else if (char === "}" && next !== "}") {
-        fail("}");
-      } else {
-        this.pos += char === "{" || char === "}" ? 2 : 1;
-      }
-    }
-    this.pos += quote.length;
-  }
-  takeExpression(own, inSpec) {
-    const { tokens, stack } = this;
-    this.tokens = [];
-    this.stack = [];
-    for (; ; ) {
-      const char = this.code[this.pos];
-      if (char === void 0 || char === own || "#\\\r\n".includes(char)) fail("f-string expression");
-      if (this.stack.length === 0 && (char === "}" || char === ":")) break;
-      if (this.take(/[ \t]+/y) === null) this.takeToken(own);
-    }
-    this.expressions.push(this.tokens);
-    this.tokens = tokens;
-    this.stack = stack;
-    if (this.code[this.pos++] === ":") this.takeFormatSpec(own, inSpec);
-  }
-  takeFormatSpec(own, inSpec) {
-    for (; ; ) {
-      const char = this.code[this.pos++];
-      if (char === "}") return;
-      if (char === void 0 || char === own || "\\\r\n".includes(char)) fail("format specification");
-      if (char !== "{") continue;
-      if (inSpec) fail("format specification");
-      this.takeExpression(own, true);
-    }
-  }
-};
-function readArguments(tokens) {
-  const result = /* @__PURE__ */ new Map();
-  const stack = [];
-  tokens.forEach(({ kind, text }, i) => {
-    if (kind !== "op") return;
-    const top = stack[stack.length - 1];
-    const argument = () => tokens.slice(top.start, Math.min(i, top.start + 6));
-    if (text in CLOSERS) {
-      stack.push({ open: i, start: i + 1, args: [] });
-    } else if (text === "," && top) {
-      top.args.push(argument());
-      top.start = i + 1;
-    } else if (")]}".includes(text)) {
-      if (top.start < i) top.args.push(argument());
-      result.set(top.open, top.args);
-      stack.pop();
-    }
-  });
-  return result;
-}
-var isKeywordArgument = (arg) => arg[0]?.kind === "name" && textAt(arg, 1) === "=" && textAt(arg, 2) !== "=";
-var isPositional = (arg) => arg.length > 0 && arg[0].text !== "*" && !isKeywordArgument(arg);
-function isReadOnlyOpen(args) {
-  if (!args || args.length === 0 || !isPositional(args[0])) return false;
-  const hasMode = args.length > 1 && args[1].length === 1 && PY_READ_MODES.has(args[1][0].text);
-  return args.slice(hasMode ? 2 : 1).every((arg) => isKeywordArgument(arg) && PY_OPEN_KEYWORDS.has(arg[0].text));
-}
-var PythonChecker = class {
-  constructor(tokens, imported, hasPath, hasSysPath) {
-    this.tokens = tokens;
-    this.imported = imported;
-    this.hasPath = hasPath;
-    this.hasSysPath = hasSysPath;
-    this.args = readArguments(tokens);
-  }
-  args;
-  check() {
-    for (let i = 0; i < this.tokens.length; i++) {
-      const { kind, text } = this.tokens[i];
-      if (kind !== "name") continue;
-      const before = textAt(this.tokens, i - 1);
-      if (before === ".") this.checkAttribute(i, text);
-      else if (text === "import") i = this.checkImport(i);
-      else if (text === "from" && ["", "\n", ";", ":"].includes(before)) i = this.checkFromImport(i);
-      else this.checkName(i, text);
-    }
-  }
-  checkAttribute(i, name) {
-    if (PY_STARTS_PROGRAM.has(name)) {
-      const isSys = textAt(this.tokens, i - 2) === "sys" && textAt(this.tokens, i - 3) !== ".";
-      if (name !== "platform" || !isSys) fail(name);
-    }
-    if (PY_ATTRIBUTES.has(name)) return;
-    const owner = [5, 4, 3, 2].map((back) => textAt(this.tokens, i - back));
-    if (name === "write" && owner[0] !== "." && /^sys \. std(?:out|err)$/.test(owner.slice(1).join(" "))) return;
-    const args = this.args.get(i + 1);
-    const isText = !this.hasPath && owner[3] !== "os";
-    if (name === "replace" && isText && args?.length === 2 && args.every(isPositional)) return;
-    fail(name);
-  }
-  checkName(i, name) {
-    if (PY_BANNED.has(name) || name.startsWith("_") && !PY_DUNDERS.has(name)) fail(name);
-    const next = textAt(this.tokens, i + 1);
-    if ((name === "os" || name === "sys") && (next !== "." || this.tokens[i + 2]?.kind !== "name")) fail(name);
-    if (name === "sys" && textAt(this.tokens, i + 2) === "path") this.checkSysPath(i);
-    if (name === "platform" && (next !== "." || textAt(this.tokens, i + 2) !== "python_version")) fail(name);
-    if (this.hasSysPath && (name === "print" || name === "len")) {
-      if (next !== "(" || ["def", "class"].includes(textAt(this.tokens, i - 1))) fail(name);
-    }
-    if (name === "open" && (next !== "(" || !isReadOnlyOpen(this.args.get(i + 1)))) fail(name);
-    if (next === "(" && !PY_KEYWORDS.has(name) && !PY_CALLS.has(name) && !this.imported.has(name)) fail(name);
-  }
-  /** After a change of `sys.path`, a listed module name loads a project file, so only reads that keep the list pass. */
-  checkSysPath(i) {
-    const [string, dot, callee, open] = [4, 3, 2, 1].map((back) => this.tokens[i - back]);
-    const isBuiltin = ["print", "len"].includes(callee?.text) && dot?.text !== ".";
-    const isJoin = callee?.text === "join" && dot?.text === "." && string?.kind === "string";
-    if (open?.text !== "(" || textAt(this.tokens, i + 3) !== ")" || !(isBuiltin || isJoin)) fail("sys.path");
-  }
-  checkStatementEnd(i) {
-    const text = textAt(this.tokens, i);
-    return ["", "\n", ";"].includes(text) ? i : fail(text);
-  }
-  /** Reads a dotted module name and returns the index behind it. */
-  checkModule(i) {
-    let module2 = textAt(this.tokens, i);
-    for (i++; textAt(this.tokens, i) === "."; i += 2) module2 += `.${textAt(this.tokens, i + 1)}`;
-    if (!PY_MODULES.has(module2)) fail(module2);
-    return i;
-  }
-  checkImport(i) {
-    do
-      i = this.checkModule(i + 1);
-    while (textAt(this.tokens, i) === ",");
-    return this.checkStatementEnd(i);
-  }
-  checkFromImport(i) {
-    const module2 = textAt(this.tokens, i + 1);
-    i = this.checkModule(i + 1);
-    if (textAt(this.tokens, i) !== "import") fail("from");
-    do {
-      const name = textAt(this.tokens, i + 1);
-      const isListed = module2 === "platform" ? name === "python_version" : PY_CALLS.has(name) || PY_ATTRIBUTES.has(name);
-      const isSysPlatform = module2 === "sys" && name === "platform";
-      const isSysPath = module2 === "sys" && name === "path";
-      if (!isListed || isSysPath || PY_STARTS_PROGRAM.has(name) && !isSysPlatform) fail(name || "import");
-      this.imported.add(name);
-      i += 2;
-    } while (textAt(this.tokens, i) === ",");
-    return this.checkStatementEnd(i);
-  }
-};
-function checkPython(code) {
-  const lexer = new PythonLexer(code);
-  const sequences = [lexer.run(), ...lexer.expressions];
-  const hasPath = sequences.some((tokens) => tokens.some(({ text }) => PY_PATH_WORDS.has(text)));
-  const hasSysPath = sequences.some(
-    (tokens) => tokens.some(({ text }, i) => text === "sys" && textAt(tokens, i + 1) === "." && textAt(tokens, i + 2) === "path")
-  );
-  const imported = /* @__PURE__ */ new Set();
-  for (const tokens of sequences) new PythonChecker(tokens, imported, hasPath, hasSysPath).check();
-}
-var JS_WORDS = setOf(`
-  constructor Function eval mainModule getBuiltinModule binding dlopen _load Reflect globalThis global module WebAssembly __proto__ getPrototypeOf
-  setPrototypeOf getOwnPropertyDescriptor getOwnPropertyDescriptors getOwnPropertyNames setEngine prepareStackTrace getThis getFunction
-`);
-var JS_WORD_PATTERN = new RegExp(`\\b(?:${[...JS_WORDS].join("|")})\\b`);
-var JS_BANNED = setOf(`
-  this arguments root self window Bun Deno async_hooks cluster dgram diagnostics_channel dns domain http http2 https inspector net perf_hooks repl
-  sqlite sys tls trace_events v8 vm wasi worker_threads
-`);
-var JS_BANNED_ATTRIBUTES = setOf("cluster inspector repl sqlite trace_events v8 vm wasi worker_threads");
-var JS_MODULES = setOf("path url util os assert crypto fs buffer events querystring string_decoder");
-var JS_OPERATOR_WORDS = setOf("return typeof instanceof in new delete throw case do else");
-var JS_AMBIGUOUS_WORDS = setOf("of yield await default extends break continue debugger");
-var JS_CALL_KEYWORDS = setOf("if for while switch catch function super of yield await return typeof instanceof in new delete void throw case do else");
-var JS_CALLS = setOf(`
-  String Number Boolean BigInt parseInt parseFloat isNaN isFinite Array Object Date Symbol Map Set require encodeURIComponent decodeURIComponent
-  encodeURI decodeURI
-`);
-var JS_FS = setOf("readFileSync readFile existsSync statSync lstatSync readdirSync realpathSync");
-var JS_FS_PROMISES = setOf("readFile stat lstat readdir realpath access");
-var JS_FS_READS = setOf("readFileSync readFile");
-var JS_CALLBACK = /^(?:[\w$]+|\( (?:[\w$]+ (?:, [\w$]+ )?)?\)) =>/;
-var JS_PROCESS = setOf("version versions argv env cwd platform arch memoryUsage uptime pid hrtime");
-var JS_IMPORT_CLAUSE = /^(?:[\w$]+|(?:[\w$]+ , )?(?:\* as [\w$]+|\{(?: [\w$]+(?: as [\w$]+)? ,)*(?: [\w$]+(?: as [\w$]+)?)? \}))$/;
-var isAttribute = (tokens, i) => [".", "?."].includes(textAt(tokens, i - 1));
-function isReadOnlyFsCall(args, takesCallback) {
-  if (!args || args.length === 0 || args.some((arg) => textAt(arg, 0) === "...")) return false;
-  if (args.length === 1) return true;
-  const second = args[1];
-  if (second.length === 1 && second[0].kind === "string") return args.length <= (takesCallback ? 3 : 2);
-  return takesCallback && args.length === 2 && JS_CALLBACK.test(second.map(({ text }) => text).join(" "));
-}
-function endsValue(tokens, i) {
-  let last = i;
-  while (textAt(tokens, last) === "!") last--;
-  if (last !== i) return endsValue(tokens, last) === "no" ? "no" : "maybe";
-  const token = tokens[i];
-  if (!token) return "no";
-  if (token.kind === "name") {
-    if (isAttribute(tokens, i)) return "yes";
-    if (token.text === "void") return i === 0 || textAt(tokens, i - 1) === ";" ? "no" : "maybe";
-    if (JS_OPERATOR_WORDS.has(token.text)) return "no";
-    return JS_AMBIGUOUS_WORDS.has(token.text) ? "maybe" : "yes";
-  }
-  if (token.kind !== "op") return "yes";
-  if (token.text === ")") {
-    const callee = (token.open ?? 0) - 1;
-    const isName = tokens[callee]?.kind === "name";
-    return isName && (isAttribute(tokens, callee) || JS_CALLS.has(tokens[callee].text)) ? "yes" : "maybe";
-  }
-  return ["]", "}", "++", "--", ">"].includes(token.text) ? "maybe" : "no";
-}
-var JavaScriptLexer = class extends Lexer2 {
-  newline = false;
-  marks = null;
-  noRegexBefore = 0;
-  push(kind, text) {
-    this.tokens.push({ kind, text, newline: this.newline });
-    this.newline = false;
-  }
-  next() {
-    if (this.take(/[ \t\v\f]+/y) !== null || this.take(/\/\/[^\n\r\u2028\u2029]*/y) !== null) return;
-    if (this.take(/[\r\n]+/y) !== null) {
-      this.newline = true;
-      return;
-    }
-    if (this.code.startsWith("/*", this.pos)) return this.skipBlockComment();
-    const char = this.code[this.pos];
-    if (char === "/") return this.takeSlash();
-    if (char === "<") return this.takeLess();
-    if (char === '"' || char === "'") return this.takeString(char);
-    if (char === "`") {
-      this.pos++;
-      this.push("template", "`");
-      return this.takeTemplateText();
-    }
-    const name = this.take(/[A-Za-z_$][\w$]*/y);
-    if (name !== null) return this.push("name", name);
-    const number = this.takeNumber();
-    if (number !== null) return this.push("number", number);
-    this.takeOperator();
-  }
-  takeOperator() {
-    if (this.code.startsWith("-->", this.pos)) fail("-->");
-    const bracket = this.take(/[()[\]{}]/y);
-    if (bracket === null) {
-      const operator = this.take(/=>|\+\+|--|\?\.(?!\d)|\.\.\.|[.,;:?+\-*%&|^~!=>]/y);
-      return this.push("op", operator ?? fail(this.code[this.pos]));
-    }
-    this.pushBracket(bracket);
-    const { open } = this.tokens[this.tokens.length - 1];
-    if (open !== void 0 && textAt(this.tokens, open) === "${") this.takeTemplateText();
-  }
-  skipBlockComment() {
-    const end = this.code.indexOf("*/", this.pos + 2);
-    if (end < 0) fail("unterminated comment");
-    if (/[\n\r\u2028\u2029]/.test(this.code.slice(this.pos, end))) this.newline = true;
-    this.pos = end + 2;
-  }
-  checkEscapes(text) {
-    for (const [escape, char] of text.matchAll(/\\([\s\S])/g)) {
-      if (/[\w\n\r\u2028\u2029]/.test(char) && !"nrtbfv".includes(char)) fail(escape);
-    }
-  }
-  takeString(quote) {
-    this.pos++;
-    const text = this.takeQuoted(quote, false);
-    this.checkEscapes(text);
-    this.push("string", quote + text + quote);
-  }
-  /** Reads template text to the closing backtick or to the next expression. */
-  takeTemplateText() {
-    const start = this.pos;
-    for (; ; ) {
-      const char = this.code[this.pos];
-      if (char === void 0) fail("unterminated template");
-      if (char === "`" || this.code.startsWith("${", this.pos)) break;
-      this.pos += char === "\\" ? 2 : 1;
-    }
-    this.checkEscapes(this.code.slice(start, this.pos));
-    if (this.take(/`/y) !== null) return this.push("template", "`end");
-    this.pos += 2;
-    this.pushBracket("${");
-  }
-  valueBefore() {
-    const value = endsValue(this.tokens, this.tokens.length - 1);
-    return value === "yes" && this.newline ? "maybe" : value;
-  }
-  takeLess() {
-    const value = this.valueBefore();
-    const last = this.tokens.length - 1;
-    const before = textAt(this.tokens, last);
-    if (before === ">" || before === "void" && !isAttribute(this.tokens, last)) fail("<");
-    if (value === "no" || this.code.startsWith("<!--", this.pos)) fail("<");
-    const operator = this.take(value === "yes" ? /<<?/y : /<<?(?==?\s*[\d(])/y);
-    this.push("op", operator ?? fail("<"));
-  }
-  takeSlash() {
-    const value = this.valueBefore();
-    if (value === "no") return this.takeRegex();
-    if (value === "maybe") {
-      const { end, quote, slash, bracket, endsWithSlash } = this.readLineMarks();
-      if (quote > this.pos || slash > this.pos && (bracket > this.pos || endsWithSlash)) fail("/");
-      this.noRegexBefore = end;
-    }
-    this.pos++;
-    this.push("op", "/");
-  }
-  readLineMarks() {
-    if (this.marks && this.marks.end > this.pos) return this.marks;
-    const start = this.pos;
-    const [text] = this.code.slice(start).split(/[\r\n]/, 1);
-    const lastOf = (regex) => [...text.matchAll(regex)].reduce((_, match) => start + match.index, -1);
-    this.marks = {
-      end: start + text.length,
-      quote: lastOf(/['"`]|\/(?=[*/])/g),
-      slash: lastOf(/\//g),
-      bracket: lastOf(/[[\]{}]/g),
-      endsWithSlash: text.trimEnd().endsWith("/")
-    };
-    return this.marks;
-  }
-  takeRegex() {
-    if (this.pos < this.noRegexBefore) fail("/");
-    let inClass = false;
-    for (this.pos++; ; this.pos++) {
-      const char = this.code[this.pos];
-      if (char === void 0 || LINE_ENDS.includes(char)) fail("unterminated regex");
-      if (char === "/" && !inClass) break;
-      if (char === "[") inClass = true;
-      else if (char === "]") inClass = false;
-      else if (char === "\\" && !LINE_ENDS.includes(this.code.charAt(this.pos + 1))) this.pos++;
-    }
-    this.pos++;
-    this.take(/[\w$]*/y);
-    this.push("regex", "/regex/");
-  }
-};
-var JavaScriptChecker = class {
-  constructor(tokens) {
-    this.tokens = tokens;
-    this.args = readArguments(tokens);
-  }
-  args;
-  check() {
-    for (let i = 0; i < this.tokens.length; i++) {
-      const { kind, text } = this.tokens[i];
-      if (kind === "name") i = this.checkName(i, text);
-      else if (text === "(") this.checkCall(i);
-      else if (text === "[") this.checkIndex(i);
-      else if (text === "]") this.checkComputedKey(i);
-      else if (text === "`" && this.isBehindValue(i)) fail("tagged template");
-    }
-  }
-  at(i) {
-    return textAt(this.tokens, i);
-  }
-  isBehindValue(i) {
-    return this.at(i - 1) === "?." || endsValue(this.tokens, i - 1) !== "no";
-  }
-  checkCall(i) {
-    const before = this.tokens[i - 1];
-    if (before?.kind === "name") {
-      const { text } = before;
-      if (!isAttribute(this.tokens, i - 1) && !JS_CALL_KEYWORDS.has(text) && !JS_CALLS.has(text)) fail(text);
-    } else if (this.isBehindValue(i)) {
-      fail(`${before?.text}(`);
-    }
-  }
-  startsArray(i) {
-    if (!this.isBehindValue(i)) return true;
-    if (this.tokens[i - 1].kind !== "name" || isAttribute(this.tokens, i - 1)) return false;
-    const word = this.at(i - 1);
-    if (word === "of") return !this.tokens[i - 1].newline && endsValue(this.tokens, i - 2) === "yes";
-    return ["const", "let", "var"].includes(word);
-  }
-  checkIndex(i) {
-    if (this.startsArray(i)) return;
-    const key = this.tokens[i + 1];
-    if (this.at(i + 2) === "]") {
-      if (key.kind === "number") return;
-      const text = key.text.slice(1, -1);
-      const isPlain = key.kind === "string" && !text.includes("\\");
-      const isBanned = JS_WORDS.has(text) || JS_BANNED_ATTRIBUTES.has(text) || ["require", "process", "fs"].includes(text);
-      if (isPlain && !isBanned) return;
-    }
-    fail(`${this.at(i - 1)}[`);
-  }
-  checkComputedKey(i) {
-    const open = this.tokens[i].open ?? 0;
-    if (this.at(i + 1) === ":" && ["{", ","].includes(this.at(open - 1))) fail("computed key");
-  }
-  /** Returns the index of the last token that it read. */
-  checkName(i, name) {
-    if (name === "require") this.checkRequire(i);
-    else if (name === "fs") this.checkFs(i);
-    else if (name === "process") this.checkProcess(i);
-    else if (!isAttribute(this.tokens, i)) {
-      if (JS_BANNED.has(name)) fail(name);
-      const isBinding = /^(?:[[{]|(?!(?:in|of|instanceof)$)[A-Za-z_$][\w$]*)$/.test(this.at(i + 1));
-      if (name === "let" && !isBinding) fail(name);
-      if (name === "import") return this.checkImport(i);
-      if (name === "from" && this.tokens[i + 1]?.kind === "string" && this.readModule(i + 1) === "fs") fail("fs");
-    } else if (JS_BANNED_ATTRIBUTES.has(name)) fail(name);
-    return i;
-  }
-  readModule(i) {
-    const text = this.tokens[i]?.kind === "string" ? this.at(i).slice(1, -1) : fail("import");
-    const module2 = text.replace(/^node:/, "");
-    return JS_MODULES.has(module2) ? module2 : fail(text);
-  }
-  checkImport(i) {
-    const clause = [];
-    for (i++; this.tokens[i] && this.tokens[i].kind !== "string"; i++) {
-      if (["from", ";", "("].includes(this.at(i))) break;
-      clause.push(this.at(i));
-    }
-    const binding = clause.join(" ");
-    if (clause.length > 0 && (this.at(i++) !== "from" || !JS_IMPORT_CLAUSE.test(binding))) fail("import");
-    const module2 = this.readModule(i);
-    if (module2 === "fs" && !["", "fs", "* as fs"].includes(binding)) fail("fs");
-    const next = this.tokens[i + 1];
-    if (next && next.text !== ";" && !next.newline) fail("import");
-    return i;
-  }
-  checkRequire(i) {
-    const isCall = this.at(i + 1) === "(" && this.tokens[i + 2]?.kind === "string" && this.at(i + 3) === ")";
-    if (!isCall || isAttribute(this.tokens, i)) fail("require");
-    if (/^['"]\.\.?\/[^\\]*\.json['"]$/.test(this.at(i + 2))) return;
-    if (this.readModule(i + 2) !== "fs" || this.isFsMember(i + 3)) return;
-    const next = this.tokens[i + 4];
-    const isEnd = !next || next.text === ";" || next.text === "," || next.newline && next.kind === "name";
-    if (!isEnd || !this.isFsBinding(i - 2)) fail("fs");
-  }
-  /** `const fs = require('fs')`, where token `i` is the name `fs`. */
-  isFsBinding(i) {
-    const words = [-1, 0, 1, 2, 3].map((offset) => this.at(i + offset)).join(" ");
-    return words === "const fs = require (" && /^['"](?:node:)?fs['"]$/.test(this.at(i + 4));
-  }
-  /** Token `i` is the fs module: tells if a listed member follows. A read must be a call that cannot write. */
-  isFsMember(i) {
-    const isPromise = this.at(i + 2) === "promises";
-    const member = isPromise ? i + 4 : i + 2;
-    const name = this.at(member);
-    if (this.at(i + 1) !== "." || this.at(member - 1) !== ".") return false;
-    if (!(isPromise ? JS_FS_PROMISES : JS_FS).has(name)) return false;
-    if (!JS_FS_READS.has(name)) return true;
-    const takesCallback = name === "readFile" && !isPromise;
-    return this.at(member + 1) === "(" && isReadOnlyFsCall(this.args.get(member + 1), takesCallback);
-  }
-  checkFs(i) {
-    if (isAttribute(this.tokens, i) || !(this.isFsMember(i) || this.isFsBinding(i))) fail("fs");
-  }
-  checkProcess(i) {
-    const member = this.at(i + 2);
-    const isWrite = /^std(?:out|err)$/.test(member) && this.at(i + 3) === "." && this.at(i + 4) === "write";
-    const isKnown = this.at(i + 1) === "." && (JS_PROCESS.has(member) || isWrite);
-    if (isAttribute(this.tokens, i) || !isKnown) fail("process");
-  }
-};
-function checkJavaScript(code) {
-  const word = JS_WORD_PATTERN.exec(code);
-  if (word) fail(word[0]);
-  new JavaScriptChecker(new JavaScriptLexer(code).run()).check();
-}
-
-// src/script-scanner.ts
-var PYTHON_PATTERNS = [
-  // Dangerous
-  { regex: /\bos\.system\s*\(/, level: "dangerous", reason: "os.system() executes shell commands" },
-  { regex: /\bos\.popen\s*\(/, level: "dangerous", reason: "os.popen() executes shell commands" },
-  { regex: /\bos\.exec[a-z]*\s*\(/, level: "dangerous", reason: "os.exec*() replaces the process" },
-  { regex: /\bsubprocess\b/, level: "dangerous", reason: "subprocess can execute shell commands" },
-  { regex: /\bshutil\.rmtree\s*\(/, level: "dangerous", reason: "shutil.rmtree() deletes directory trees" },
-  { regex: /\b__import__\s*\(/, level: "dangerous", reason: "__import__() loads arbitrary modules" },
-  { regex: /(?<!\.\s*)(?<!\w)\bexec\s*\(/, level: "dangerous", reason: "exec() executes arbitrary code" },
-  { regex: /(?<!\.\s*)(?<!\w)\beval\s*\(/, level: "dangerous", reason: "eval() evaluates arbitrary expressions" },
-  { regex: /(?<!re\.)(?<!\w)\bcompile\s*\(/, level: "dangerous", reason: "compile() compiles arbitrary code" },
-  { regex: /\bctypes\b/, level: "dangerous", reason: "ctypes allows calling C functions directly" },
-  { regex: /\bpickle\.loads?\s*\(/, level: "dangerous", reason: "pickle deserialization can execute arbitrary code" },
-  { regex: /\bpickle\.Unpickler\b/, level: "dangerous", reason: "pickle deserialization can execute arbitrary code" },
-  { regex: /\bimportlib\b/, level: "dangerous", reason: "importlib loads arbitrary modules" },
-  // Cautious
-  { regex: /\bopen\s*\((?:(?!\bopen\s*\()[^)])*['"][wax]/, level: "cautious", reason: "opens file for writing" },
-  // The gap is optional because the last head may share its dot with the tail: Path(a); Path.write_text(p, s)
-  { regex: /\bPath\s*(?:[\.(](?:(?!\bPath\s*[\.(]).)*)?\.write_text\s*\(/, level: "cautious", reason: "writes to file via Path" },
-  { regex: /\bPath\s*(?:[\.(](?:(?!\bPath\s*[\.(]).)*)?\.write_bytes\s*\(/, level: "cautious", reason: "writes to file via Path" },
-  { regex: /\bsocket\b/, level: "cautious", reason: "uses network sockets" },
-  { regex: /\brequests\.(post|put|delete)\s*\(/, level: "cautious", reason: "makes mutating HTTP request" },
-  { regex: /\burllib\.request\b/, level: "cautious", reason: "makes HTTP requests" },
-  { regex: /\bos\.(remove|unlink|rmdir|rename)\s*\(/, level: "cautious", reason: "modifies filesystem" },
-  { regex: /\.unlink\s*\(/, level: "cautious", reason: "deletes a file" },
-  { regex: /\.rmdir\s*\(/, level: "cautious", reason: "removes a directory" },
-  { regex: /\bos\.replace\s*\(/, level: "cautious", reason: "renames/overwrites a file" },
-  { regex: /\bshutil\.move\s*\(/, level: "cautious", reason: "moves a file" }
-];
-var TYPESCRIPT_PATTERNS = [
-  // Dangerous
-  { regex: /\bchild_process\b/, level: "dangerous", reason: "child_process can execute shell commands" },
-  { regex: /\bexecSync\s*\(/, level: "dangerous", reason: "execSync() executes shell commands" },
-  { regex: /\bspawnSync\s*\(/, level: "dangerous", reason: "spawnSync() executes shell commands" },
-  { regex: /\.spawn\s*\(/, level: "dangerous", reason: ".spawn() executes shell commands" },
-  { regex: /\bfs\.rmSync\s*\([^)]*recursive/, level: "dangerous", reason: "fs.rmSync with recursive deletes directory trees" },
-  { regex: /\bfs\.rmdirSync\s*\([^)]*recursive/, level: "dangerous", reason: "fs.rmdirSync with recursive deletes directory trees" },
-  { regex: /(?<!\.\s*)(?<!\w)\beval\s*\(/, level: "dangerous", reason: "eval() executes arbitrary code" },
-  { regex: /\bnew\s+Function\s*\(/, level: "dangerous", reason: "new Function() compiles arbitrary code" },
-  { regex: /\bprocess\.exit\s*\(/, level: "dangerous", reason: "process.exit() terminates the process" },
-  { regex: /\brimraf\b/, level: "dangerous", reason: "rimraf deletes directory trees" },
-  // Cautious — match both `fs.writeFileSync(` and chained `require('fs').writeFileSync(`
-  { regex: /\.writeFileSync\s*\(/, level: "cautious", reason: "writes to file" },
-  { regex: /\.writeFile\s*\(/, level: "cautious", reason: "writes to file" },
-  { regex: /\.appendFile(Sync)?\s*\(/, level: "cautious", reason: "appends to file" },
-  { regex: /\.createWriteStream\s*\(/, level: "cautious", reason: "opens write stream" },
-  { regex: /\.unlinkSync\s*\(/, level: "cautious", reason: "deletes file" },
-  { regex: /\.unlink\s*\(/, level: "cautious", reason: "deletes file" },
-  { regex: /\.renameSync\s*\(/, level: "cautious", reason: "renames/moves file" },
-  { regex: /\bfetch\s*\((?:(?!\bfetch\s*\()[^)])*method\s*:\s*['"]?(POST|PUT|DELETE)/i, level: "cautious", reason: "makes mutating HTTP request" },
-  { regex: /\bfetch\s*\(/, level: "cautious", reason: "makes HTTP request" },
-  { regex: /\bhttps?\.request\s*\(/, level: "cautious", reason: "makes HTTP request" },
-  { regex: /\bnet\.(?:connect|createConnection)\s*\(/, level: "cautious", reason: "opens network connection" },
-  { regex: /\.rmSync\s*\(/, level: "cautious", reason: "deletes file/directory" },
-  { regex: /\.rmdirSync\s*\(/, level: "cautious", reason: "removes directory" },
-  { regex: /\.rmdir\s*\(/, level: "cautious", reason: "removes directory" },
-  { regex: /\.rm\s*\(/, level: "cautious", reason: "deletes file/directory" }
-];
-var PERL_PATTERNS = [
-  // Dangerous
-  { regex: /\bsystem\s*\(/, level: "dangerous", reason: "system() executes shell commands" },
-  { regex: /\bexec\s*\(/, level: "dangerous", reason: "exec() replaces the process with a shell command" },
-  { regex: /`[^`]+`/, level: "dangerous", reason: "backtick execution runs shell commands" },
-  { regex: /\bqx\s*[{(]/, level: "dangerous", reason: "qx{} executes shell commands" },
-  { regex: /\bunlink\b/, level: "dangerous", reason: "unlink deletes files" },
-  { regex: /\beval\s+"/, level: "dangerous", reason: 'eval "" executes arbitrary code (string eval)' },
-  { regex: /\brequire\s+\$/, level: "dangerous", reason: "require with variable loads arbitrary modules" },
-  // Cautious
-  { regex: /\bopen\s*\((?:(?!\bopen\s*\()[^)])*>/, level: "cautious", reason: "opens file for writing" },
-  { regex: /\bsocket\b/i, level: "cautious", reason: "uses network sockets" },
-  { regex: /\bIO::Socket\b/, level: "cautious", reason: "uses network sockets" },
-  { regex: /\bLWP::UserAgent\b/, level: "cautious", reason: "makes HTTP requests" },
-  { regex: /\bHTTP::Request\b/, level: "cautious", reason: "makes HTTP requests" },
-  { regex: /\brename\s*\(/, level: "cautious", reason: "renames files" },
-  { regex: /\brmdir\s*\(/, level: "cautious", reason: "removes directories" },
-  { regex: /\bFile::Path::remove_tree\b/, level: "cautious", reason: "removes directory trees" }
-];
-var RUBY_PATTERNS = [
-  // Dangerous
-  { regex: /`[^`]+`/, level: "dangerous", reason: "backtick execution runs shell commands" },
-  { regex: /%x[(\{[]/, level: "dangerous", reason: "%x{} executes shell commands" },
-  { regex: /\bsystem\s*\(/, level: "dangerous", reason: "system() executes shell commands" },
-  { regex: /\bexec\s*\(/, level: "dangerous", reason: "exec() replaces the process with a shell command" },
-  { regex: /\bIO\.popen\b/, level: "dangerous", reason: "IO.popen executes shell commands" },
-  { regex: /\bKernel\./, level: "dangerous", reason: "Kernel methods can execute shell commands" },
-  { regex: /\bspawn\s*\(/, level: "dangerous", reason: "spawn() executes shell commands" },
-  // Cautious
-  { regex: /\bFile\.open\s*\((?:(?!\bFile\.open\s*\()[^)])*['"][wax+]/, level: "cautious", reason: "opens file for writing" },
-  { regex: /\bFile\.write\b/, level: "cautious", reason: "writes to file" },
-  { regex: /\bopen-uri\b/, level: "cautious", reason: "makes HTTP requests" },
-  { regex: /\bNet::HTTP\b/, level: "cautious", reason: "makes HTTP requests" }
-];
-var PHP_PATTERNS = [
-  // Dangerous
-  { regex: /`[^`]+`/, level: "dangerous", reason: "backtick execution runs shell commands" },
-  { regex: /\bshell_exec\b/, level: "dangerous", reason: "shell_exec() executes shell commands" },
-  { regex: /\b(?:system|passthru|popen|proc_open)\s*\(/, level: "dangerous", reason: "executes shell commands" },
-  { regex: /\bexec\s*\(/, level: "dangerous", reason: "exec() executes shell commands" },
-  // Cautious
-  { regex: /\bfile_put_contents\b/, level: "cautious", reason: "writes to file" },
-  { regex: /\bfwrite\b/, level: "cautious", reason: "writes to file" },
-  { regex: /\bfopen\s*\((?:(?!\bfopen\s*\()[^)])*['"][wax+]/, level: "cautious", reason: "opens file for writing" },
-  { regex: /\bcurl_exec\b/, level: "cautious", reason: "makes HTTP requests" },
-  { regex: /\bfsockopen\b/, level: "cautious", reason: "opens network connection" }
-];
-var PATTERNS_BY_LANGUAGE = {
-  python: PYTHON_PATTERNS,
-  typescript: TYPESCRIPT_PATTERNS,
-  perl: PERL_PATTERNS,
-  ruby: RUBY_PATTERNS,
-  php: PHP_PATTERNS
-};
-var MAX_SCRIPT_SIZE = 1024 * 1024;
-var MAX_SCAN_LENGTH = 32768;
-var PYTHON_EVASION_SIGNALS = [
-  { regex: /\bgetattr\s*\(/, reason: "getattr enables dynamic attribute dispatch" },
-  { regex: /\bchr\s*\(/, reason: "chr()-built strings can hide identifiers" }
-];
-var TYPESCRIPT_EVASION_SIGNALS = [
-  { regex: /\bglobalThis\s*\[/, reason: "globalThis[...] is dynamic global access" },
-  { regex: /\brequire\s*\(\s*(?!['\"`])/, reason: "require() with a variable loads a dynamic module" }
-];
-var PERL_EVASION_SIGNALS = [];
-var RUBY_EVASION_SIGNALS = [];
-var PHP_EVASION_SIGNALS = [];
-var EVASION_SIGNALS_BY_LANGUAGE = {
-  python: PYTHON_EVASION_SIGNALS,
-  typescript: TYPESCRIPT_EVASION_SIGNALS,
-  perl: PERL_EVASION_SIGNALS,
-  ruby: RUBY_EVASION_SIGNALS,
-  php: PHP_EVASION_SIGNALS
-};
-var SAFE_SHAPE_PATTERNS = {
-  python: [
-    /^print\s*\(/,
-    /^\w+\s*=[^()]*$/,
-    // no-call assignment (no parens in RHS)
-    /^(import|from)\s+\w/,
-    /\bjson\.(loads|load|dumps|dump)\s*\(/,
-    /^open\s*\([^,)*]+\)\s*$/,
-    // single-arg open (defaults to read); excludes splat args
-    /^open\s*\([^)]*,\s*['"]r['"]?\s*\)/,
-    // open with explicit read-mode literal; a variable mode stays unknown
-    /\.(read_text|read|readlines)\s*\(/
-  ],
-  typescript: [
-    /^console\.(log|error|warn|info|debug)\s*\(/,
-    /^(const|let|var)\s+\w+(?: *: *[\w.<>[\]|,]+(?: +[\w.<>[\]|,]+)*)? *=[^()]*$/,
-    // no-call assignment, optional type annotation (no parens in RHS); literal spaces only (never \s) around ':' and between type tokens to preserve the pre-00094 whitespace language without adjacent quantifiers matching the same class
-    /^(import|export)\s/,
-    /\bJSON\.(parse|stringify)\s*\(/,
-    /\.(readFileSync|readFile)\s*\(/
-  ],
-  perl: [
-    /^print\b/,
-    /^my\s+[\$@%]\w+\s*=[^()]*$/,
-    /^use\s+\w/
-  ]
-};
-function scanScriptCode(code, language) {
-  if (code.length > MAX_SCAN_LENGTH) {
-    return { verdict: "unknown", reason: "script too large to scan" };
-  }
-  const patterns = PATTERNS_BY_LANGUAGE[language];
-  for (const pattern of patterns) {
-    if (pattern.level === "dangerous" && pattern.regex.test(code)) {
-      return { verdict: "dangerous", reason: pattern.reason };
-    }
-  }
-  for (const pattern of patterns) {
-    if (pattern.level === "cautious" && pattern.regex.test(code)) {
-      return { verdict: "cautious", reason: pattern.reason };
-    }
-  }
-  const evasionSignals = EVASION_SIGNALS_BY_LANGUAGE[language] || [];
-  for (const signal of evasionSignals) {
-    if (signal.regex.test(code)) {
-      return { verdict: "unknown", reason: signal.reason };
-    }
-  }
-  const safePatterns = SAFE_SHAPE_PATTERNS[language];
-  if (safePatterns && safePatterns.length > 0) {
-    const statements = code.split(/\n|;/g).map((s) => s.trim()).filter((s) => s.length > 0 && !s.startsWith("#") && !s.startsWith("//"));
-    if (statements.length > 0 && statements.every((stmt) => safePatterns.some((p) => p.test(stmt)))) {
-      const name = language === "ruby" || language === "php" ? null : findUnknownName(code, language);
-      if (name !== null) return { verdict: "unknown", reason: `unknown name: ${name}` };
-      return { verdict: "safe", reason: "recognized read-only / compute / safe-shape script" };
-    }
-  }
-  return { verdict: "unknown", reason: "no recognized danger or safe-shape pattern" };
-}
-function readScriptFile(filePath, cwd) {
-  const fullPath = (0, import_path11.isAbsolute)(filePath) ? filePath : (0, import_path11.resolve)(cwd, filePath);
-  try {
-    if (filePath.split("/").includes("..")) {
-      const direct = (0, import_path11.isAbsolute)(filePath) ? filePath : `${cwd}/${filePath}`;
-      if (import_fs7.realpathSync.native((0, import_path11.resolve)(cwd, filePath)) !== import_fs7.realpathSync.native(direct)) {
-        return { error: "script path goes through a link" };
-      }
-    }
-    const stat = (0, import_fs7.statSync)(fullPath);
-    if (stat.size > MAX_SCRIPT_SIZE) {
-      return { error: "script too large to scan" };
-    }
-    const content = (0, import_fs7.readFileSync)(fullPath, "utf-8");
-    return { content };
-  } catch (err) {
-    const code = err.code;
-    if (code === "EACCES") return { error: "script not readable (permission denied)" };
-    return { error: "script not found" };
-  }
-}
-
-// src/script-eval.ts
-var MAX_TOTAL_SCAN_LENGTH = 262144;
-var scannedLength = 0;
-function resetScanBudget() {
-  scannedLength = 0;
-}
-function scanWithinBudget(code, language) {
-  if (code.length <= MAX_SCAN_LENGTH) {
-    scannedLength += code.length;
-    if (scannedLength > MAX_TOTAL_SCAN_LENGTH) {
-      return { verdict: "unknown", reason: "too much script text to scan" };
-    }
-  }
-  return scanScriptCode(code, language);
-}
-function userRulesWouldRestrict(cmd, config) {
-  const rule = collectMergedRule(cmd, config);
-  return !!rule && rule.default === "deny";
-}
-function withInlineNudge(reason, inline) {
-  return inline ? `Inline ${inline.lang} is hard to audit. For JSON, prefer \`jq\`. For reuse, save to scripts/*.${inline.ext} and run it. (${reason})` : reason;
-}
-function mapScanResult(cmd, scanResult, matchedRule, config, inline) {
-  if (scanResult.verdict === "dangerous") {
-    const reason = withInlineNudge(`dangerous: ${scanResult.reason}`, inline);
-    return { command: cmd.command, args: cmd.args, decision: "ask", reason, matchedRule };
-  }
-  if (scanResult.verdict === "cautious") {
-    const reason = withInlineNudge(scanResult.reason, inline);
-    return { command: cmd.command, args: cmd.args, decision: "ask", reason, matchedRule };
-  }
-  if (scanResult.verdict === "unknown") {
-    if (userRulesWouldRestrict(cmd, config)) return null;
-    const reason = withInlineNudge(scanResult.reason, inline);
-    return { command: cmd.command, args: cmd.args, decision: "ask", reason, matchedRule };
-  }
-  if (userRulesWouldRestrict(cmd, config)) return null;
-  return { command: cmd.command, args: cmd.args, decision: "allow", reason: "script content is safe", matchedRule };
-}
-function ask(cmd, reason, rule) {
-  return { command: cmd.command, args: cmd.args, decision: "ask", reason, matchedRule: rule };
-}
-function askUnlessStricter(cmd, reason, rule, config) {
-  return rulesAreStricter(cmd, config) ? null : ask(cmd, reason, rule);
-}
-function allowUnlessDenied(cmd, reason, rule, config) {
-  if (userRulesWouldRestrict(cmd, config)) return null;
-  return { command: cmd.command, args: cmd.args, decision: "allow", reason, matchedRule: rule };
-}
-function isMissing(path) {
-  try {
-    (0, import_fs8.statSync)(path);
-    return false;
-  } catch (err) {
-    return err.code === "ENOENT";
-  }
-}
-function readDirs(file, dirs) {
-  if ((0, import_path12.isAbsolute)(file)) return ["/"];
-  const known = (list) => list.filter((d) => d !== null);
-  const must = known(dirs.must);
-  const may = known(dirs.may);
-  if (must.length < dirs.must.length || may.length < dirs.may.length) return null;
-  return [...must, ...may.filter((dir) => !isMissing((0, import_path12.resolve)(dir, file)) || !isMissing(`${dir}/${file}`))];
-}
-function scanScriptFiles(cmd, files, language, rule, config, dirs) {
-  for (const file of files) {
-    const from = readDirs(file, dirs);
-    if (!from) return askUnlessStricter(cmd, "script directory is unknown", rule, config);
-    for (const dir of from) {
-      const fileResult = readScriptFile(file, dir);
-      if ("error" in fileResult) return askUnlessStricter(cmd, fileResult.error, rule, config);
-      const scan = scanWithinBudget(fileResult.content, language);
-      if (scan.verdict !== "safe") return mapScanResult(cmd, scan, rule, config);
-    }
-  }
-  return allowUnlessDenied(cmd, "script content is safe", rule, config);
-}
-function evalHeredocScan(cmd, language, rule, config) {
-  const hd = cmd.heredoc;
-  if (userRulesWouldRestrict(cmd, config)) return null;
-  if (!hd.quotedDelimiter && /[$`]/.test(hd.content)) {
-    return {
-      command: cmd.command,
-      args: cmd.args,
-      decision: "ask",
-      reason: "heredoc body subject to shell expansion",
-      matchedRule: rule
-    };
-  }
-  return mapScanResult(cmd, scanWithinBudget(hd.content, language), rule, config);
-}
-var SAFE_PYTHON_MODULES = /* @__PURE__ */ new Set([
-  "pytest",
-  "unittest",
-  "venv",
-  "pip",
-  "json.tool",
-  "compileall",
-  "py_compile",
-  "black",
-  "ruff",
-  "mypy",
-  "isort",
-  "ensurepip",
-  "zipfile",
-  "site",
-  "dis",
-  "ast",
-  "tokenize",
-  "sysconfig"
-]);
-var PYTHON = {
-  name: "python",
-  language: "python",
-  scriptFile: /\.py$/,
-  codeFlag: "-c",
-  inline: { lang: "Python", ext: "py" }
-};
-var NODE = {
-  name: "node",
-  language: "typescript",
-  scriptFile: /\.(js|mjs|cjs|ts|mts|cts|tsx|jsx)$/,
-  codeFlag: "eval flag",
-  inline: { lang: "JavaScript", ext: "js" }
-};
-var SCRIPT_INTERPRETERS = /* @__PURE__ */ new Map([
-  ["python", PYTHON],
-  ["python3", PYTHON],
-  ["node", NODE],
-  ["tsx", NODE],
-  ["ts-node", NODE],
-  ["perl", { name: "perl", language: "perl", scriptFile: /\.(pl|pm)$/, codeFlag: "-e", inline: { lang: "Perl", ext: "pl" } }],
-  ["ruby", { name: "ruby", language: "ruby", scriptFile: /\.rb$/, codeFlag: "eval flag", inline: { lang: "Ruby", ext: "rb" } }],
-  ["php", { name: "php", language: "php", scriptFile: /\.php$/, codeFlag: "-r", inline: { lang: "PHP", ext: "php" } }]
-]);
-function tryScriptEval(cmd, config, cwd, dirs = startDirs(cwd)) {
-  const interpreter = SCRIPT_INTERPRETERS.get(cmd.command);
-  if (!interpreter) return null;
-  const { name, language, scriptFile, codeFlag, inline } = interpreter;
-  const rule = `${name}:script`;
-  const parsed = readInterpreterArgs(name, cmd.args);
-  switch (parsed.kind) {
-    case "info":
-      return allowUnlessDenied(cmd, "version/help flag", rule, config);
-    case "unknownFlag":
-      return askUnlessStricter(cmd, `unknown interpreter flag ${parsed.flag}`, rule, config);
-    case "inPlace":
-      return ask(cmd, "Perl `-i` does in-place file edits. Save the script to scripts/*.pl and run it.", rule);
-    case "missing":
-      return ask(cmd, parsed.flag === "-m" ? "missing module after -m" : `missing code after ${codeFlag}`, rule);
-    case "badOperand":
-      return askUnlessStricter(cmd, `operand can run a command: ${parsed.operand}`, rule, config);
-    case "testWithoutFile":
-      return askUnlessStricter(cmd, "node --test without a file", rule, config);
-  }
-  const { texts, files, module: module2, testMode } = parsed;
-  if (texts.length > 0) {
-    const scans = texts.map((text) => scanWithinBudget(text, language));
-    return mapScanResult(cmd, scans.find((scan) => scan.verdict !== "safe") ?? scans[0], rule, config, inline);
-  }
-  if (module2 !== void 0) {
-    return SAFE_PYTHON_MODULES.has(module2) ? allowUnlessDenied(cmd, `safe module: ${module2}`, rule, config) : ask(cmd, `unknown module: ${module2}`, rule);
-  }
-  if (files.length > 0) {
-    const unscannable = files.find((file) => !scriptFile.test(file));
-    if (unscannable === void 0) return scanScriptFiles(cmd, files, language, rule, config, dirs);
-    return testMode ? askUnlessStricter(cmd, `cannot scan test file: ${unscannable}`, rule, config) : null;
-  }
-  if (cmd.args.length > 0) return null;
-  return cmd.heredoc ? evalHeredocScan(cmd, language, rule, config) : ask(cmd, "opens interactive REPL", rule);
 }
 
 // src/suggest.ts
