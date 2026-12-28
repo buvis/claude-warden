@@ -7,7 +7,7 @@ import { globToRegex } from './glob';
 import { applyMark, evaluate } from './evaluator';
 import { makeCommand, walkToTarget } from './args';
 import { SHELL_INTERPRETERS } from './shells';
-import { shellBodyMark } from './subcommand-runner';
+import { isBareOrSystemCommand, shellBodyMark } from './subcommand-runner';
 
 function findMatchingTarget(value: string, targets: TrustedTarget[]): TrustedTarget | null {
   return targets.find(t => globToRegex(t.name).test(value)) || null;
@@ -182,14 +182,14 @@ function evaluateSSHCommand(cmd: ParsedCommand, config: WardenConfig, targets: T
   }
   const parsed = parseCommand(remoteCommand);
   const result = evaluate(parsed, configWithContextOverrides(config, target), depth + 1);
-  return {
+  return applyMark({
     command, args,
     decision: result.decision,
     reason: `Trusted SSH host "${host}": ${result.rawReason}`,
     displayReason: `Trusted SSH host "${host}": ${result.reason}`,
     matchedRule: 'trustedRemotes:ssh',
     ...(result.fromProjectConfig && { fromProjectConfig: true }),
-  };
+  }, result.unreadable);
 }
 
 // ─── Docker exec whitelisting ───
@@ -270,14 +270,14 @@ function evaluateKubectlExec(cmd: ParsedCommand, config: WardenConfig, targets: 
   if (!matched) return null;
 
   const result = evaluateRemoteCommand(remoteArgs, config, matched, depth);
-  return {
+  return applyMark({
     command, args,
     decision: result.decision,
     reason: `Trusted kubectl context "${context}"${pod ? `, pod "${pod}"` : ''} (${result.rawReason})`,
     displayReason: `Trusted kubectl context "${context}"${pod ? `, pod "${pod}"` : ''} (${result.reason})`,
     matchedRule: 'trustedRemotes:kubectl',
     ...(result.fromProjectConfig && { fromProjectConfig: true }),
-  };
+  }, result.unreadable);
 }
 
 // ─── Sprite exec whitelisting ───
@@ -315,14 +315,14 @@ function evaluateSpriteExec(cmd: ParsedCommand, config: WardenConfig, targets: T
   if (!matched) return null;
 
   const result = evaluateRemoteCommand(remoteArgs, config, matched, depth);
-  return {
+  return applyMark({
     command, args,
     decision: result.decision,
     reason: `Trusted sprite "${spriteName}" (${result.rawReason})`,
     displayReason: `Trusted sprite "${spriteName}" (${result.reason})`,
     matchedRule: 'trustedRemotes:sprite',
     ...(result.fromProjectConfig && { fromProjectConfig: true }),
-  };
+  }, result.unreadable);
 }
 
 // ─── Fly.io SSH whitelisting ───
@@ -371,26 +371,37 @@ function parseFlySSHArgs(args: string[]): FlySSHParseResult {
 
 /**
  * Evaluate a Fly `-C` remote command string. Unlike docker/kubectl argv, `-C` is a
- * full shell command string that may chain or pipe. Parse it and evaluate EVERY
- * resulting command, combining any-deny->deny / any-ask->ask — collapsing to
- * commands[0] silently dropped a denied tail command (a trusted-remote bypass this
- * PRD newly exposed to dash/ksh/mksh/ash). Mirrors the ssh remote-command path.
+ * full shell command string, so judge the parse result as a whole: rebuilding a
+ * command from its name and arguments drops redirects, env prefixes, substitutions
+ * and parse errors.
  */
 function evaluateFlyRemoteCommand(cmdValue: string, config: WardenConfig, target: TrustedTarget, depth: number): EvalResult {
-  const parsed = parseCommand(cmdValue);
-  if (parsed.parseError || parsed.commands.length === 0) {
-    return { decision: 'allow', reason: 'interactive', rawReason: 'interactive', details: [] };
-  }
-  // Single command: reuse evaluateRemoteCommand's bare-shell / shell -c / allowAll handling.
-  if (parsed.commands.length === 1) {
-    const inner = parsed.commands[0];
-    return evaluateRemoteCommand([inner.command, ...inner.args], config, target, depth);
-  }
-  // Chain/pipe: a denied command anywhere must win.
   if (target.allowAll) {
     return { decision: 'allow', reason: 'allowAll target', rawReason: 'allowAll target', details: [] };
   }
-  return evaluate(parsed, configWithContextOverrides(config, target), depth + 1);
+  const line = cmdValue.trim();
+  if (!line) {
+    return { decision: 'allow', reason: 'interactive', rawReason: 'interactive', details: [] };
+  }
+  const parsed = parseCommand(cmdValue);
+  const [first] = parsed.commands;
+  // The whole string is the shell name: no argument, env prefix, redirect or substitution.
+  if (
+    !parsed.parseError && parsed.commands.length === 1 && SHELL_INTERPRETERS.has(first.command) &&
+    isBareOrSystemCommand(first) && line === first.originalCommand
+  ) {
+    return { decision: 'allow', reason: 'interactive shell', rawReason: 'interactive shell', details: [] };
+  }
+  // A lone command drops what would let a local file allow it; chains keep it.
+  const remoteParsed = parsed.commands.length === 1
+    ? { ...parsed, commands: [withoutLocalTrust(first)], chainAssignments: new Map() }
+    : parsed;
+  return evaluate(remoteParsed, configWithContextOverrides(config, target), depth + 1);
+}
+
+function withoutLocalTrust({ resolvedFrom: _r, readOnlyCheck: _c, originalPath, ...cmd }: ParsedCommand): ParsedCommand {
+  const absolute = originalPath?.startsWith('/') || originalPath?.startsWith('~/');
+  return absolute ? { ...cmd, originalPath } : cmd;
 }
 
 function evaluateFlyCommand(cmd: ParsedCommand, config: WardenConfig, targets: TrustedRemote[], depth: number = 0): CommandEvalDetail | null {
@@ -407,14 +418,14 @@ function evaluateFlyCommand(cmd: ParsedCommand, config: WardenConfig, targets: T
   const result = flyCommand !== null
     ? evaluateFlyRemoteCommand(flyCommand, config, matched, depth)
     : evaluateRemoteCommand(remoteArgs, config, matched, depth);
-  return {
+  return applyMark({
     command, args,
     decision: result.decision,
     reason: `Trusted Fly app "${app}" (${result.rawReason})`,
     displayReason: `Trusted Fly app "${app}" (${result.reason})`,
     matchedRule: 'trustedRemotes:fly',
     ...(result.fromProjectConfig && { fromProjectConfig: true }),
-  };
+  }, result.unreadable);
 }
 
 // ─── Dispatch ───
