@@ -346,7 +346,9 @@ through `sh -c`/`bash -c` wrappers too (`BASH_ENV=x sh -c '...'`).
 |---|---|
 | Library injection | `LD_PRELOAD`, `LD_LIBRARY_PATH`, `DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH`, `DYLD_FRAMEWORK_PATH` |
 | Git and pager | `PAGER`, `GIT_PAGER`, `MANPAGER`, `MANOPT`, `GIT_EXTERNAL_DIFF`, `GIT_SEQUENCE_EDITOR`, `GIT_EDITOR`, `GIT_SSH_COMMAND`, `LESSOPEN`, `LESSCLOSE` |
-| Shell and interpreter init | `BASH_ENV`, `ENV`, `PROMPT_COMMAND`, `PERL5OPT`, `PYTHONSTARTUP` |
+| Shell and interpreter init | `BASH_ENV`, `ENV`, `PROMPT_COMMAND`, `PERL5OPT`, `PERL5LIB`, `PYTHONSTARTUP`, `PYTHONHOME`, `RUBYOPT`, `RUBYLIB`, `NODE_OPTIONS` (judged by its value) |
+
+The append form `NAME+=value` asks too.
 
 Detection is **value-agnostic**: the variable's presence triggers the prompt
 whatever its value, so even a harmless-looking `GIT_PAGER=cat git log` asks.
@@ -355,7 +357,11 @@ error-prone, so asking is the safe default. Benign variables that run nothing
 from their value (`NODE_ENV=production`, `FOO=bar`) are unaffected and stay
 allowed.
 
-There is no per-value safe-list inside Warden; that is the point of
+`NODE_OPTIONS` is the one exception. It does not ask when every flag in its
+value is on the list of harmless node flags, as in
+`NODE_OPTIONS=--max-old-space-size=4096`. `NODE_OPTIONS=--require=./x.js` asks.
+
+There is no per-value safe-list for the other variables; that is the point of
 value-agnostic detection. If a specific assignment is safe and you run it
 often, allow that exact command at the Claude Code permission layer, which runs
 before Warden.
@@ -429,12 +435,23 @@ When you run an interpreter with inline code (`python -c`, `node -e`, `perl -e`,
 |---|---|---|
 | `dangerous` | ask | The code matches a known dangerous sink (`os.system`, `subprocess`, `eval`, `exec`, `child_process`, recursive deletes, etc.). |
 | `cautious` | ask | The code writes files, deletes paths, or makes mutating network calls. |
-| `unknown` | ask | The code matches no recognized shape, or it shows an evasion signal. |
-| `safe` | **allow** | Every statement matches a recognized read-only / print / compute / stdlib-parse shape, with no danger pattern and no evasion signal. |
+| `unknown` | ask | The code matches no recognized shape, it shows an evasion signal, or it uses a name that Warden does not know. |
+| `safe` | **allow** | Every statement matches a recognized read-only / print / compute / stdlib-parse shape, with no danger pattern and no evasion signal, and every name is known. The interpreter flags must be harmless too. |
 
 **Allow requires positive evidence.** A script is auto-allowed only when the scanner positively recognizes it as safe. The mere *absence* of a dangerous pattern is not enough; unrecognized code resolves to `unknown` and prompts you. This is deliberate: for a safety tool, "I don't recognize this" must mean "ask", not "allow".
 
-**Scan size is capped.** Warden does not scan a script above 32768 characters (32 KB); it returns `unknown` with the reason `script too large to scan`.
+**A safe script uses only known names.** Warden has a built-in list of harmless modules and functions for Python, JavaScript/TypeScript and Perl, and for Python also of attributes. A script with a safe shape that imports or calls anything else asks, with a reason such as `unknown name: requests`. So `import json; print(json.dumps([1]))` is allowed, but `import requests` and `import os; print(os.kill(1, 9))` ask. Some constructs that can hide code ask too, for example an escape such as `\x41` in a JavaScript string.
+
+**A safe script runs with harmless flags only.** Warden knows a short list of flags for each interpreter, such as `python3 -u`, `node --no-warnings` and `perl -ne`. Any other flag before the script asks with the reason `unknown interpreter flag`, for example `python3 -i` or `node --require ./x.js`, because a flag can load or run other code. Flags behind the script file belong to the script and are not judged. These also ask:
+
+- a version or help flag together with other arguments (`python3 --version x`)
+- a Perl operand that can run a command (`perl -ne 'print' 'cat x |'`)
+- `node --test` without a file, or with a file that has no JavaScript or TypeScript extension
+- `python -m` with a module that is not on the built-in list, including `timeit`, `pdb`, `cProfile`, `doctest` and `pydoc`
+
+**A script file is read where it may run.** After a `cd`, Warden scans the file in the new directory, and also in the earlier directories if it exists there, because the `cd` may fail. When it cannot tell the directory (`cd $X && python3 a.py`), it asks with the reason `script directory is unknown`.
+
+**Scan size is capped.** Warden does not scan a script above 32768 characters (32 KB); it returns `unknown` with the reason `script too large to scan`. All scripts of one command line together may hold 262144 characters; above that, the rest asks with the reason `too much script text to scan`.
 
 **Evasion signals cap the verdict at `unknown`.** Code that hides intent behind dynamic dispatch (`getattr`, `chr()`-built strings, `globalThis[...]`, `require` with a variable) never resolves to `safe`, even when no direct dangerous call is visible. A separate, stricter tier of **dangerous sinks** (`importlib` / `__import__`, `new Function`, bare `eval`/`exec`, and decode-then-execute patterns like `exec(base64.b64decode(...))`) returns `dangerous` instead of `unknown` — but the security outcome is the same: all of these resolve to ask.
 

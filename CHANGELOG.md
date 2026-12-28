@@ -14,10 +14,10 @@
 - **rule-merge**: a user `default: allow` no longer loosens a built-in rule; use `override: true` (the /warden:allow and suggest snippets now include it)
 - **rule-merge**: a user or project `default: deny` or `ask` now also applies to the built-in allow patterns of that command; add your own allow pattern for an exception
 - **evaluator**: a rule default that denies now says "blocked by rule" instead of "needs review"
+- **scanner**: more interpreter commands now ask: a Python, JavaScript or Perl script that uses a module, name or construct warden does not know (`import requests`), an interpreter flag it does not know (`python3 -i`, `node --require`), a script file whose directory is unclear after a `cd`, `python -m` with `timeit`, `pdb`, `cProfile`, `doctest` or `pydoc`, and the variables `RUBYOPT`, `RUBYLIB`, `PERL5LIB`, `PYTHONHOME`, `NODE_OPTIONS` (unless every flag in it is known to be harmless) and the `NAME+=` form of every dangerous variable
 
 ### Fixed
 
-- **scanner**: ask for a Python, JavaScript or Perl script that looks harmless by its shape but uses a module, name or construct that warden does not know, such as `print(os.system('id'))` behind `import os`
 - **evaluator**: deny a command line that contains a denied command even when an earlier part only needs a question, as in `echo $(unknowncmd); sudo ls`, or when it also touches a private root, as in `sudo ls ~/vault`; neither question hides the deny any more
 - **evaluator**: a denied command behind a wrapper stays denied when the line also writes to a shell startup file, as in `timeout 5 sudo ls >> ~/.bashrc`
 - **evaluator**: ask when the body of `<shell> -c "..."` cannot be parsed or is nested too deep to check, also when the shell is in `alwaysAllow`
