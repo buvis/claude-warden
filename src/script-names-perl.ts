@@ -29,6 +29,7 @@ class PerlChecker extends Lexer {
   private hasSlash = false; // a division stands in this statement
   // What stands before the current character. `maybe`: behind `}`, `++` or `--`.
   private last: 'none' | 'variable' | 'value' | 'maybe' = 'none';
+  private isBehindIndex = false; // `]` or `}` is the last token
 
   check(): void {
     if (this.code.startsWith('#!') && !PERL_SHEBANG.test(this.code)) fail('#!'); // perl runs what it names
@@ -57,6 +58,9 @@ class PerlChecker extends Lexer {
 
   private takeCode(): void {
     const char = this.code[this.pos];
+    // Perl reads an arrow between the brackets: `$x[0][0]` is `$x[0]->[0]`.
+    if (this.isBehindIndex && '[{('.includes(char)) fail(char);
+    this.isBehindIndex = false;
     if (char === '"' || char === "'") return this.takeString(char);
     if (char === '$' || char === '@') return this.takeVariable();
     if (char === '%') return this.takePercent();
@@ -80,14 +84,15 @@ class PerlChecker extends Lexer {
   }
 
   private takeVariable(): void {
-    if (this.take(/[$@](?:[A-Za-z_]\w*|\d+)(?!\w|'|::)/y) === null) fail(this.code.slice(this.pos, this.pos + 2));
+    // `ARGV` holds the files that perl opens, and opening `id |` runs it.
+    if (this.take(/[$@](?!ARGV\b)(?:[A-Za-z_]\w*|\d+)(?!\w|'|::)/y) === null) fail(this.code.slice(this.pos, this.pos + 2));
     this.last = 'variable';
   }
 
   private takePercent(): void {
     // Behind a value it is a modulo, and a name directly behind it can be a call.
     const isHash = this.last === 'none';
-    if (this.take(isHash ? /%[A-Za-z_]\w*(?!\w|'|::)/y : /%(?=[ \d])/y) === null) fail('%');
+    if (this.take(isHash ? /%(?!ARGV\b)[A-Za-z_]\w*(?!\w|'|::)/y : /%(?=[ \d])/y) === null) fail('%');
     this.last = isHash ? 'variable' : 'none';
   }
 
@@ -101,9 +106,12 @@ class PerlChecker extends Lexer {
   }
 
   private takeOperator(): void {
-    // Not here: `&name` and `->name` call, `*{` and `\` reach symbols, `~` can take a regex as text.
-    const operator = this.take(/&&(?!&)|\+\+|--|->(?=[[{])|\*(?!\{)|-(?!>)|[()[\]{},.;:?+|^!=>]/y);
+    // Not here: `&name` calls, `->` calls or uses text as a name, `*{` and `\` reach symbols, `~` can take a regex as text.
+    const operator = this.take(/&&(?!&)|\+\+|--|\*\*?(?!\{)|-(?!>)|[()[\]{},.;:?+|^!=>]/y);
     if (operator === null || (operator === '?' && this.last === 'none')) fail(operator ?? this.code[this.pos]);
+    // Where a value can start, `*$x` is a typeglob.
+    if (operator.startsWith('*') && (this.last === 'none' || this.last === 'maybe')) fail(operator);
+    this.isBehindIndex = operator === ']' || operator === '}';
     if (operator === ')' || operator === ']') this.last = 'value';
     else if (operator === '}' || ((operator === '++' || operator === '--') && this.last !== 'none')) this.last = 'maybe';
     else this.last = 'none';
