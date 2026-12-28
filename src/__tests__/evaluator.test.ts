@@ -4300,6 +4300,9 @@ describe('a script that hides an effect from the name check asks', () => {
     `node -e "console.log(require('fs').promises.readFile('important.txt',{flag:'w'}))"`,
     `node -e "console.log(Error.prepareStackTrace = (e, s) => s, (new Error).stack[0].getThis().vm.runInThisContext(1))"`,
     `node -e "console.log(x.vm)"`,
+    `python3 -c "import os, platform; print(os.environ.update({'PATH': 'sub'}), platform.processor())"`,
+    `python3 -c "import sys; print([0 for sys.path[0] in ['sub']]); import colorsys"`,
+    `python3 -c "import sys; print(sys.path.append('sub'))"`,
   ])('asks for %s', (cmd) => {
     expect(eval_(cmd).decision).toBe('ask');
   });
@@ -4310,6 +4313,8 @@ describe('a script that hides an effect from the name check asks', () => {
     `perl -ne 'print "$ARGV: $_"' a.txt`,
     `node -e "console.log(require('fs').readFileSync('a.txt', 'utf8'))"`,
     `node -e "console.log(x.domain, x.http)"`,
+    `python3 -c "import sys; print(sys.path)"`,
+    `python3 -c "import platform; print(platform.python_version())"`,
   ])('allows %s', (cmd) => {
     expect(eval_(cmd).decision).toBe('allow');
   });

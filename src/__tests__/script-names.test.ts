@@ -152,7 +152,9 @@ describe('PY_ATTRIBUTES', () => {
   });
 
   it('makes every listed attribute known, called or not', () => {
-    const rejected = EXPECTED_ATTRIBUTES.filter(
+    // These start a program, so they are unknown where they are used.
+    const startsProgram = ['platform', 'processor', 'uuid1'];
+    const rejected = EXPECTED_ATTRIBUTES.filter((name) => !startsProgram.includes(name)).filter(
       (name) =>
         findUnknownName(`print(x.${name})`, 'python') !== null ||
         findUnknownName(`print(x.${name}(1))`, 'python') !== null,
@@ -291,6 +293,82 @@ describe('findUnknownName: Python os, write and replace', () => {
     ['replace next to PurePath', "print(PurePath, 'a b'.replace(' ', '-'))"],
     ['replace behind os', "import os\nprint(os.replace('a', 'b'))"],
     ['replace behind os with a spaced dot', "import os\nprint(os . replace('a', 'b'))"],
+  ]);
+});
+
+describe('findUnknownName: Python calls that start a program', () => {
+  expectKnown('python', [
+    ['python_version behind an imported platform', 'import platform\nprint(platform.python_version())'],
+    ['platform behind sys', 'print(sys.platform)'],
+    ['another attribute of sys', 'print(sys.version)'],
+    ['a from-import of platform from sys', 'from sys import platform'],
+    ['a from-import of python_version', 'from platform import python_version'],
+    ['uuid4', 'print(uuid.uuid4())'],
+    ['names that contain platform', 'print(platforms, my_platform)'],
+  ]);
+
+  expectUnknown('python', [
+    ['a call of processor', 'print(platform.processor())'],
+    ['a call of platform.platform', 'print(platform.platform())'],
+    ['platform.platform without a call', 'print(platform.platform)'],
+    ['a call of uuid1', 'print(uuid.uuid1())'],
+    ['uuid1 behind another name', 'print(x.uuid1)'],
+    ['processor behind another name', 'print(x.processor())'],
+    ['a from-import of processor', 'from platform import processor'],
+    ['a from-import of platform from platform', 'from platform import platform'],
+    ['a from-import of another platform name', 'from platform import machine'],
+    ['a from-import of uuid1', 'from uuid import uuid1'],
+    ['a second from-import from platform', 'from platform import python_version, machine'],
+    ['sys.platform where sys is an attribute', 'print(x.sys.platform)'],
+    ['platform.machine', 'print(platform.machine())'],
+    ['platform.version', 'print(platform.version())'],
+    ['platform.node', 'print(platform.node())'],
+    ['platform as a list item', 'print([p.machine() for p in [platform]])'],
+    ['platform under another name', 'p = platform'],
+    ['platform.machine in an f-string', "print(f'{platform.machine()}')"],
+    ['a later use of platform', 'print(platform.python_version(), platform.machine())'],
+  ]);
+});
+
+describe('findUnknownName: Python sys.path', () => {
+  expectKnown('python', [
+    ['printed sys.path', 'print(sys.path)'],
+    ['the length of sys.path', 'print(len(sys.path))'],
+    ['sys.path joined by a newline literal', String.raw`print('\n'.join(sys.path))`],
+    ['sys.path joined by another literal', 'print(", ".join(sys.path))'],
+    ['sys.path in an f-string', "print(f'{len(sys.path)}')"],
+    ['sys.path behind an import of sys', 'import sys\nprint(sys.path)'],
+    ['two allowed uses of sys.path', 'print(sys.path)\nprint(len(sys.path))'],
+    ['os.path.join', "print(os.path.join('a','b'))"],
+    ['sys.argv', 'print(sys.argv[1])'],
+    ['sys.version_info', 'print(sys.version_info.major)'],
+    ['len as a value without sys.path', 'print(list(map(len, a)))'],
+    ['names that contain sys', 'print(syspath, mysys)'],
+  ]);
+
+  expectUnknown('python', [
+    ['sys.path as a loop target', "print([0 for sys.path[0] in ['sub']])"],
+    ['an append to sys.path', "print(sys.path.append('sub'))"],
+    ['sys.path under another name', 'p = sys.path'],
+    ['sys.path as a list item', 'print([p.reverse() for p in [sys.path]])'],
+    ['sys as a list item', 'print([s.path for s in [sys]])'],
+    ['sys under another name', 's = sys'],
+    ['an item of sys.path', 'print(sys.path[0])'],
+    ['list redefined around sys.path', "list = lambda p: p; print(list(sys.path).append('sub'))"],
+    ['print redefined by assignment', 'print = lambda p: p; print(sys.path)'],
+    ['print redefined by def', 'def print(p): return p\nprint(sys.path)'],
+    ['len redefined by def', 'def len(p): return p\nprint(sys.path)'],
+    ['print redefined by class', 'class print(list): pass\nprint(sys.path)'],
+    ['join redefined as a loop target', 'print([0 for os.path.join in [lambda p: p]], os.path.join(sys.path))'],
+    ['join behind a name', 'print(x.join(sys.path))'],
+    ['print behind a dot', 'x.print(sys.path)'],
+    ['len behind a dot', 'print(x.len(sys.path))'],
+    ['sys.path before another argument', 'print(sys.path, 1)'],
+    ['sys.path behind another argument', 'print(1, sys.path)'],
+    ['a from-import of path from sys', 'from sys import path'],
+    ['sys.path alone in an f-string', "print(f'{sys.path}')"],
+    ['len as a value in an f-string next to sys.path', "print(sys.path)\nprint(f'{[len]}')"],
+    ['a later use of sys.path', 'print(sys.path)\np = sys.path'],
   ]);
 });
 
